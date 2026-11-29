@@ -90,7 +90,7 @@ public static partial class MemberTexts
         ["welcome.subject"] = new("Welcome to {club}", "Willkommen bei {club}", "Bienvenue chez {club}"),
         ["welcome.eyebrow"] = new("Membership approved", "Mitgliedschaft bestätigt", "Adhésion confirmée"),
         ["welcome.approved"] = new(
-            "Your application has been approved, and you are now a {tier} member of {club}.",
+            "Your application has been approved, and you are now a member of {club} ({tier}).",
             "Ihr Antrag wurde angenommen: Sie sind jetzt Mitglied von {club} ({tier}).",
             $"Votre demande a été acceptée{Nb}: vous êtes désormais membre de {{club}} ({{tier}})."),
         ["welcome.closing"] = new(
