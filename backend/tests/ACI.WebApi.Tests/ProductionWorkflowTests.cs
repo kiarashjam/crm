@@ -33,9 +33,12 @@ public class ProductionWorkflowTests
         Triggers(deploy).Should().Contain("push");
 
         var jobs = Jobs(deploy);
-        jobs.Keys.Should().BeEquivalentTo("checks", "backend", "build_and_deploy");
+        jobs.Keys.Should().BeEquivalentTo("checks", "approve", "backend", "build_and_deploy");
         jobs["checks"].Should().Contain("uses: ./.github/workflows/ci.yml");
-        jobs["backend"].Should().Contain("needs: checks").And.Contain("uses: ./.github/workflows/deploy-backend.yml");
+        // Production waits for the production environment's reviewers (DEPLOY.md, "Approvals"),
+        // and nothing reaches Azure before that.
+        jobs["approve"].Should().Contain("needs: checks").And.Contain("environment: production");
+        jobs["backend"].Should().Contain("needs: approve").And.Contain("uses: ./.github/workflows/deploy-backend.yml");
         jobs["build_and_deploy"].Should().Contain("needs: backend").And.Contain("Azure/static-web-apps-deploy");
         TopLevel(deploy, "concurrency").Should().Contain("cancel-in-progress: false", "a deploy is never cut off halfway");
     }
@@ -47,6 +50,8 @@ public class ProductionWorkflowTests
         Triggers(ci).Should().Contain(new[] { "pull_request", "push", "workflow_call" });
         foreach (var command in new[] { "dotnet build ACI.sln", "npx tsc --noEmit", "npm run lint", "npx vitest run", "npm run build" })
             ci.Should().Contain(command);
+        // No secret in a commit: the new commits of every pull request and deploy are scanned.
+        Jobs(ci)["secrets"].Should().Contain("gitleaks").And.Contain("--config /repo/.gitleaks.toml");
         ci.Should().Contain("CADENCE_TEST_SQLSERVER", "the start-up schema tests need a real SQL Server, or they are skipped");
     }
 
