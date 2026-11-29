@@ -1,5 +1,109 @@
 # Publish to GitHub and Azure
 
+## At a glance
+
+### Environments
+
+| Environment | Where | Deployed from | Who can deploy |
+|---|---|---|---|
+| **Production** | Azure, West Europe: Static Web App (www.cadencee.ai), App Service (the API), Azure SQL | `main`, by the pipeline only | The pipeline, after the GitHub environment `production` approves |
+| **Local development** | Your machine: `docker compose up -d` (SQL Server), `dotnet run`, `npm run dev` | Any branch | Anyone |
+
+There is no staging environment yet. Every pull request is checked in CI against a throwaway SQL Server instead. Production data never leaves production: development uses the local database or the in-browser demo.
+
+### Pipeline
+
+`.github/workflows/deploy.yml` runs on a push to `main`, on a published release, on **Run workflow**, and on 31 December for the end of the launch offer. Each step runs only if the one before it passed:
+
+1. **checks** (`ci.yml`): backend build and tests in four shares; frontend type-check, lint, tests and build; gitleaks secret scan of the new commits.
+2. **approve**: waits for the `production` environment's required reviewers, if any are set (see below).
+3. **backend** (`deploy-backend.yml`):
+   - publishes the API;
+   - sets its app settings from the secrets below;
+   - polls `/health` and `/db-status` until they answer, and fails the deploy if they don't.
+4. **build_and_deploy**: builds and prerenders the frontend, deploys it to Static Web Apps, then tells IndexNow which pages are new.
+
+One deploy runs at a time. A newer push waits for the deploy already running. No one deploys by hand, and no setting is changed in the Azure portal. Changes go through a pull request.
+
+### Approvals: setting them up (repository owner)
+
+GitHub → **Settings** → **Environments** → **production**:
+- **Required reviewers**: the people who may approve a production deploy.
+  - With two or more people, also tick **Prevent self-review**.
+  - With no reviewer set, the **approve** step passes by itself.
+- **Deployment branches and tags**: `main` only.
+
+The scheduled 31 December rebuild also waits for this approval.
+
+Branch protection for `main` is set by the owner too:
+- GitHub → **Settings** → **Rules** → **Rulesets**: require a pull request with one approving review from someone other than the author.
+- Require the CI checks and CodeQL to pass.
+- Block force pushes and deletion.
+
+### Secrets and variables, by name only
+
+The values live in GitHub → **Settings** → **Secrets and variables** → **Actions**, and in the Azure Web App's app settings. They never go in this repository, tickets, chat or AI tools.
+
+| Name | Kind | Used for |
+|---|---|---|
+| `AZURE_STATIC_WEB_APPS_API_TOKEN` | Secret | Deploying the frontend |
+| `AZURE_WEBAPP_NAME` | Secret | The API's Web App name |
+| `AZURE_WEBAPP_PUBLISH_PROFILE` | Secret | Deploying the API package |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_SECRET` | Secrets | The pipeline's Azure sign-in, used to set app settings |
+| `SENDGRID_API_KEY` | Secret | Outgoing email |
+| `PLATFORM_ADMIN_EMAILS` | Secret | Who may open Site analytics |
+| `MONITORING_TEAMS_WEBHOOK_URL` | Secret | Monitoring alerts (`monitoring-setup.yml`) |
+| `ADMIN_REPORT_PASSPHRASE` | Secret | The admin report workflows |
+| `VITE_API_URL`, `API_BASE_URL`, `SPA_BASE_URL` | Variables | The addresses of the API and the app |
+| `VITE_CONTACT_EMAIL`, `VITE_GOOGLE_SITE_VERIFICATION`, `VITE_BING_SITE_VERIFICATION` | Variables | Public-site contact address and search-console verification |
+| `MONITORING_RESOURCE_GROUP`, `PAVILLON_WEBAPP_NAME` | Variables | Monitoring setup |
+
+**Rotation:**
+- Rotate a secret every 90 days.
+- Rotate at once when someone with access leaves, a laptop is lost, or a secret may have been exposed.
+- Report a possible leak to security within 15 minutes, then revoke and rotate it.
+
+Two changes are recommended, both for the owner:
+- Replace `AZURE_CLIENT_SECRET` and the publish profile with OpenID Connect (a federated credential on the app registration), so the pipeline holds no long-lived Azure credential.
+- Move the app's own secrets into Azure Key Vault, referenced from the app settings.
+
+### Rollback
+
+1. **A bad release (code):**
+   - On GitHub, open the pull request that caused it and click **Revert**, then merge the revert pull request.
+   - The pipeline checks it, waits for approval, and deploys the previous code, frontend and API together.
+   - This is the normal way back: it keeps `main` true to what runs.
+2. **A bad release that must go now:** approve the revert's deploy as soon as its checks pass. Don't skip the checks.
+3. **A database migration:**
+   - Migrations only ever move forward: the API applies them at start-up.
+   - To undo one, write a new migration that reverses it, then ship it like any change.
+   - Reverting the code alone leaves the schema as it is. A new column the old code doesn't know is harmless; a dropped or renamed one is not, which is why such changes need two reviewers.
+4. **Lost or damaged data:** restore Azure SQL to a point in time.
+   - Azure portal → SQL database → **Restore** → a time before the damage, **into a new database**. Never overwrite the live one.
+   - Check the copy.
+   - Then point the app's connection string at it through the pipeline, or copy back only the rows that are needed.
+   - Write down what happened (see Incidents).
+
+### Post-deploy checks
+
+- The backend job already fails unless `/health` answers 200 and `/db-status` answers `ok` after the restart.
+- After a deploy, open www.cadencee.ai, sign in, and open a lead.
+- **Settings › System health** shows the live status of the API and the member portal.
+
+### Incidents
+
+If a secret leaks, or may have leaked:
+1. Report it within 15 minutes, saying what leaked, where and when.
+2. Disable it (keep it for evidence; don't delete it) and revoke sessions.
+3. Rotate it and every secret that identity could read.
+4. Check the Azure activity log since the earliest possible exposure.
+5. Remove it from Git history.
+6. Write a short note within 5 working days.
+
+For a personal-data breach, the owner decides on notifying the FDPIC (Switzerland), and the ICO (UK) within 72 hours where it applies.
+
+---
+
 ## 1. Publish to GitHub
 
 Create a new repository on GitHub (e.g. `crm` or `aci`), then run:

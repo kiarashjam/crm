@@ -1,0 +1,20 @@
+# gitleaks: the secret scan in CI (.github/workflows/ci.yml) and before each commit
+# (.pre-commit-config.yaml). The default rules, plus an allowlist for the throwaway
+# passwords of local and CI test databases, which open nothing but a SQL Server
+# container on the developer's machine or the CI runner.
+
+title = "CadenceE secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local and CI test databases only, never a real one"
+paths = [
+  '''^docker-compose\.yml$''',
+  '''^LOCAL_DEV\.md$''',
+  '''^RUN_FROM_SCRATCH\.md$''',
+  '''^\.github/workflows/ci\.yml$''',
+  '''^backend/tests/''',
+  '''^package-lock\.json$''',
+]

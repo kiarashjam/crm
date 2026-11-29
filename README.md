@@ -1,38 +1,85 @@
-# Cadence (CRM)
+# CadenceE (CRM)
 
-**Cadence** is a CRM companion app built **from scratch**—it is not a fork or copy of another CRM (e.g. Salesforce, HubSpot, Pipedrive, Zoho, Monday). The frontend (React + TypeScript) and backend (ASP.NET Core) are original; third-party use is limited to attributed libraries (see [ATTRIBUTIONS.md](./ATTRIBUTIONS.md)).
+CadenceE is a CRM for private members' clubs, hospitality venues and sales teams. It handles:
+- leads, followed through five phases to the deposit;
+- contracts signed online;
+- members, households, renewals and events;
+- tabs, dues and statements, with Swiss QR-bill and TWINT;
+- email, reports and an AI assistant.
 
-Design and structure reference: [Website Structure Overview](https://www.figma.com/design/SLQRDIWbMgPPnEr99EXq1C/Website-Structure-Overview) (Figma). The linked Figma file is a design reference only; the application code is original.
+It also runs the public website, www.cadencee.ai.
 
-**The app is standalone:** you can run it entirely on your machine with no required external connection. Use **Try demo (no backend)** for frontend-only with mock data, or run the full stack locally (database + backend + frontend)—see [RUN_FROM_SCRATCH.md](./RUN_FROM_SCRATCH.md) and [LOCAL_DEV.md](./LOCAL_DEV.md).
+| | |
+|---|---|
+| **Owner** | kiarashjam |
+| **Status** | In production at www.cadencee.ai, in daily use at Pavillon 46. Actively developed. |
+| **Stack** | React 18, Vite and TypeScript (`src/`); ASP.NET Core 8 with EF Core 8 on SQL Server (`backend/`) |
+| **Hosting** | Azure, West Europe: Static Web Apps (frontend), App Service (API), Azure SQL |
+| **Issues** | GitHub Issues on this repository |
 
-## Project report
+The code is original, not a fork of another CRM. Third-party libraries are listed in [ATTRIBUTIONS.md](./ATTRIBUTIONS.md).
 
-See `REPORT.md` for a repo-wide overview (what the app does, security/auth notes, and where to find per-folder reports).
+## Prerequisites
 
-## Running the code
+- Node.js 20 and npm
+- .NET 8 SDK
+- Docker, for a local SQL Server and the backend API tests
 
-Run `npm i` to install the dependencies.
+## Set up and run
 
-Run `npm run dev` to start the development server.
+```bash
+npm ci                     # frontend dependencies
+docker compose up -d       # local SQL Server (development only)
+cd backend && dotnet run --project src/ACI.WebApi   # API, prints its port (e.g. 5160)
+```
 
-### Database in Docker, frontend and backend locally
+In another terminal, from the repository root:
 
-To run **only the database** in Docker and the **frontend** and **backend** on your machine, see **[LOCAL_DEV.md](./LOCAL_DEV.md)** (start DB with `docker compose up -d`, then run backend and frontend separately).
+```bash
+echo "VITE_API_URL=http://localhost:5160" > .env   # .env is git-ignored; never commit it
+npm run dev
+```
 
-### Using the real backend
+Without `VITE_API_URL`, the app runs on mock data. You can also try it with no backend at all: **Explore the demo** on the sign-in page, or `/login?demo=1`.
 
-1. Start the backend (see [backend/README.md](./backend/README.md)):  
-   `cd backend && dotnet run --project src/ACI.WebApi`
-2. Create a `.env` in the repo root (or set in the shell):  
-   `VITE_API_URL=http://localhost:5160`  
-   (Use the port your API prints, e.g. 5160 or 5161.)
-3. Run the frontend: `npm run dev`
-4. Open the app, sign in or register with email/password. The app will use the real API for contacts, deals, templates, copy, history, connection, and settings.
+For more detail, see [LOCAL_DEV.md](./LOCAL_DEV.md) and [RUN_FROM_SCRATCH.md](./RUN_FROM_SCRATCH.md).
 
-Without `VITE_API_URL`, the app uses mock data and the **Try demo (no backend)** button on the login page.
+## Test and lint
 
-## Publish to GitHub and Azure
+| What | Command |
+|---|---|
+| Type-check, tests included | `npx tsc --noEmit` |
+| Lint | `npm run lint` |
+| Frontend tests | `npx vitest run` |
+| Build (Vite and the prerender) | `npm run build` |
+| Backend unit tests | `dotnet test backend/tests/ACI.Application.Tests` |
+| Backend API tests (SQL Server via Docker) | `backend/tests/run-shard.sh <n> 4` |
 
-See **[DEPLOY.md](./DEPLOY.md)** for: pushing to GitHub, YAML workflows that deploy frontend (Static Web App) and backend (Web App + Azure SQL) on push/release, creating the Azure resource group and all resources, and checking the live site.
-  
+CI runs all of these on every pull request (`.github/workflows/ci.yml`). It also runs:
+- a gitleaks secret scan of the new commits;
+- CodeQL static analysis (`.github/workflows/codeql.yml`).
+
+Dependabot proposes dependency updates every week.
+
+To catch a secret before it is even committed, install the pre-commit hook once:
+
+```bash
+pip install pre-commit && pre-commit install   # runs gitleaks on every commit (.pre-commit-config.yaml)
+```
+
+## How changes are made
+
+- Work on a short-lived branch and open a pull request. Nobody pushes to `main`.
+- Another person reviews every pull request: two reviewers for authentication, permissions, payments, secrets or infrastructure. AI-written changes are never auto-merged.
+- Merging to `main` runs the checks, waits for approval of the production deploy, and then deploys. See [DEPLOY.md](./DEPLOY.md).
+- Secrets never go in code, Git, tickets, chat or AI tools. They live in GitHub Actions secrets and Azure app settings; [DEPLOY.md](./DEPLOY.md) lists them by name.
+- AI tools working in this repository follow [CLAUDE.md](./CLAUDE.md).
+
+## More documentation
+
+- [DEPLOY.md](./DEPLOY.md): environments, pipeline, approvals, secrets by name, rollback.
+- [docs/MONITORING.md](./docs/MONITORING.md): health checks, alerts, the System health page.
+- [docs/SEO.md](./docs/SEO.md): the public site, its pages and guides.
+- [docs/INTEGRATION_API.md](./docs/INTEGRATION_API.md): the integration API.
+- [PROJECT_STRUCTURE_REPORT.md](./PROJECT_STRUCTURE_REPORT.md): a tour of the repository.
+- [SECRETS_SETUP.md](./SECRETS_SETUP.md): setting up the secrets the pipeline needs.
