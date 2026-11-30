@@ -182,7 +182,7 @@ public class ClubCirclesTests
         list.GetProperty("fieldKey").GetString().Should().Be("interests");
         list.GetProperty("fieldLabel").GetString().Should().Be("Interests");
         list.GetProperty("fieldFound").GetBoolean().Should().BeTrue();
-        list.GetProperty("circles").EnumerateArray().Select(c => (c.GetProperty("name").GetString(), c.GetProperty("members").GetInt32()))
+        list.GetProperty("circles").EnumerateArray().Select(c => (c.GetProperty("name").GetString()!, c.GetProperty("members").GetInt32()))
             .Should().Equal(new[] { ("Wine", 2), ("Art", 1), ("Golf", 1), ("Sailing", 0) },
                 "largest first, one size in the club's own order, and a lapsed, pending or erased member is in no circle");
         list.GetProperty("circles").EnumerateArray().Should().OnlyContain(c => c.GetProperty("family").ValueKind == JsonValueKind.Null,
@@ -397,7 +397,7 @@ public class ClubCirclesTests
         var hobbies = await Json(await ListAsync(club.Owner, "hobbies"), "another member multiselect");
         hobbies.GetProperty("fieldKey").GetString().Should().Be("hobbies");
         hobbies.GetProperty("fieldLabel").GetString().Should().Be("Hobbies");
-        hobbies.GetProperty("circles").EnumerateArray().Select(c => (c.GetProperty("name").GetString(), c.GetProperty("members").GetInt32()))
+        hobbies.GetProperty("circles").EnumerateArray().Select(c => (c.GetProperty("name").GetString()!, c.GetProperty("members").GetInt32()))
             .Should().Equal(("Bridge", 1), ("Chess", 0));
         hobbies.GetProperty("withoutInterest").GetInt32().Should().Be(1);
         (await Json(await DetailAsync(club.Owner, "Bridge", "hobbies"), "a hobby's circle")).GetProperty("members").GetArrayLength().Should().Be(1);
