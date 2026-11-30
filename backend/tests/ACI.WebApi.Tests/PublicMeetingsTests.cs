@@ -51,12 +51,12 @@ public class PublicMeetingsTests
 
     /// <summary>What the website posts: the booking, in the person's own words, at Swiss winter time.</summary>
     private static string Booking(Guid org, Guid? leadId, string email, string bookingId = "bk_1001", string status = "booked",
-        string firstName = "Léa", string lastName = "Favre", string? code = "RDV-7K2Q") =>
+        string firstName = "Léa", string lastName = "Favre", string? code = "RDV-7K2Q", string? meetingType = null) =>
         JsonSerializer.Serialize(new
         {
             organizationId = org, leadId, code, bookingId, firstName, lastName, email, phone = "+41 79 123 45 67",
             message = "J'aimerais visiter le spa.", startsAt = Starts.ToOffset(TimeSpan.FromHours(1)).ToString("yyyy-MM-dd'T'HH:mm:sszzz"),
-            durationMinutes = 45, language = "fr", status,
+            durationMinutes = 45, language = "fr", status, meetingType,
         });
 
     /// <summary>Posts it as the website does: signed with the secret over "{timestamp}.{body}".</summary>
@@ -234,6 +234,48 @@ public class PublicMeetingsTests
         // Cancelled twice: nothing more.
         (await Json(await PostAsync(club, Booking(club.Org, null, "marc@example.ch", "bk_2002", "cancelled", "Marc", "Dubois", null)), "cancelled again"))
             .GetProperty("result").GetString().Should().Be("unchanged");
+    }
+
+    [Fact]
+    public async Task HowThePersonChoseToMeet_IsOnTheTimeline_AndThePhoneNumberComesWithAPhoneCall()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var club = await ClubAsync(app);
+        var lea = await LeadAsync(club, "Léa Favre", "lea@example.ch");
+        var marc = await LeadAsync(club, "Marc Rochat", "marc@example.ch");
+
+        // A video call: on the timeline as one, said in its details.
+        await Json(await PostAsync(club, Booking(club.Org, lea, "lea@example.ch", "bk_v1", meetingType: "video")), "a video call");
+        var timeline = await Json(await club.Owner.GetAsync($"/api/activities/lead/{lea}"), "Léa's timeline");
+        var video = timeline.EnumerateArray().Should().ContainSingle(a => a.GetProperty("type").GetString() == "video").Subject;
+        video.GetProperty("subject").GetString().Should().Be("Video call with Léa Favre (RDV-7K2Q)");
+        video.GetProperty("body").GetString().Should().Contain("How: Video call");
+
+        // A phone call ("call", as a website may say it): a meeting at its time, so the calendar
+        // shows it, and whoever takes it is told the number.
+        await Json(await PostAsync(club, Booking(club.Org, marc, "marc@example.ch", "bk_p1", "booked", "Marc", "Rochat", null, meetingType: "call")), "a phone call");
+        var call = (await MeetingsOfAsync(club, marc)).Should().ContainSingle().Subject;
+        call.GetProperty("subject").GetString().Should().Be("Phone call with Marc Rochat");
+        call.GetProperty("body").GetString().Should().Contain("How: Phone call").And.Contain("+41 79 123 45 67");
+        var bell = await Json(await club.Owner.GetAsync("/api/notifications"), "notifications");
+        bell.EnumerateArray().Should().Contain(n => n.GetProperty("title").GetString() == "Phone call booked: Marc Rochat"
+            && n.GetProperty("message").GetString()!.Contains("call +41 79 123 45 67"));
+        bell.EnumerateArray().Should().Contain(n => n.GetProperty("title").GetString() == "Video call booked: Léa Favre");
+
+        var calendar = await Json(await club.Owner.GetAsync(
+            $"/api/calendar?from={Starts.UtcDateTime.Date.AddDays(-3):yyyy-MM-dd'T'HH:mm:ss'Z'}&to={Starts.UtcDateTime.Date.AddDays(3):yyyy-MM-dd'T'HH:mm:ss'Z'}&scope=team"), "calendar");
+        calendar.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("title").GetString())
+            .Should().Contain("Video call with Léa Favre (RDV-7K2Q)").And.Contain("Phone call with Marc Rochat");
+
+        // None said: in person, as every booking was before the website offered a choice.
+        await Json(await PostAsync(club, Booking(club.Org, lea, "lea@example.ch", "bk_m1")), "a meeting at the club");
+        (await MeetingsOfAsync(club, lea)).Should().ContainSingle().Which.GetProperty("body").GetString().Should().Contain("How: In person, at the club");
+
+        // A way of meeting nobody offers is refused, and nothing is recorded.
+        var refused = await PostAsync(club, Booking(club.Org, lea, "lea@example.ch", "bk_x1", meetingType: "carrier pigeon"));
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("meetingType");
+        (await app.Services.Read(db => db.MeetingBookings.Count(b => b.BookingId == "bk_x1"))).Should().Be(0);
     }
 
     [Fact]

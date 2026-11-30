@@ -188,6 +188,7 @@ public sealed class MeetingBookingService : IMeetingBookingService
         var cancelled = booking.Status == MeetingBookingStatuses.Cancelled;
         var owner = await OwnerAsync(workspace, lead, ct);
         var name = NameOf(report, lead);
+        var kind = KindOf(report.MeetingType);
         if (await _activities.GetByIdAsync(booking.Id, owner, workspace.Id, ct) == null)
         {
             await _activities.AddAsync(new Activity
@@ -195,13 +196,13 @@ public sealed class MeetingBookingService : IMeetingBookingService
                 Id = booking.Id,
                 UserId = owner,
                 OrganizationId = workspace.Id,
-                Type = "meeting",
+                Type = kind.ActivityType,
                 // At the time it is booked for, so the calendar shows it there; the rule that an
                 // activity is never ahead of now is for what people log by hand.
                 OccurredAtUtc = booking.StartsAtUtc,
                 DurationMinutes = booking.DurationMinutes,
                 Outcome = cancelled ? "cancelled" : null,
-                Subject = Clip((cancelled ? "Cancelled: " : "") + Title(name, booking.Code), 200),
+                Subject = Clip((cancelled ? "Cancelled: " : "") + Title(name, booking.Code, kind), 200),
                 Body = Details(report, booking, site, cancelled),
                 Participants = Clip(string.IsNullOrWhiteSpace(report.Email) ? name : $"{name} <{report.Email.Trim()}>", 500),
                 LeadId = lead.Id,
@@ -210,9 +211,11 @@ public sealed class MeetingBookingService : IMeetingBookingService
         }
 
         await RecordInPipelineAsync(workspace, lead.Id, owner, booking, cancelled, ct);
+        // A phone call needs the number at hand: whoever takes it is told it with the booking.
+        var call = kind == Phone && Blank(report.Phone) is { } phone ? $" · call {phone}" : "";
         await NotifyAsync(workspace, owner, lead.Id, booking,
-            cancelled ? $"Meeting cancelled: {name}" : $"Meeting booked: {name}",
-            $"{When(booking)}{(booking.Code == null ? "" : $" · code {booking.Code}")}{(created ? " · a new lead" : "")}",
+            cancelled ? $"{kind.Noun} cancelled: {name}" : $"{kind.Noun} booked: {name}",
+            $"{When(booking)}{call}{(booking.Code == null ? "" : $" · code {booking.Code}")}{(created ? " · a new lead" : "")}",
             ct);
 
         booking.ActivityId = booking.Id;
@@ -381,6 +384,8 @@ public sealed class MeetingBookingService : IMeetingBookingService
         if (Blank(r.Email) is { } email && !ValidationHelper.IsValidEmail(email))
             return new Error("Meeting.Email", "email is not an email address.");
         if ((r.Message?.Length ?? 0) > 4000) return new Error("Meeting.Message", "message is at most 4000 characters.");
+        if (Blank(r.MeetingType) != null && KindOf(r.MeetingType) == Unknown)
+            return new Error("Meeting.Type", "meetingType is \"in_person\", \"video\" or \"phone\".");
         if (r.LeadId == null && Blank(r.Email) == null)
             return new Error("Meeting.Who", "leadId or email is required.");
         return null;
@@ -404,7 +409,34 @@ public sealed class MeetingBookingService : IMeetingBookingService
         return at > 0 ? email[..at] : "Someone";
     }
 
-    private static string Title(string name, string? code) => code == null ? $"Meeting with {name}" : $"Meeting with {name} ({code})";
+    private static string Title(string name, string? code, MeetingKind? kind = null)
+    {
+        var noun = (kind ?? InPerson).Noun;
+        return code == null ? $"{noun} with {name}" : $"{noun} with {name} ({code})";
+    }
+
+    /// <summary>How a meeting is held: the timeline's type for it, what it is called, and how the details say it.</summary>
+    private sealed record MeetingKind(string ActivityType, string Noun, string How);
+
+    private static readonly MeetingKind InPerson = new("meeting", "Meeting", "In person, at the club");
+    private static readonly MeetingKind Video = new("video", "Video call", "Video call");
+    // A meeting on the timeline, not a "call": a booked call has its time, and the calendar
+    // shows meetings and video calls (a call logged by hand is one already made).
+    private static readonly MeetingKind Phone = new("meeting", "Phone call", "Phone call");
+    private static readonly MeetingKind Unknown = new("meeting", "Meeting", "");
+
+    /// <summary>
+    /// The way of meeting the website reports, in the words a website may use for it ("visio",
+    /// "call"); none given: in person, as before the website offered a choice.
+    /// </summary>
+    private static MeetingKind KindOf(string? meetingType) =>
+        (Blank(meetingType)?.ToLowerInvariant().Replace('-', '_').Replace(' ', '_')) switch
+        {
+            null or "in_person" or "inperson" or "at_the_club" or "club" => InPerson,
+            "video" or "video_call" or "visio" or "videocall" => Video,
+            "phone" or "phone_call" or "call" or "telephone" => Phone,
+            _ => Unknown,
+        };
 
     /// <summary>"Thursday 3 December 2026, 14:30–15:15 (UTC+01:00)": as the person booked it.</summary>
     private static string When(MeetingBooking b)
@@ -423,6 +455,7 @@ public sealed class MeetingBookingService : IMeetingBookingService
         {
             cancelled ? $"Booked and then cancelled on {site ?? "the website"}." : $"Booked on {site ?? "the website"}.",
             $"When: {When(b)}",
+            $"How: {KindOf(r.MeetingType).How}",
             b.Code == null ? null : $"Booking code: {b.Code}",
             Blank(r.Email) is { } email ? $"Email: {email}" : null,
             Blank(r.Phone) is { } phone ? $"Phone: {phone}" : null,

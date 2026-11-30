@@ -126,6 +126,12 @@ public sealed class MeetingReportRequest
     public int? DurationMinutes { get; set; }
     public string? Language { get; set; }
 
+    /// <summary>
+    /// How the person chose to meet: "in_person" (at the club), "video" (a video call) or "phone"
+    /// (a phone call). Left out: in person, as every booking was before the website offered a choice.
+    /// </summary>
+    public string? MeetingType { get; set; }
+
     /// <summary>"booked" or "cancelled".</summary>
     public string? Status { get; set; }
 }
