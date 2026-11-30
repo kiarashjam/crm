@@ -291,7 +291,7 @@ export default function Circles() {
               )}
               <div className="space-y-8">
                 {groups.map((group) => (
-                  <section key={group.family ?? 'all'} aria-label={group.family ?? 'Circles'}>
+                  <section key={group.family ?? 'all'} aria-label={group.family ?? (hasFamilies ? 'Other interests' : 'Circles')}>
                     {hasFamilies && (
                       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{group.family ?? 'Other interests'}</h2>
                     )}

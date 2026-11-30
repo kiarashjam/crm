@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  cleanAudience, flexOf, habitsInWords, leftOutCounts, usesMoreThanTiersAndStatuses, withFlex, type MemberAudience,
+  cleanAudience, flexOf, habitsInWords, leftOutCounts, presetAudience, presetAudienceHref, readAudiencePreset, usesMoreThanTiersAndStatuses,
+  withFlex, withoutAudiencePreset, type MemberAudience,
 } from './memberAudience';
 
 describe('the member audience', () => {
@@ -36,5 +37,24 @@ describe('the member audience', () => {
     } as MemberAudience;
     expect(leftOutCounts(audience).map((r) => `${r.count} ${r.reason}`))
       .toEqual(['2 status', '1 no_email', '3 suppressed', '1 already_registered', '4 duplicate']);
+  });
+});
+
+describe('an audience handed to another page', () => {
+  it('travels in the address and is read back as it was written', () => {
+    const href = presetAudienceHref('/campaigns', ['interests:any:Art & collecting', 'tier:is:Gold']);
+    expect(href).toBe('/campaigns?audienceField=interests%3Aany%3AArt+%26+collecting&audienceField=tier%3Ais%3AGold');
+    expect(readAudiencePreset(new URL(href, 'https://crm.example.ch').searchParams)).toEqual(['interests:any:Art & collecting', 'tier:is:Gold']);
+    expect(presetAudience(['interests:any:Wine'])).toEqual({ statuses: ['Active'], fields: ['interests:any:Wine'] });
+  });
+
+  it('takes only conditions that read as key:op[:value], and none at all is no preset', () => {
+    expect(readAudiencePreset(new URLSearchParams('audienceField=Wine&audienceField=:any:Wine&audienceField=interests:any:Wine'))).toEqual(['interests:any:Wine']);
+    expect(readAudiencePreset(new URLSearchParams(`audienceField=interests:any:${'x'.repeat(600)}`))).toBeNull();
+    expect(readAudiencePreset(new URLSearchParams('tab=open'))).toBeNull();
+  });
+
+  it('is taken out of the address once used, leaving the rest', () => {
+    expect(withoutAudiencePreset(new URLSearchParams('audienceField=interests:any:Wine&tab=open')).toString()).toBe('tab=open');
   });
 });
