@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
 import { withQueries } from '@/test/queryWrapper';
@@ -274,5 +274,60 @@ describe('event attendees', () => {
     show();
 
     expect(await screen.findByText('Event not found')).toBeInTheDocument();
+  });
+});
+
+describe('an audience handed over from a circle', () => {
+  /** Shows where the page has left the address. */
+  function Address() {
+    const location = useLocation();
+    return <p data-testid="address">{location.search}</p>;
+  }
+
+  it('opens "Invite members" with the circle chosen, counts that audience, and drops it from the address', async () => {
+    const start = Date.now() + 7 * 86_400_000;
+    event = { ...EVENT, startAtUtc: new Date(start).toISOString(), endAtUtc: new Date(start + 3 * 3_600_000).toISOString() };
+    let counted: unknown;
+    server.use(
+      http.get(`${BASE}/api/events/${EVENT_ID}/invitations`, () => HttpResponse.json({
+        open: true, invitations: [],
+        counts: { invited: 0, coming: 0, waitlist: 0, declined: 0, noAnswer: 0, cancelled: 0, came: 0, noShow: 0, reminded: 0, canRemind: 0 },
+      })),
+      http.get(`${BASE}/api/events/${EVENT_ID}/expected-attendance`, () => HttpResponse.json({
+        expected: 0, seats: 0, members: 0, membersWithHistory: 0, guests: 0, checkedIn: 0, clubRate: 0.9, clubHasHistory: false,
+      })),
+      http.get(`${BASE}/api/events/${EVENT_ID}/invitations/setup`, () => HttpResponse.json({
+        defaults: {
+          en: { subject: 'You are invited', body: 'Will you come? {{replyLink}}' },
+          de: { subject: 'Einladung', body: 'Kommen Sie? {{replyLink}}' },
+          fr: { subject: 'Invitation', body: 'Serez-vous là ? {{replyLink}}' },
+        },
+        fields: ['replyLink'], fromName: 'Pavillon 46', replyTo: null, timeZone: 'Europe/Zurich', maxRecipients: 2000,
+      })),
+      http.post(`${BASE}/api/events/${EVENT_ID}/invitations/audience`, async ({ request }) => {
+        counted = await request.json();
+        return HttpResponse.json({
+          purpose: 'marketing', chosen: 6, matching: 6, withAddress: 6, agreed: 5, willReceive: 5, suppressed: 0, doNotContact: 0,
+          statusExcluded: 0, erased: 0, noEmail: 0, noConsent: 1, alreadyRegistered: 0, alreadyInvited: 0, duplicates: 0, recipients: [], leftOut: [],
+        });
+      }),
+      http.get(`${BASE}/api/catalog`, () => HttpResponse.json([])),
+      http.get(`${BASE}/api/events`, () => HttpResponse.json([event])),
+      http.get(`${BASE}/api/custom-fields/definitions`, () => HttpResponse.json([])),
+      http.get(`${BASE}/api/saved-views`, () => HttpResponse.json([])),
+      http.get(`${BASE}/api/tags`, () => HttpResponse.json([])),
+    );
+    render(withQueries(
+      <MemoryRouter initialEntries={[`/events/${EVENT_ID}?audienceField=${encodeURIComponent('interests:any:Wine')}`]}>
+        <Routes>
+          <Route path="/events/:id" element={<><EventDetail /><Address /></>} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+
+    expect(await screen.findByRole('dialog', { name: 'Invite members to Wine night' })).toBeInTheDocument();
+    await waitFor(() => expect(counted).toEqual({ statuses: ['Active'], fields: ['interests:any:Wine'] }));
+    // Taken once: a reload of the page does not open it again.
+    expect(screen.getByTestId('address')).toBeEmptyDOMElement();
   });
 });

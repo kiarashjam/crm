@@ -95,6 +95,29 @@ public class CustomFieldsController : ControllerBase
         return (await _customFields.ReorderAsync(userId, _currentUser.CurrentOrganizationId, request, ct)).ToActionResult();
     }
 
+    /// <summary>
+    /// Sets up member interests in one go: an "interests" multiple choice on members and on
+    /// leads (the same key, so a lead's interests come along when they join), with the club
+    /// catalogue's options in four families. A field already there keeps its options, families
+    /// and everything chosen in it, and only gets what it lacks; doing it again changes nothing.
+    /// </summary>
+    /// <response code="200">What was made or added, and both fields as they are now.</response>
+    /// <response code="400">Not in an organization, or a field would have too many options or families.</response>
+    /// <response code="403">The caller's role does not let them manage the workspace's settings.</response>
+    /// <response code="409">An "interests" field there is not a multiple choice; nothing was changed.</response>
+    [Requires(MemberPermissions.ManageSettings, What = "change custom fields")]
+    [WorkspaceRequired]
+    [HttpPost("presets/interests")]
+    [ProducesResponseType(typeof(InterestsSetUpDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<InterestsSetUpDto>> SetUpInterests(CancellationToken ct = default)
+    {
+        if (_currentUser.UserId is not { } userId) return Unauthorized();
+        return (await _customFields.SetUpInterestsAsync(userId, _currentUser.CurrentOrganizationId, ct)).ToActionResult();
+    }
+
     /// <summary>Removes a field and the values entered for it, so a field added later under the same label starts empty.</summary>
     /// <response code="204">Removed.</response>
     /// <response code="403">The caller's role does not let them manage the workspace's settings.</response>

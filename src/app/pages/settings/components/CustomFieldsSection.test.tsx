@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PERMISSION, type Permission } from '@/app/api/organizations';
-import type { CustomFieldDef, Tag } from '@/app/api';
+import { MEMBER_INTERESTS, type CustomFieldDef, type InterestsSetUp, type Tag } from '@/app/api';
 import { withQueries } from '@/test/queryWrapper';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   update: vi.fn<(id: string, patch: Record<string, unknown>) => Promise<CustomFieldDef>>(),
   reorder: vi.fn<(entity: string, ids: string[]) => Promise<CustomFieldDef[]>>(),
   remove: vi.fn<(id: string) => Promise<boolean>>(),
+  setUpInterests: vi.fn<() => Promise<InterestsSetUp>>(),
   tags: vi.fn<() => Promise<Tag[]>>(),
   createTag: vi.fn<(input: { name: string; color?: string }) => Promise<Tag>>(),
   updateTag: vi.fn<(id: string, patch: { name?: string; color?: string }) => Promise<Tag>>(),
@@ -44,6 +45,7 @@ vi.mock('@/app/api/customFields', async (importOriginal) => ({
   updateFieldDefinition: (id: string, patch: Record<string, unknown>) => api.update(id, patch),
   reorderFieldDefinitions: (entity: string, ids: string[]) => api.reorder(entity, ids),
   deleteFieldDefinition: (id: string) => api.remove(id),
+  setUpMemberInterests: () => api.setUpInterests(),
 }));
 vi.mock('@/app/api/tags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/api/tags')>()),
@@ -132,6 +134,156 @@ describe("the workspace's own fields", () => {
     // A tag can still be made by anyone who edits records; renaming one is for a manager.
     expect(screen.getByRole('button', { name: /add tag/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit VIP' })).not.toBeInTheDocument();
+  });
+});
+
+describe("a field's options in families", () => {
+  const HOBBIES: CustomFieldDef = {
+    id: 'f-hobbies', entityType: 'lead', key: 'hobbies', label: 'Hobbies', type: 'multiselect', order: 2,
+    options: ['Golf', 'Wine', 'Opera', 'Tennis'],
+    optionGroups: [{ name: 'Sport', options: ['Golf', 'Tennis'] }],
+  };
+
+  beforeEach(() => {
+    api.fields.mockImplementation(async (entity) => (entity === 'lead' ? [BUDGET, SOURCE, HOBBIES] : []));
+  });
+
+  it('shows the families on the list, and arranges options into them in the edit form', async () => {
+    const user = userEvent.setup();
+    render(withQueries(<CustomFieldsSection />));
+    expect(await screen.findByText('Sport (2) · Other (2)')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Edit Hobbies' }));
+    const form = screen.getByLabelText('Edit Hobbies');
+    const families = within(form).getByRole('group', { name: 'Families' });
+    // What there is: Sport with its two, and the rest in no family.
+    expect(within(families).getByLabelText('Name of family 1')).toHaveValue('Sport');
+    expect(within(within(families).getByRole('region', { name: 'Not in a family' })).getAllByRole('combobox').map((s) => s.getAttribute('aria-label')))
+      .toEqual(['Family of Wine', 'Family of Opera']);
+
+    await user.click(within(families).getByRole('button', { name: 'Add a family' }));
+    await user.type(within(families).getByLabelText('Name of family 2'), 'Culture');
+    await user.selectOptions(within(families).getByLabelText('Family of Opera'), 'Culture');
+    await user.selectOptions(within(families).getByLabelText('Family of Wine'), 'Culture');
+    // Tennis moves out of Sport, into no family.
+    await user.selectOptions(within(families).getByLabelText('Family of Tennis'), '');
+    // Culture first.
+    await user.click(within(families).getByRole('button', { name: 'Move Culture up' }));
+    await user.click(within(form).getByRole('button', { name: /save/i }));
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('f-hobbies', expect.objectContaining({
+      options: ['Golf', 'Wine', 'Opera', 'Tennis'],
+      optionGroups: [{ name: 'Culture', options: ['Wine', 'Opera'] }, { name: 'Sport', options: ['Golf'] }],
+    })));
+  });
+
+  it('will not save a family without a name, and takes families off when all are removed', async () => {
+    const user = userEvent.setup();
+    render(withQueries(<CustomFieldsSection />));
+    await user.click(await screen.findByRole('button', { name: 'Edit Hobbies' }));
+    const form = screen.getByLabelText('Edit Hobbies');
+    const families = within(form).getByRole('group', { name: 'Families' });
+
+    await user.click(within(families).getByRole('button', { name: 'Add a family' }));
+    await user.click(within(form).getByRole('button', { name: /save/i }));
+    expect(toast.error).toHaveBeenCalledWith('Give each family a name, or remove the ones you do not need');
+    expect(api.update).not.toHaveBeenCalled();
+
+    await user.click(within(families).getByRole('button', { name: 'Remove the family Family 2' }));
+    await user.click(within(families).getByRole('button', { name: 'Remove the family Sport' }));
+    // An option renamed in the list of options is a new option: it starts in no family.
+    await user.clear(within(form).getByLabelText('Options (comma-separated)'));
+    await user.type(within(form).getByLabelText('Options (comma-separated)'), 'Golf, Wine');
+    await user.click(within(form).getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith('f-hobbies', expect.objectContaining({
+      options: ['Golf', 'Wine'], optionGroups: null,
+    })));
+  });
+});
+
+describe('member interests in one click', () => {
+  const made = (entityType: 'member' | 'lead'): CustomFieldDef => ({
+    id: `f-${entityType}-interests`, entityType, key: 'interests', label: 'Interests', type: 'multiselect', order: 0,
+    options: MEMBER_INTERESTS.flatMap((f) => f.options), optionGroups: MEMBER_INTERESTS.map((f) => ({ ...f, options: [...f.options] })),
+  });
+
+  beforeEach(() => {
+    api.setUpInterests.mockResolvedValue({
+      changed: true,
+      fields: [
+        { entityType: 'member', created: true, optionsAdded: [], familiesAdded: [], optionsGrouped: [], field: made('member') },
+        { entityType: 'lead', created: true, optionsAdded: [], familiesAdded: [], optionsGrouped: [], field: made('lead') },
+      ],
+    });
+  });
+
+  it('says what it will add, and sets it up when asked', async () => {
+    const user = userEvent.setup();
+    render(withQueries(<CustomFieldsSection />));
+    const card = await screen.findByRole('region', { name: 'Set up member interests' });
+    expect(card).toHaveTextContent('24 interests in four families: Sport & Wellness, Lifestyle, Culture & Travel and Business & Engagement');
+
+    await user.click(within(card).getByRole('button', { name: 'Set up member interests' }));
+    const dialog = await screen.findByRole('alertdialog');
+    const adds = within(dialog).getByLabelText('What it adds');
+    expect(within(adds).getByText('Culture & Travel')).toBeInTheDocument();
+    expect(within(adds).getByText('Classical music & opera, Luxury travel, Hunting & fishing, Family activities')).toBeInTheDocument();
+    expect(api.setUpInterests).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: /set up interests/i }));
+    await waitFor(() => expect(api.setUpInterests).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith('Member interests are ready: 24 interests in four families, on members and leads.');
+  });
+
+  it('offers to complete a field the club already has, and says what was added', async () => {
+    api.fields.mockImplementation(async (entity) => (entity === 'member'
+      ? [{ id: 'f-own', entityType: 'member', key: 'interests', label: 'Interests', type: 'multiselect', order: 0, options: ['Wine', 'Chess'] }]
+      : []));
+    api.setUpInterests.mockResolvedValue({
+      changed: true,
+      fields: [
+        { entityType: 'member', created: false, optionsAdded: MEMBER_INTERESTS.flatMap((f) => f.options).filter((o) => o !== 'Wine'), familiesAdded: MEMBER_INTERESTS.map((f) => f.name), optionsGrouped: ['Wine'], field: made('member') },
+        { entityType: 'lead', created: true, optionsAdded: [], familiesAdded: [], optionsGrouped: [], field: made('lead') },
+      ],
+    });
+    const user = userEvent.setup();
+    render(withQueries(<CustomFieldsSection />));
+    const card = await screen.findByRole('region', { name: 'Complete your member interests' });
+    await user.click(within(card).getByRole('button', { name: 'Add what is missing' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('keeps its options and everything already chosen in it');
+    await user.click(screen.getByRole('button', { name: /set up interests/i }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+      'Member interests are set up: added 23 interests and 4 families on members and made the Interests field on leads. Everything already chosen is kept.',
+    ));
+  });
+
+  it('is not offered once both have the whole catalogue, nor to whoever may not manage settings', async () => {
+    api.fields.mockImplementation(async (entity) => (entity === 'member' ? [made('member')] : entity === 'lead' ? [BUDGET, made('lead')] : []));
+    const { unmount } = render(withQueries(<CustomFieldsSection />));
+    // The leads' Interests field is listed, so both kinds have been read.
+    await screen.findByText('Sport & Wellness (8) · Lifestyle (7) · Culture & Travel (4) · Business & Engagement (5)');
+    await waitFor(() => expect(api.fields).toHaveBeenCalledWith('member'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole('region', { name: /member interests/i })).not.toBeInTheDocument();
+    unmount();
+
+    // A read-only role (Miguel's) sees the fields and their families, but no button to change them.
+    api.fields.mockImplementation(async (entity) => (entity === 'lead' ? [BUDGET] : []));
+    as([PERMISSION.ExportRecords]);
+    render(withQueries(<CustomFieldsSection />));
+    await screen.findByText('Budget');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole('button', { name: /set up member interests/i })).not.toBeInTheDocument();
+  });
+
+  it('says why when the server refuses', async () => {
+    api.setUpInterests.mockRejectedValue(new Error('The leads already have a field “Interests” with the key “interests” that is not a multiple choice, so it can\'t hold the interests. Nothing was changed'));
+    const user = userEvent.setup();
+    render(withQueries(<CustomFieldsSection />));
+    await user.click(within(await screen.findByRole('region', { name: 'Set up member interests' })).getByRole('button', { name: 'Set up member interests' }));
+    await user.click(await screen.findByRole('button', { name: /set up interests/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('not a multiple choice')));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
   });
 });
 

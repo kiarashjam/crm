@@ -6,7 +6,7 @@ import { Label } from '@/app/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/app/components/ui/popover';
 import { cn } from '@/app/components/ui/utils';
 import {
-  describeCondition, fieldCondition, hasFlexFilters, opsFor, readFlexParams, writeFlexParams,
+  describeCondition, fieldCondition, hasFlexFilters, opsFor, optionSections, readFlexParams, writeFlexParams,
   type CustomFieldDef, type CustomFieldEntity, type FlexFilters,
 } from '@/app/api';
 import { useFieldDefinitions, useTags } from '@/app/hooks/queries';
@@ -201,7 +201,8 @@ function FieldFilter({ fields, onAdd }: { fields: CustomFieldDef[]; onAdd: (cond
   };
 
   const inputType = field?.type === 'number' || field?.type === 'money' ? 'number' : field?.type === 'date' ? 'date' : 'text';
-  const choices = field?.options ?? [];
+  // A field's options in their families, as its record form shows them.
+  const sections = field ? optionSections(field) : [];
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -229,7 +230,15 @@ function FieldFilter({ fields, onAdd }: { fields: CustomFieldDef[]; onAdd: (cond
             {field?.type === 'select' ? (
               <select id="flex-value" className={selectClass} value={value} onChange={(e) => setValue(e.target.value)}>
                 <option value="">Pick…</option>
-                {choices.map((c) => <option key={c} value={c}>{c}</option>)}
+                {sections.map((section) => (
+                  section.name === null
+                    ? section.options.map((c) => <option key={c} value={c}>{c}</option>)
+                    : (
+                      <optgroup key={section.name} label={section.name}>
+                        {section.options.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </optgroup>
+                    )
+                ))}
               </select>
             ) : (
               <Input id="flex-value" type={inputType} value={value} onChange={(e) => setValue(e.target.value)} className="mt-1 h-9" />
@@ -249,14 +258,19 @@ function FieldFilter({ fields, onAdd }: { fields: CustomFieldDef[]; onAdd: (cond
           </div>
         )}
         {spec?.takes === 'many' && (
-          <fieldset className="space-y-1">
+          <fieldset className="max-h-72 space-y-1 overflow-y-auto">
             <legend className="text-xs font-medium">Options</legend>
-            {choices.map((c) => (
-              <label key={c} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={picked.includes(c)}
-                  onChange={(e) => setPicked(e.target.checked ? [...picked, c] : picked.filter((p) => p !== c))} />
-                {c}
-              </label>
+            {sections.map((section) => (
+              <div key={section.name ?? ''} role={section.name ? 'group' : undefined} aria-label={section.name ?? undefined} className="space-y-1">
+                {section.name && <p className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{section.name}</p>}
+                {section.options.map((c) => (
+                  <label key={c} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={picked.includes(c)}
+                      onChange={(e) => setPicked(e.target.checked ? [...picked, c] : picked.filter((p) => p !== c))} />
+                    {c}
+                  </label>
+                ))}
+              </div>
             ))}
           </fieldset>
         )}

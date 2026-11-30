@@ -34,7 +34,13 @@ public interface ICustomFieldRepository
     /// empties the field), changing rows in place where it can, in one save. False when
     /// another save of the same record and field got there first.
     /// </summary>
+    /// <param name="auditLine">
+    /// A line for the record's history, written in the same save: kept only when the values are.
+    /// The audit trail does not watch values itself; a caller whose change is a person's to see
+    /// (a member choosing their interests on the website) says what changed here.
+    /// </param>
     Task<bool> ApplyEntriesAsync(
         string entityType, Guid recordId, Guid? organizationId, Guid ownerUserId,
-        IReadOnlyDictionary<CustomFieldDefinition, List<CustomFieldEntry>> wanted, CancellationToken ct = default);
+        IReadOnlyDictionary<CustomFieldDefinition, List<CustomFieldEntry>> wanted, CancellationToken ct = default,
+        AuditEvent? auditLine = null);
 }

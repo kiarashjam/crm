@@ -38,6 +38,7 @@ export const nav = {
   'nav.posTickets': 'POS tickets',
   'nav.members': 'Members',
   'nav.importMembers': 'Import members',
+  'nav.circles': 'Clubs within the club',
   'nav.households': 'Households',
   'nav.applications': 'Applications',
   'nav.corporateMemberships': 'Corporate memberships',

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Megaphone,
   Plus,
@@ -57,7 +58,9 @@ import {
   type SegmentFilter,
 } from '@/app/api/campaigns';
 import { MEMBER_TIERS } from '@/app/api/members';
-import { cleanAudience, habitsInWords, leftOutCounts } from '@/app/api/memberAudience';
+import {
+  cleanAudience, habitsInWords, leftOutCounts, presetAudience, readAudiencePreset, withoutAudiencePreset,
+} from '@/app/api/memberAudience';
 import { CATEGORIES, commStatusLabel, type CommCategory, type CommStatus } from '@/app/api/communications';
 import { AudienceFilters } from '@/app/components/audience/AudienceFilters';
 import { AudienceSummary } from '@/app/components/audience/AudienceSummary';
@@ -71,6 +74,7 @@ import {
 } from '@/app/components/views';
 import { WriteOnly } from '@/app/components/WriteOnly';
 import { PERMISSION } from '@/app/api/organizations';
+import { useMay } from '@/app/hooks/useMay';
 import {
   useCampaignAudience, useCampaignRecipients, useCampaigns, useClubCatalog, useClubEvents, useSavedCampaignAudience,
 } from '@/app/hooks/queries/club';
@@ -180,6 +184,19 @@ export default function Campaigns() {
   const segmentOf = (f: FormState): SegmentFilter => cleanAudience(f.segment);
 
   const openCreate = () => setForm({ ...EMPTY_FORM });
+
+  // An audience handed over in the address (a circle's "Email this group") opens a new campaign
+  // for it, for those who may write one; once taken, it leaves the address, so a reload does not
+  // open the composer again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const may = useMay();
+  const presetKey = (readAudiencePreset(searchParams) ?? []).join('\n');
+  useEffect(() => {
+    if (!presetKey) return;
+    if (may(PERMISSION.ClubMembers)) setForm({ ...EMPTY_FORM, segment: presetAudience(presetKey.split('\n')) });
+    setSearchParams((now) => withoutAudiencePreset(now), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- taken once, when a preset arrives
+  }, [presetKey]);
   const openEdit = (c: Campaign) => setForm({
     id: c.id, version: c.version, name: c.name, category: c.category, purpose: c.purpose, subject: c.subject, body: c.body,
     segment: c.segment ?? {}, sendAt: toLocalInput(c.scheduledAtUtc),

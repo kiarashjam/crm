@@ -75,7 +75,8 @@ public sealed class CustomFieldRepository : ICustomFieldRepository
 
     public async Task<bool> ApplyEntriesAsync(
         string entityType, Guid recordId, Guid? organizationId, Guid ownerUserId,
-        IReadOnlyDictionary<CustomFieldDefinition, List<CustomFieldEntry>> wanted, CancellationToken ct = default)
+        IReadOnlyDictionary<CustomFieldDefinition, List<CustomFieldEntry>> wanted, CancellationToken ct = default,
+        AuditEvent? auditLine = null)
     {
         var fieldIds = wanted.Keys.Select(f => f.Id).ToList();
         var existing = await _db.CustomFieldEntries
@@ -131,6 +132,7 @@ public sealed class CustomFieldRepository : ICustomFieldRepository
             keep.UpdatedAtUtc = now;
         }
 
+        if (auditLine != null) _db.AuditEvents.Add(auditLine);
         try
         {
             await _db.SaveChangesAsync(ct);
@@ -139,9 +141,10 @@ public sealed class CustomFieldRepository : ICustomFieldRepository
         catch (DbUpdateException)
         {
             // Another save of the same record wrote its row first (the unique index) or removed
-            // one this save changed: nothing of this one was written.
+            // one this save changed: nothing of this one was written, its history line included.
             foreach (var entry in _db.ChangeTracker.Entries<CustomFieldEntry>().ToList())
                 entry.State = EntityState.Detached;
+            if (auditLine != null) _db.Entry(auditLine).State = EntityState.Detached;
             return false;
         }
     }

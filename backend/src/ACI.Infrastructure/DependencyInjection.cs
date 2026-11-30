@@ -75,6 +75,8 @@ public static class DependencyInjection
         // Newsletters to leads, and the meetings they book on the website.
         services.AddScoped<ILeadNewsletterRepository, LeadNewsletterRepository>();
         services.AddScoped<IMeetingBookingRepository, MeetingBookingRepository>();
+        // The club's members as its website names them, when members choose their interests there.
+        services.AddScoped<IWebsiteMemberLookup, WebsiteMemberLookup>();
         services.AddScoped<IEmailImageRepository, EmailImageRepository>();
         services.AddScoped<IEmailTemplateRepository, EmailTemplateRepository>();
         services.AddScoped<IAutomationRepository, AutomationRepository>();
@@ -90,6 +92,8 @@ public static class DependencyInjection
         services.AddScoped<IMemberAudience, MemberAudienceService>();
         // Invitations to an event, with each member's reply link, and the expected attendance.
         services.AddScoped<IEventInvitations, EventInvitationService>();
+        // The clubs within the club: members who share an interest, and the events held for them.
+        services.AddScoped<IClubCircles, ClubCircleService>();
         services.AddScoped<IClubReservations, ClubReservationService>();
         services.AddSingleton<ILedgerReadObserver, NoLedgerReadObserver>();
         // The club's price catalogue, and the billing that runs on the ledger.

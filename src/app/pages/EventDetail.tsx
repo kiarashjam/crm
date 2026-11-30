@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   CalendarHeart,
   Clock,
@@ -48,6 +48,7 @@ import {
   type EventAttendee as Attendee,
 } from '@/app/api/eventAttendees';
 import { ApiError } from '@/app/api/apiClient';
+import { presetAudience, readAudiencePreset, withoutAudiencePreset } from '@/app/api/memberAudience';
 import { usePageLoading } from '@/app/components/LoadingOverlay';
 import { ClubReadState } from '@/app/components/ClubReadState';
 import { NONE, useClubEvent, useClubMembers, useClubReads, useEventAttendees } from '@/app/hooks/queries';
@@ -135,6 +136,11 @@ export default function EventDetail() {
   // Attendees this browser kept before the list moved to the server.
   const [toUpload, setToUpload] = useState<Attendee[]>([]);
   const [uploading, setUploading] = useState(false);
+  // An audience handed over in the address (a circle's "Invite to an event") opens "Invite
+  // members" with it; once taken, it leaves the address, so a reload does not open it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const presetKey = (readAudiencePreset(searchParams) ?? []).join('\n');
+  const invitePreset = useMemo(() => (presetKey ? presetAudience(presetKey.split('\n')) : null), [presetKey]);
 
   useEffect(() => {
     setToUpload(id ? localAttendeesToUpload(id) : []);
@@ -492,7 +498,11 @@ export default function EventDetail() {
           )}
 
           {/* Who was invited and what they answered, the one reminder, and the expected attendance. */}
-          <InvitationsPanel event={event} />
+          <InvitationsPanel
+            event={event}
+            preset={invitePreset}
+            onPresetUsed={() => setSearchParams((now) => withoutAudiencePreset(now), { replace: true })}
+          />
 
           {/* The list and the door, kept by whoever runs the club's members or the front desk. */}
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">

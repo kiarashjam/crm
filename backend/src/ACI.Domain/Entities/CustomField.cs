@@ -25,6 +25,20 @@ public class CustomFieldDefinition : Common.BaseEntity
     /// <summary>The choices for a single or multi select field, as a JSON array.</summary>
     public string? OptionsJson { get; set; }
 
+    /// <summary>
+    /// The families a select field's options are shown in, as a JSON array of
+    /// <c>{"name": "Sport &amp; Wellness", "options": ["Golf", "Tennis &amp; padel"]}</c> in the
+    /// order they are shown; null for none. Every option named is one of <see cref="OptionsJson"/>,
+    /// each in one family at most; options in none are shown after the families.
+    /// </summary>
+    /// <remarks>
+    /// A club keeps its members' interests in one long multiple choice (golf, wine, opera,
+    /// networking…); grouped, a page shows four short lists people can read instead of thirty
+    /// boxes in a row. The values themselves are the options, whatever family they are in, so
+    /// filters, audiences and imports are unchanged by it.
+    /// </remarks>
+    public string? OptionGroupsJson { get; set; }
+
     public bool Required { get; set; }
 
     /// <summary>

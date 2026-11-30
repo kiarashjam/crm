@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { Campaign, CampaignAudience } from '@/app/api/campaigns';
 import type { CustomFieldDef } from '@/app/api/customFields';
 import { withQueries } from '@/test/queryWrapper';
@@ -126,6 +126,27 @@ describe('the campaign editor’s audience', () => {
     const { dialog } = await openEditor();
     expect(await within(dialog).findByText(/add a field such as “Interests”/)).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'Settings › Fields & Tags' })).toHaveAttribute('href', '/settings?tab=customFields');
+  });
+
+  it('opens a new campaign for a circle handed over in the address, with that audience, and drops it from there', async () => {
+    function Address() {
+      return <p data-testid="address">{useLocation().search}</p>;
+    }
+    render(withQueries(
+      <MemoryRouter initialEntries={[`/campaigns?audienceField=${encodeURIComponent('interests:any:Wine')}`]}>
+        <Routes>
+          <Route path="/campaigns" element={<><Campaigns /><Address /></>} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(api.audience).toHaveBeenLastCalledWith(
+      { statuses: ['Active'], fields: ['interests:any:Wine'] }, 'marketing', expect.anything(),
+    ));
+    expect(await within(dialog).findByText('Interests has any of Wine')).toBeInTheDocument();
+    // Taken once: a reload of the page does not open the composer again.
+    expect(screen.getByTestId('address')).toBeEmptyDOMElement();
   });
 
   it('a count that did not load says so, with a way to try again', async () => {

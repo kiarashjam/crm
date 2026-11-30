@@ -176,4 +176,16 @@ describe('Campaigns', () => {
     expect(screen.getByRole('button', { name: /Send now/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Delete Founders dinner/ })).toBeInTheDocument();
   });
+
+  it.each([
+    ['a read-only member', () => asViewer()],
+    ['a member without club.members', () => as([PERMISSION.FrontDesk])],
+  ])('open no composer for %s handed a circle’s audience in the address', async (_who, signIn) => {
+    signIn();
+    const Page = await Campaigns();
+    render(withQueries(<MemoryRouter initialEntries={['/campaigns?audienceField=interests%3Aany%3AWine']}><Page /></MemoryRouter>));
+
+    expect(await screen.findByText('Wine evening')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });

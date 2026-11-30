@@ -30,6 +30,7 @@ import {
   LayoutTemplate,
   Megaphone,
   Menu,
+  Orbit,
   MessageSquareText,
   Paperclip,
   PlugZap,
@@ -176,6 +177,7 @@ const GROUPS: NavGroupDef[] = [
       { path: '/members', label: 'nav.members', icon: Crown, module: 'club', children: [
         { path: '/members/import', label: 'nav.importMembers', icon: FileUp },
       ] },
+      { path: '/circles', label: 'nav.circles', icon: Orbit, module: 'club' },
       { path: '/households', label: 'nav.households', icon: Home, module: 'club' },
       { path: '/applications', label: 'nav.applications', icon: ClipboardList, module: 'club' },
       { path: '/renewals', label: 'nav.renewals', icon: RefreshCw, module: 'club' },

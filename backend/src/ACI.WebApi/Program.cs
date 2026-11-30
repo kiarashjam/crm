@@ -187,6 +187,17 @@ try
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
             }));
+        // Members choosing their interests on the club's website, asked and posted by the website's
+        // server: the catalogue for each visit to the page, and each member's choice. Per caller
+        // address, as the meetings above; a post with a wrong signature is refused before anything is read.
+        options.AddPolicy("public-interests", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            "interests:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
         // The unsubscribe link: a person opens it once or twice. Per token, like the
         // two above; a forged token fails its signature check before any database work.
         options.AddPolicy("public-unsubscribe", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
@@ -514,6 +525,7 @@ try
     builder.Services.AddScoped<IOnboardingService, OnboardingService>();
     builder.Services.AddScoped<ILeadNewsletterService, LeadNewsletterService>();
     builder.Services.AddScoped<IMeetingBookingService, MeetingBookingService>();
+    builder.Services.AddScoped<IMemberInterestsService, MemberInterestsService>();
     builder.Services.AddScoped<IReferralHandoffSync, ReferralHandoffSync>();
     builder.Services.AddScoped<IEmailImageService, EmailImageService>();
     builder.Services.AddScoped<IEmailTemplateService, EmailTemplateService>();

@@ -390,6 +390,25 @@ public static partial class DomainErrors
 
         public static Error InvalidValue(string label, string expected) => new(
             "CustomField.InvalidValue", $"{label} {expected}");
+
+        /// <summary>Families sent for a field's options that do not fit it (CustomFieldOptionGroups).</summary>
+        public static Error InvalidFamilies(string why) => new("CustomField.InvalidFamilies", why);
+
+        public static readonly Error InterestsNeedOrganization = new(
+            "CustomField.InterestsNeedOrganization", "Member interests are set up in a club's workspace; switch to it first");
+
+        // ".Conflict" is what maps this to 409: the field is there, but of a kind that cannot hold the catalogue.
+        public static Error InterestsNotMultiSelect(string records, string label) => new(
+            "CustomField.InterestsNotMultiSelect.Conflict",
+            $"The {records} already have a field “{label}” with the key “interests” that is not a multiple choice, so it can't hold the interests. Nothing was changed");
+
+        public static Error InterestsTooMany(string records, int max) => new(
+            "CustomField.InterestsTooMany",
+            $"The interests field on {records} would have more than {max} options with the catalogue added. Remove some options first; nothing was changed");
+
+        public static Error InterestsTooManyFamilies(string records, int max) => new(
+            "CustomField.InterestsTooManyFamilies",
+            $"The interests field on {records} would have more than {max} families with the catalogue added. Remove some families first; nothing was changed");
     }
 
     /// <summary>
