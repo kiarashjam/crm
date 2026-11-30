@@ -5557,6 +5557,9 @@ namespace ACI.Infrastructure.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
+                    b.Property<string>("OptionGroupsJson")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("OptionsJson")
                         .HasColumnType("nvarchar(max)");
 
