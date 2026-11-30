@@ -89,7 +89,8 @@ export function OptionFamiliesEditor({ options, families, onChange, disabled = f
   const ungrouped = options.filter((o) => !familyOf(o));
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:col-span-2" role="group" aria-label="Families">
+    // min-w-0: in the form's grid, a long option and its dropdown would otherwise widen the whole form on a phone.
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:col-span-2" role="group" aria-label="Families">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-700">Families <span className="font-normal text-slate-400">(optional)</span></p>
@@ -112,7 +113,7 @@ export function OptionFamiliesEditor({ options, families, onChange, disabled = f
                 placeholder="Family name, e.g. Sport & Wellness"
                 disabled={disabled}
                 onChange={(e) => rename(family.key, e.target.value)}
-                className="h-8 text-sm font-medium"
+                className="h-8 min-w-0 text-sm font-medium"
               />
               <button type="button" className={iconButton} onClick={() => shift(i, -1)} disabled={disabled || i === 0} aria-label={`Move ${label(family, i)} up`}>
                 <ArrowUp className="h-4 w-4" aria-hidden />

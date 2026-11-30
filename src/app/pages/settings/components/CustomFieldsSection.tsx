@@ -209,7 +209,8 @@ export function CustomFieldsSection() {
                         {f.type === 'link' && f.linkEntityType ? ` · ${f.linkEntityType}` : ''}
                       </span>
                       {hasOptions(f.type) && f.options && (
-                        <span className="ml-2 truncate text-xs text-slate-500">
+                        // Its own line, so a long list (a club's interests) is cut short instead of widening the page.
+                        <span className="mt-0.5 block truncate text-xs text-slate-500">
                           {f.optionGroups?.length
                             ? optionSections(f).map((s) => `${s.name} (${s.options.length})`).join(' · ')
                             : f.options.join(', ')}
