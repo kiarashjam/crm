@@ -112,7 +112,7 @@ public class EndpointModuleTests
         { "RenewalsController", WorkspaceModules.Club }, { "ReferralsController", WorkspaceModules.Club },
         { "ClubClientAccountsController", WorkspaceModules.Club }, { "CorporateMembershipsController", WorkspaceModules.Club },
         { "MemberCorporateSeatController", WorkspaceModules.Club }, { "PrivateEventsController", WorkspaceModules.Club },
-        { "EventInvitationsController", WorkspaceModules.Club },
+        { "EventInvitationsController", WorkspaceModules.Club }, { "CirclesController", WorkspaceModules.Club },
         { "LeadsController", WorkspaceModules.Sales }, { "DealsController", WorkspaceModules.Sales },
         { "PipelinesController", WorkspaceModules.Sales }, { "SequencesController", WorkspaceModules.Sales },
         { "ReportingController", WorkspaceModules.Sales }, { "ContractsController", WorkspaceModules.Sales },
