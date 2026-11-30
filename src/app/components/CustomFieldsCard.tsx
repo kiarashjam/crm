@@ -9,11 +9,11 @@ import { Button } from '@/app/components/ui/button';
 import { Checkbox } from '@/app/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/app/components/ui/popover';
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
 } from '@/app/components/ui/select';
 import { getMembers } from '@/app/api/members';
 import {
-  changedValues, globalSearch, isEmptyValue, saveFieldValues, PERMISSION,
+  changedValues, globalSearch, isEmptyValue, optionSections, saveFieldValues, PERMISSION,
   type CustomFieldEntity, type CustomFieldDef, type CustomFieldValues, type CustomFieldValue, type LinkValue, type MoneyValue,
 } from '@/app/api';
 import { queryKeys, useFieldDefinitions, useFieldValues, useWorkspaceScope } from '@/app/hooks/queries';
@@ -158,7 +158,16 @@ function FieldEditor({ field: f, value: v, disabled, onChange }: {
           <Select value={typeof v === 'string' ? v : ''} onValueChange={(val) => onChange(val)} disabled={disabled}>
             <SelectTrigger id={id} className="mt-1 h-9"><SelectValue placeholder="Select…" /></SelectTrigger>
             <SelectContent>
-              {(f.options ?? []).map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}
+              {optionSections(f).map((section) => (
+                section.name === null
+                  ? section.options.map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)
+                  : (
+                    <SelectGroup key={section.name}>
+                      <SelectLabel className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{section.name}</SelectLabel>
+                      {section.options.map((opt) => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}
+                    </SelectGroup>
+                  )
+              ))}
             </SelectContent>
           </Select>
           {!f.required && typeof v === 'string' && v && !disabled && (
@@ -168,21 +177,34 @@ function FieldEditor({ field: f, value: v, disabled, onChange }: {
       );
     case 'multiselect': {
       const picked = Array.isArray(v) ? v : [];
+      const box = (opt: string) => (
+        <label key={opt} className="flex items-center gap-1.5 text-sm text-slate-700">
+          <Checkbox
+            checked={picked.includes(opt)}
+            disabled={disabled}
+            onCheckedChange={(c) => onChange(c === true ? [...picked, opt] : picked.filter((p) => p !== opt))}
+          />
+          {opt}
+        </label>
+      );
+      const sections = optionSections(f);
+      const plain = sections.every((s) => s.name === null);
       return (
         <fieldset>
           <legend><FieldLabel field={f} /></legend>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-            {(f.options ?? []).map((opt) => (
-              <label key={opt} className="flex items-center gap-1.5 text-sm text-slate-700">
-                <Checkbox
-                  checked={picked.includes(opt)}
-                  disabled={disabled}
-                  onCheckedChange={(c) => onChange(c === true ? [...picked, opt] : picked.filter((p) => p !== opt))}
-                />
-                {opt}
-              </label>
-            ))}
-          </div>
+          {plain ? (
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">{sections.flatMap((s) => s.options).map(box)}</div>
+          ) : (
+            // A long list (a club's interests) read as a few short ones, each under its family.
+            <div className="mt-1 space-y-2">
+              {sections.map((section) => (
+                <div key={section.name ?? ''} role="group" aria-label={section.name ?? undefined}>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{section.name}</p>
+                  <div className="mt-0.5 flex flex-wrap gap-x-4 gap-y-1">{section.options.map(box)}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </fieldset>
       );
     }

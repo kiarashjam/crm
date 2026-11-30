@@ -125,6 +125,43 @@ describe("a list's tag and field filters", () => {
     expect(onSortField).toHaveBeenCalledWith('spend', 'desc');
   });
 
+  it("offers a field's options under their families, as its record form shows them", async () => {
+    api.fields.mockResolvedValue([
+      ...FIELDS,
+      {
+        id: 'f3', entityType: 'contact', key: 'interests', label: 'Interests', type: 'multiselect', order: 2,
+        options: ['Golf', 'Wine', 'Bridge', 'Tennis & padel'],
+        optionGroups: [{ name: 'Sport & Wellness', options: ['Golf', 'Tennis & padel'] }, { name: 'Lifestyle', options: ['Wine'] }],
+      },
+      {
+        id: 'f4', entityType: 'contact', key: 'venue', label: 'Venue', type: 'select', order: 3,
+        options: ['Terrace', 'Library'], optionGroups: [{ name: 'Outside', options: ['Terrace'] }],
+      },
+    ]);
+    const user = userEvent.setup();
+    render(withQueries(
+      <Address>{(params, set) => <FlexFilterBar entity="contact" params={params} onChange={set} />}</Address>,
+    ));
+
+    await user.click(await screen.findByRole('button', { name: 'Field filter' }));
+    await user.selectOptions(screen.getByLabelText('Field'), 'interests');
+    const sport = screen.getByRole('group', { name: 'Sport & Wellness' });
+    expect(within(sport).getAllByRole('checkbox').map((c) => c.parentElement?.textContent)).toEqual(['Golf', 'Tennis & padel']);
+    expect(within(screen.getByRole('group', { name: 'Lifestyle' })).getByLabelText('Wine')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Other' })).getByLabelText('Bridge')).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Tennis & padel'));
+    await user.click(screen.getByLabelText('Wine'));
+    await user.click(screen.getByRole('button', { name: /add filter/i }));
+    expect(new URLSearchParams(screen.getByLabelText('address').textContent ?? '').getAll('field')).toEqual(['interests:any:Tennis & padel|Wine']);
+
+    // A dropdown's: in groups of its own list.
+    await user.click(screen.getByRole('button', { name: 'Field filter' }));
+    await user.selectOptions(screen.getByLabelText('Field'), 'venue');
+    const value = screen.getByLabelText('Value');
+    expect(within(value).getByRole('group', { name: 'Outside' })).toHaveTextContent('Terrace');
+    expect(within(value).getByRole('group', { name: 'Other' })).toHaveTextContent('Library');
+  });
+
   it('shows nothing where the workspace has no tags or fields', async () => {
     api.fields.mockResolvedValue([]);
     api.tags.mockResolvedValue([]);

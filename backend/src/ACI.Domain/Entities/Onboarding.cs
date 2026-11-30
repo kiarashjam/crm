@@ -19,7 +19,9 @@ public class OnboardingSettings : Common.BaseEntity
 
     /// <summary>
     /// Signs every handoff (X-Cadence-Signature-256), and gives each handoff the token its
-    /// progress reports are posted with. Made by Cadence and shown once.
+    /// progress reports are posted with. Made by Cadence and shown once. The website signs
+    /// what it posts back with it too: meetings booked (/api/public/meetings) and members'
+    /// interests (/api/public/member-interests).
     /// </summary>
     public string? WebhookSecret { get; set; }
 

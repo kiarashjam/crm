@@ -79,7 +79,7 @@ public sealed class CustomFieldService : ICustomFieldService
             Order = existing.Count == 0 ? 0 : existing.Max(d => d.Order) + 1,
             CreatedAtUtc = DateTime.UtcNow,
         };
-        var shaped = await ShapeAsync(definition, organizationId, request.Options, request.Currency, request.LinkEntityType, ct);
+        var shaped = await ShapeAsync(definition, organizationId, request.Options, request.OptionGroups, kept: null, request.Currency, request.LinkEntityType, ct);
         if (shaped.IsFailure) return Result.Failure<CustomFieldDefinitionDto>(shaped.Error);
         if (request.DefaultValue is { } raw)
         {
@@ -125,7 +125,9 @@ public sealed class CustomFieldService : ICustomFieldService
         definition.Type = type;
 
         var options = request.Options ?? (CustomFieldTypes.HasOptions(type) ? CustomFieldValues.Options(definition) : null);
-        var shaped = await ShapeAsync(definition, organizationId, options, request.Currency ?? definition.Currency, linkType, ct);
+        // Families not sent stay, following the options; sent as null they are taken off.
+        var kept = request.Clears(nameof(UpdateCustomFieldRequest.OptionGroups)) ? null : CustomFieldOptionGroups.Read(definition);
+        var shaped = await ShapeAsync(definition, organizationId, options, request.OptionGroups, kept, request.Currency ?? definition.Currency, linkType, ct);
         if (shaped.IsFailure) return Result.Failure<CustomFieldDefinitionDto>(shaped.Error);
         if (request.Required is { } required) definition.Required = required;
 
@@ -174,6 +176,79 @@ public sealed class CustomFieldService : ICustomFieldService
         // values used to come back, typed for the field that was deleted, and block saves.
         await _repository.DeleteDefinitionAsync(definition, ct);
         return Result.Success();
+    }
+
+    public async Task<Result<InterestsSetUpDto>> SetUpInterestsAsync(Guid userId, Guid? organizationId, CancellationToken ct = default)
+    {
+        if (!await CanManageAsync(userId, organizationId, ct))
+            return Result.Failure<InterestsSetUpDto>(DomainErrors.CustomField.NotOwnerOrManager);
+        // Members carry fields only in an organization.
+        if (organizationId == null)
+            return Result.Failure<InterestsSetUpDto>(DomainErrors.CustomField.InterestsNeedOrganization);
+
+        // Every kind is checked before anything is written, so a refusal leaves both as they were.
+        var plans = new List<(string Kind, CustomFieldDefinition? Field, IReadOnlyList<CustomFieldDefinition> All, MemberInterests.Merged Merged)>();
+        foreach (var kind in new[] { RecordTypes.Member, RecordTypes.Lead })
+        {
+            var records = kind == RecordTypes.Member ? "members" : "leads";
+            var all = await _repository.TrackedDefinitionsAsync(userId, organizationId, kind, ct);
+            var field = all.FirstOrDefault(d => d.Key == MemberInterests.Key);
+            if (field != null && field.Type != CustomFieldTypes.MultiSelect)
+                return Result.Failure<InterestsSetUpDto>(DomainErrors.CustomField.InterestsNotMultiSelect(records, field.Label));
+            var merged = field == null
+                ? MemberInterests.Merge(Array.Empty<string>(), Array.Empty<CustomFieldOptionGroupDto>())
+                : MemberInterests.Merge(CustomFieldValues.Options(field), CustomFieldOptionGroups.Follow(CustomFieldOptionGroups.Read(field), CustomFieldValues.Options(field)));
+            if (merged.Options.Count > MaxOptions)
+                return Result.Failure<InterestsSetUpDto>(DomainErrors.CustomField.InterestsTooMany(records, MaxOptions));
+            if (merged.Groups.Count > CustomFieldOptionGroups.MaxGroups)
+                return Result.Failure<InterestsSetUpDto>(DomainErrors.CustomField.InterestsTooManyFamilies(records, CustomFieldOptionGroups.MaxGroups));
+            plans.Add((kind, field, all, merged));
+        }
+
+        var results = new List<(string Kind, bool Created, CustomFieldDefinition Field, MemberInterests.Merged Merged)>();
+        var changed = false;
+        foreach (var (kind, existing, all, merged) in plans)
+        {
+            var optionsJson = JsonSerializer.Serialize(merged.Options);
+            var groupsJson = CustomFieldOptionGroups.Write(merged.Groups);
+            if (existing != null)
+            {
+                // Only what it lacked is added: its label, its other options, what is chosen in it stay.
+                if (existing.OptionsJson != optionsJson || existing.OptionGroupsJson != groupsJson) changed = true;
+                existing.OptionsJson = optionsJson;
+                existing.OptionGroupsJson = groupsJson;
+                results.Add((kind, false, existing, merged));
+                continue;
+            }
+            var field = new CustomFieldDefinition
+            {
+                Id = Guid.NewGuid(),
+                OrganizationId = organizationId,
+                OwnerUserId = userId,
+                EntityType = kind,
+                Key = MemberInterests.Key,
+                Label = MemberInterests.Label,
+                Type = CustomFieldTypes.MultiSelect,
+                OptionsJson = optionsJson,
+                OptionGroupsJson = groupsJson,
+                Order = all.Count == 0 ? 0 : all.Max(d => d.Order) + 1,
+                CreatedAtUtc = DateTime.UtcNow,
+            };
+            changed = true;
+            results.Add((kind, true, field, merged));
+        }
+
+        // A field made is saved with the changes to the other, which the repository tracks.
+        var made = results.Where(r => r.Created).Select(r => r.Field).ToList();
+        foreach (var field in made) await _repository.AddDefinitionAsync(field, ct);
+        if (made.Count == 0 && changed) await _repository.SaveDefinitionAsync(results[0].Field, ct);
+
+        return Result.Success(new InterestsSetUpDto(changed, results.Select(r => new InterestsSetUpFieldDto(
+            r.Kind, r.Created,
+            r.Created ? Array.Empty<string>() : r.Merged.OptionsAdded,
+            r.Created ? Array.Empty<string>() : r.Merged.FamiliesAdded,
+            r.Merged.OptionsGrouped,
+            ToDto(r.Field))).ToList()));
     }
 
     public async Task<Result<IReadOnlyDictionary<string, JsonElement>>> GetValuesAsync(
@@ -283,19 +358,36 @@ public sealed class CustomFieldService : ICustomFieldService
         definition.Type != CustomFieldTypes.Link || CustomFieldValues.IsEmpty(value)
         || await _records.ExistsAsync(definition.LinkEntityType ?? "", value.GetProperty("id").GetGuid(), userId, organizationId, ct);
 
-    /// <summary>Sets the parts of a field that depend on its kind: options, currency, the kind of record it links to.</summary>
+    /// <summary>Sets the parts of a field that depend on its kind: options and their families, currency, the kind of record it links to.</summary>
+    /// <param name="groups">Families sent: checked against the options, and refused if they do not fit.</param>
+    /// <param name="kept">Families the field had, when none were sent: kept, less options no longer offered.</param>
     private async Task<Result> ShapeAsync(
-        CustomFieldDefinition definition, Guid? organizationId, IEnumerable<string>? options, string? currency, string? linkEntityType, CancellationToken ct)
+        CustomFieldDefinition definition, Guid? organizationId, IEnumerable<string>? options,
+        IReadOnlyList<CustomFieldOptionGroupDto>? groups, IReadOnlyList<CustomFieldOptionGroupDto>? kept,
+        string? currency, string? linkEntityType, CancellationToken ct)
     {
         definition.OptionsJson = null;
+        definition.OptionGroupsJson = null;
         definition.Currency = null;
         definition.LinkEntityType = null;
+        if (!CustomFieldTypes.HasOptions(definition.Type) && groups is { Count: > 0 })
+            return Result.Failure(DomainErrors.CustomField.InvalidFamilies("Only a dropdown or multiple choice field puts its options in families"));
         switch (definition.Type)
         {
             case CustomFieldTypes.Select or CustomFieldTypes.MultiSelect:
                 var cleaned = CleanOptions(options);
                 if (cleaned.Count == 0) return Result.Failure(DomainErrors.CustomField.OptionsRequired);
                 definition.OptionsJson = JsonSerializer.Serialize(cleaned);
+                if (groups != null)
+                {
+                    var families = CustomFieldOptionGroups.Clean(groups, cleaned);
+                    if (families.IsFailure) return Result.Failure(families.Error);
+                    definition.OptionGroupsJson = CustomFieldOptionGroups.Write(families.Value);
+                }
+                else if (kept != null)
+                {
+                    definition.OptionGroupsJson = CustomFieldOptionGroups.Write(CustomFieldOptionGroups.Follow(kept, cleaned));
+                }
                 break;
             case CustomFieldTypes.Money:
                 if (Blank(currency) is { } given)
@@ -468,9 +560,14 @@ public sealed class CustomFieldService : ICustomFieldService
 
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
 
-    private static CustomFieldDefinitionDto ToDto(CustomFieldDefinition d) =>
-        new(d.Id, d.EntityType, d.Key, d.Label, d.Type, CustomFieldTypes.HasOptions(d.Type) ? CustomFieldValues.Options(d) : null,
-            d.Required, d.Order, d.DefaultValueJson == null ? null : Parse(d.DefaultValueJson), d.Currency, d.LinkEntityType);
+    private static CustomFieldDefinitionDto ToDto(CustomFieldDefinition d)
+    {
+        var options = CustomFieldTypes.HasOptions(d.Type) ? CustomFieldValues.Options(d) : null;
+        var groups = options == null ? null : CustomFieldOptionGroups.Follow(CustomFieldOptionGroups.Read(d), options);
+        return new(d.Id, d.EntityType, d.Key, d.Label, d.Type, options,
+            d.Required, d.Order, d.DefaultValueJson == null ? null : Parse(d.DefaultValueJson), d.Currency, d.LinkEntityType,
+            groups is { Count: > 0 } ? groups : null);
+    }
 
     private static List<string> CleanOptions(IEnumerable<string>? options) =>
         (options ?? Array.Empty<string>())

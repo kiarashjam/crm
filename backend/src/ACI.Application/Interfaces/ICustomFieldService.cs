@@ -21,6 +21,13 @@ public interface ICustomFieldService
 
     Task<Result> DeleteDefinitionAsync(Guid userId, Guid? organizationId, Guid id, CancellationToken ct = default);
 
+    /// <summary>
+    /// The member interests catalogue (MemberInterests) as an "interests" multiple choice on
+    /// members and on leads: made where there is none, added to where there is one, never taken
+    /// from. Doing it again changes nothing.
+    /// </summary>
+    Task<Result<InterestsSetUpDto>> SetUpInterestsAsync(Guid userId, Guid? organizationId, CancellationToken ct = default);
+
     Task<Result<IReadOnlyDictionary<string, JsonElement>>> GetValuesAsync(
         Guid userId, Guid? organizationId, string? entityType, Guid recordId, CancellationToken ct = default);
 
