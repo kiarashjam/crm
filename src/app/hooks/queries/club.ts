@@ -34,6 +34,7 @@ import {
   getApplicationForm, getApplications, getContactMembership, getDealMembership, getLeadMembership, getMemberLinks,
 } from '@/app/api/applications';
 import { getHouseholds, getMemberHousehold } from '@/app/api/households';
+import { getCircle, getCircles, INTERESTS_FIELD } from '@/app/api/circles';
 import { queryKeys, workspacePrefix, type WorkspaceScope } from './queryKeys';
 import { timed } from './queryClient';
 import { useWorkspaceScope } from './useWorkspaceScope';
@@ -213,6 +214,22 @@ export function useMemberLinks(memberId: string) {
     queryKey: queryKeys.club.memberLinks(ws, memberId),
     queryFn: ({ signal }) => timed(signal, (s) => getMemberLinks(memberId, { signal: s })),
     enabled: memberId.length > 0,
+  });
+}
+
+/** The clubs within the club: one circle per option of the members' interests field. */
+export function useCircles(field: string = INTERESTS_FIELD) {
+  const ws = useWorkspaceScope();
+  return useQuery({ queryKey: queryKeys.club.circles(ws, field), queryFn: ({ signal }) => timed(signal, (s) => getCircles(field, { signal: s })) });
+}
+
+/** One circle, its members and the events held for it. Off while `option` is empty. */
+export function useCircle(option: string, field: string = INTERESTS_FIELD) {
+  const ws = useWorkspaceScope();
+  return useQuery({
+    queryKey: queryKeys.club.circle(ws, field, option),
+    queryFn: ({ signal }) => timed(signal, (s) => getCircle(option, field, { signal: s })),
+    enabled: option.length > 0,
   });
 }
 

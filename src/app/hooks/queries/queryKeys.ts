@@ -200,6 +200,11 @@ export const queryKeys = {
     households: (s: WorkspaceScope) => key(s, 'households', 'all'),
     memberHousehold: (s: WorkspaceScope, memberId: string) => key(s, 'households', 'member', memberId),
     memberLinks: (s: WorkspaceScope, memberId: string) => key(s, 'members', 'links', memberId),
+    // The clubs within the club, worked out from the members' interests, visits, check-ins and
+    // invitation rounds: read under 'members', which a member, a custom value or an event saved
+    // refreshes (api/dataChanged).
+    circles: (s: WorkspaceScope, field: string) => key(s, 'members', 'circles', field),
+    circle: (s: WorkspaceScope, field: string, option: string) => key(s, 'members', 'circle', field, option),
     personMembership: (s: WorkspaceScope, kind: 'lead' | 'contact' | 'deal', id: string) => key(s, 'members', 'membership', kind, id),
     // The club's figures, summed on the server from the ledger, the events and the members:
     // every write that moves money, a member, a booking or a check-in refreshes them

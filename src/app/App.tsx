@@ -84,6 +84,7 @@ const Communications = lazy(() => import('@/app/pages/Communications'));
 const MemberPortal = lazy(() => import('@/app/pages/MemberPortal'));
 const Households = lazy(() => import('@/app/pages/Households'));
 const Renewals = lazy(() => import('@/app/pages/Renewals'));
+const Circles = lazy(() => import('@/app/pages/Circles'));
 const CorporateMemberships = lazy(() => import('@/app/pages/CorporateMemberships'));
 const PrivateEvents = lazy(() => import('@/app/pages/PrivateEvents'));
 const PrivateEventDetail = lazy(() => import('@/app/pages/PrivateEventDetail'));
@@ -288,6 +289,7 @@ export default function App() {
                       <Route path="/members" element={<Members />} />
                       <Route path="/members/import" element={<MemberImport />} />
                       <Route path="/members/:id" element={<MemberDetail />} />
+                      <Route path="/circles" element={<Circles />} />
                       <Route path="/events" element={<Events />} />
                       <Route path="/events/:id" element={<EventDetail />} />
                       <Route path="/reservations" element={<Reservations />} />

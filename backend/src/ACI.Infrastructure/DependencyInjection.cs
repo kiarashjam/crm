@@ -90,6 +90,8 @@ public static class DependencyInjection
         services.AddScoped<IMemberAudience, MemberAudienceService>();
         // Invitations to an event, with each member's reply link, and the expected attendance.
         services.AddScoped<IEventInvitations, EventInvitationService>();
+        // The clubs within the club: members who share an interest, and the events held for them.
+        services.AddScoped<IClubCircles, ClubCircleService>();
         services.AddScoped<IClubReservations, ClubReservationService>();
         services.AddSingleton<ILedgerReadObserver, NoLedgerReadObserver>();
         // The club's price catalogue, and the billing that runs on the ledger.
