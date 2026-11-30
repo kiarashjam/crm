@@ -10,7 +10,7 @@ import {
 } from '@/app/components/ui/select';
 import { cn } from '@/app/components/ui/utils';
 import {
-  createFieldDefinition, deleteFieldDefinition, reorderFieldDefinitions, updateFieldDefinition, LINK_TARGETS, PERMISSION,
+  createFieldDefinition, deleteFieldDefinition, optionSections, reorderFieldDefinitions, updateFieldDefinition, LINK_TARGETS, PERMISSION,
   type CustomFieldEntity, type CustomFieldType, type CustomFieldDef, type CustomFieldValue,
 } from '@/app/api';
 import { useFieldDefinitions } from '@/app/hooks/queries';
@@ -19,6 +19,8 @@ import { useMay } from '@/app/hooks/useMay';
 import { useRegional } from '@/app/hooks/useMoney';
 import { usePageLoading } from '@/app/components/LoadingOverlay';
 import { TagsSection } from './TagsSection';
+import { MemberInterestsCard } from './MemberInterestsCard';
+import { OptionFamiliesEditor, draftsOf, groupsOf, type FamilyDraft } from './OptionFamiliesEditor';
 
 const ENTITIES: { id: CustomFieldEntity; label: string; one: string }[] = [
   { id: 'lead', label: 'Leads', one: 'lead' },
@@ -155,6 +157,8 @@ export function CustomFieldsSection() {
         </p>
       </div>
 
+      {modules.club && canManage && <MemberInterestsCard />}
+
       {/* Entity switcher */}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Kind of record">
         {entities.map((e) => (
@@ -205,7 +209,11 @@ export function CustomFieldsSection() {
                         {f.type === 'link' && f.linkEntityType ? ` · ${f.linkEntityType}` : ''}
                       </span>
                       {hasOptions(f.type) && f.options && (
-                        <span className="ml-2 truncate text-xs text-slate-500">{f.options.join(', ')}</span>
+                        <span className="ml-2 truncate text-xs text-slate-500">
+                          {f.optionGroups?.length
+                            ? optionSections(f).map((s) => `${s.name} (${s.options.length})`).join(' · ')
+                            : f.options.join(', ')}
+                        </span>
                       )}
                       {f.defaultValue !== null && f.defaultValue !== undefined && f.defaultValue !== '' && (
                         <span className="ml-2 text-xs text-slate-500">starts as {String(f.defaultValue)}</span>
@@ -325,10 +333,11 @@ export function CustomFieldsSection() {
   );
 }
 
-/** A field's label, options, required and default, changed in place. Its kind stays: values are kept in it. */
+/** A field's label, options and their families, required and default, changed in place. Its kind stays: values are kept in it. */
 function FieldEditForm({ field, onDone }: { field: CustomFieldDef; onDone: () => void }) {
   const [label, setLabel] = useState(field.label);
   const [options, setOptions] = useState((field.options ?? []).join(', '));
+  const [families, setFamilies] = useState<FamilyDraft[]>(() => draftsOf(field.optionGroups));
   const [required, setRequired] = useState(!!field.required);
   const [defaultText, setDefaultText] = useState(field.defaultValue === null || field.defaultValue === undefined || typeof field.defaultValue === 'object' ? '' : String(field.defaultValue));
   const [defaultTicked, setDefaultTicked] = useState(field.defaultValue === true);
@@ -336,6 +345,8 @@ function FieldEditForm({ field, onDone }: { field: CustomFieldDef; onDone: () =>
 
   const save = async () => {
     if (!label.trim()) { toast.error('Field label is required'); return; }
+    const arranged = groupsOf(families, parseOptions(options));
+    if (hasOptions(field.type) && arranged.problem !== undefined) { toast.error(arranged.problem); return; }
     setSaving(true);
     try {
       const nextDefault = takesDefault(field.type) ? defaultOf(field.type, defaultText, defaultTicked) : undefined;
@@ -343,6 +354,10 @@ function FieldEditForm({ field, onDone }: { field: CustomFieldDef; onDone: () =>
         label: label.trim(),
         required,
         ...(hasOptions(field.type) ? { options: parseOptions(options) } : {}),
+        // Sent with the options they arrange; none takes the families off.
+        ...(hasOptions(field.type) && arranged.problem === undefined
+          ? { optionGroups: arranged.groups.length > 0 ? arranged.groups : null }
+          : {}),
         // Null takes the default off; left out, it stays as it is.
         ...(takesDefault(field.type) ? { defaultValue: nextDefault ?? null } : {}),
       });
@@ -366,6 +381,9 @@ function FieldEditForm({ field, onDone }: { field: CustomFieldDef; onDone: () =>
           <Label htmlFor={`edit-options-${field.id}`}>Options (comma-separated)</Label>
           <Input id={`edit-options-${field.id}`} value={options} onChange={(e) => setOptions(e.target.value)} className="mt-1" />
         </div>
+      )}
+      {hasOptions(field.type) && (
+        <OptionFamiliesEditor options={parseOptions(options)} families={families} onChange={setFamilies} disabled={saving} />
       )}
       {takesDefault(field.type) && (
         field.type === 'checkbox' ? (
