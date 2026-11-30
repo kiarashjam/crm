@@ -146,6 +146,46 @@ describe('the custom fields on a record', () => {
     expect(toast.success).toHaveBeenCalledWith('Custom fields saved');
   });
 
+  it("shows a club's interests under their families, and saves them as the options they are", async () => {
+    // Radix Select asks the browser about pointer capture and scrolling, which happy-dom lacks.
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    proto.hasPointerCapture ??= () => false;
+    proto.releasePointerCapture ??= () => undefined;
+    proto.scrollIntoView ??= () => undefined;
+    as([PERMISSION.ClubMembers]);
+    api.fields.mockResolvedValue([
+      {
+        id: 'm1', entityType: 'member', key: 'interests', label: 'Interests', type: 'multiselect', order: 0,
+        options: ['Golf', 'Wine', 'Bridge', 'Tennis & padel'],
+        optionGroups: [{ name: 'Sport & Wellness', options: ['Golf', 'Tennis & padel'] }, { name: 'Lifestyle', options: ['Wine'] }],
+      },
+      {
+        id: 'm2', entityType: 'member', key: 'table', label: 'Table', type: 'select', order: 1,
+        options: ['Terrace', 'Library'], optionGroups: [{ name: 'Outside', options: ['Terrace'] }],
+      },
+    ]);
+    api.values.mockResolvedValue({ interests: ['Golf'] });
+    const user = userEvent.setup();
+    renderIn(<CustomFieldsCard entityType="member" recordId="m-1" />);
+
+    const interests = await screen.findByRole('group', { name: /^Interests/ });
+    const names = (group: HTMLElement) => within(group).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent);
+    expect(names(within(interests).getByRole('group', { name: 'Sport & Wellness' }))).toEqual(['Golf', 'Tennis & padel']);
+    expect(names(within(interests).getByRole('group', { name: 'Lifestyle' }))).toEqual(['Wine']);
+    expect(names(within(interests).getByRole('group', { name: 'Other' }))).toEqual(['Bridge']);
+    expect(within(interests).getByRole('checkbox', { name: 'Golf' })).toBeChecked();
+
+    await user.click(within(interests).getByRole('checkbox', { name: 'Wine' }));
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('member', 'm-1', { interests: ['Golf', 'Wine'] }));
+
+    // A dropdown's options in its families too.
+    await user.click(screen.getByLabelText('Table'));
+    const list = await screen.findByRole('listbox');
+    expect(within(list).getByRole('group', { name: 'Outside' })).toHaveTextContent('Terrace');
+    expect(within(list).getByRole('group', { name: 'Other' })).toHaveTextContent('Library');
+  });
+
   it('marks required fields and will not empty one that is filled', async () => {
     const user = userEvent.setup();
     renderIn(<CustomFieldsCard entityType="contact" recordId="c-1" />);
