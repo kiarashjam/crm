@@ -346,6 +346,29 @@ record starts with it, however it is made (a form, an import, the website, a con
 an approved application), unless that same save gives the field a value. A field with values
 cannot change kind (409), and deleting a field deletes its values.
 
+**Families of options.** A select or multi select can show its options in families: its
+`optionGroups` is a list of `{ "name": "Sport & Wellness", "options": ["Golf", "Tennis & padel"] }`
+in the order they are shown, or `null` for none (as every field had before). A family's name is
+1 to 60 characters and no two are alike (ignoring case), a field has at most 20, and each option
+named is one of the field's (matched ignoring case, kept as the field spells it) and in one
+family only; each family's options follow the field's order. Options in no family are shown after
+the families ("Other"). `optionGroups` is read with the field and sent on create and update: sent
+as `null` or `[]` it takes the families off; not sent, they stay, and when the options change an
+option renamed or removed leaves its family. A family only changes how options are shown: values,
+filters, audiences, imports and automations still work with the options themselves.
+
+**Member interests in one click.** `POST /api/custom-fields/presets/interests` (`settings.manage`,
+in an organization) sets up the club's interests catalogue: an `interests` multi select labelled
+"Interests" on members and on leads (the same key, so a lead's interests are copied onto the member
+at conversion), with 24 options in four families (Sport & Wellness, Lifestyle, Culture & Travel,
+Business & Engagement). Where a field with that key exists it keeps its label, options, families
+and every value chosen in it, and gets only the options and families it lacks: an option it has
+that is in the catalogue (ignoring case) goes into its catalogue family unless it is in a family
+already, and its other options stay where they are. Doing it again changes nothing. An `interests`
+field that is not a multi select, or a field that would pass 50 options or 20 families, is refused
+before either kind of record changes. The answer, `{ changed, fields: [{ entityType, created,
+optionsAdded, familiesAdded, optionsGrouped, field }] }`, is for members, then leads.
+
 **How values are kept, and why filtering by them stays fast.** Values live in
 `CustomFieldEntries`, one typed row per value: `TextValue` (up to 2,000 characters) with
 `TextKey` (its first 200, which an index can hold), `NumberValue` (`decimal(28,8)`, also the
@@ -428,6 +451,7 @@ anyone else's default.
 | `GET` | `/api/custom-fields?entityType=contact` | The workspace's fields of that kind, in order (any member) |
 | `POST`/`PUT`/`DELETE` | `/api/custom-fields`, `/api/custom-fields/{id}` | Define, change or delete a field (`settings.manage`) |
 | `PUT` | `/api/custom-fields/order` | Put a kind's fields in order (`settings.manage`) |
+| `POST` | `/api/custom-fields/presets/interests` | Set up member interests on members and leads, or add what is missing (`settings.manage`) |
 | `GET` | `/api/custom-fields/values?entityType=&recordId=` | One record's values |
 | `POST` | `/api/custom-fields/values/batch` | The values of a page of records (up to 500), for list columns and exports |
 | `PUT` | `/api/custom-fields/values` | Save a record's values (`records.edit`; a member's: `club.members`) |
@@ -693,6 +717,77 @@ the address. A request more than five minutes from now, a signature already used
 another handoff (or none), or one signed with a secret since replaced is refused (401, the same
 answer as an unknown handoff); the portal being off is 403. The handoff's own contract (its payload, signatures,
 callback and events) is unchanged.
+
+### Member interests from the club's website
+
+The club's own website (Pavillon 46's member pages) lets members choose their interests, so the
+club can bring together members who share them. The website asks CadenceE for the catalogue and
+posts each member's choice. Both are anonymous POSTs (the signature is over the body, which names
+the workspace), signed exactly as the website's meeting reports to `/api/public/meetings`:
+
+- `X-Cadence-Timestamp`: Unix seconds, within ten minutes of the server's clock either way;
+- `X-Cadence-Signature-256`: `sha256=` + hex HMAC-SHA256 of `{timestamp}.{body}`, keyed with the
+  workspace's onboarding secret (Settings › Welcome & portal, the secret that signs handoffs).
+
+Anything unsigned, signed with another secret, too old or too new, changed after signing, or naming
+a workspace that does not exist or has no secret is answered `401` and nothing more.
+
+**The catalogue.** `POST /api/public/member-interests/catalogue` with
+`{ "organizationId": "…" }`, and optionally a member named as below to learn what they have chosen:
+
+```json
+{
+  "key": "interests",
+  "label": "Interests",
+  "families": [ { "name": "Sport & Wellness", "options": ["Golf", "Tennis & padel", "…"] }, "…" ],
+  "otherOptions": ["Bridge"],
+  "options": ["Golf", "Tennis & padel", "…", "Bridge"],
+  "member": { "memberId": "…", "interests": ["Golf", "Wine"] }
+}
+```
+
+`families` lists each family that has options, in order; `otherOptions` the options in no family
+(all of them when there are no families); `options` every option in the field's order. A club with
+no member `interests` multi select gets `label: null` and empty lists. `member` is `null` unless the
+request named one.
+
+**A member's choice.** `POST /api/public/member-interests` with
+
+```json
+{ "organizationId": "…", "memberId": "…", "accountId": "…", "email": "…", "interests": ["Golf", "Wine"] }
+```
+
+The member is named by one of `memberId` (their id in CadenceE: the handoff's
+`membership.clubMemberId`, the surest), `accountId` (the website's own account id, as it reported it
+with `account_created` or `account_existing` on a handoff that added the member here), or `email`
+(when exactly one member of the club has it: a couple may share an address). The first one sent in
+that order decides. `interests` is every option the member chose, as the catalogue spells them
+(letter case aside), `[]` for none: it replaces what they had. The answer:
+
+```json
+{ "result": "updated", "memberId": "…", "interests": ["Golf", "Wine"], "added": ["Wine"], "removed": ["Cigars & spirits"] }
+```
+
+`result` is `"unchanged"` when they already had exactly these, and then nothing is written: a post
+sent again is safe. A change is written in the member's history (the audit trail, as
+"Interests changed on the website: added Wine; removed Cigars & spirits", by "Léa Favre (club
+website)"), in the same save as the values.
+
+| Status | `errorCode` | When |
+|--------|-------------|------|
+| 400 | `MemberInterests.UnknownOption` | An option not in the catalogue (all are named); nothing is changed |
+| 400 | `MemberInterests.Interests`, `MemberInterests.Who`, `MemberInterests.Email`, `MemberInterests.Body` | No `interests`, no member named, an email that is not one, or a body that is not this contract's |
+| 400 | `CustomField.Required` | The club made the field required and the member would have none |
+| 401 | | Not signed as above |
+| 404 | `MemberInterests.Member.NotFound` | No member of this club matches (erased members never do) |
+| 404 | `MemberInterests.Field.NotFound` | The club has no member interests to choose from yet |
+| 409 | `MemberInterests.Member.Ambiguous.Conflict` | More than one member matches (send `memberId`) |
+| 409 | `CustomField.Values.Conflict` | Someone saved the same member's interests at that moment; send it again |
+
+Errors are `application/problem+json` with `detail` saying what to put right. Both endpoints are
+rate limited per calling address (120 a minute) and take bodies up to 16 KB. They keep answering
+with the Club module off, as a public application form does: what a member chose is kept for the
+club.
 
 ### Contracts: from a deal to a member
 
