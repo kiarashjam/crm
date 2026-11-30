@@ -75,6 +75,8 @@ public static class DependencyInjection
         // Newsletters to leads, and the meetings they book on the website.
         services.AddScoped<ILeadNewsletterRepository, LeadNewsletterRepository>();
         services.AddScoped<IMeetingBookingRepository, MeetingBookingRepository>();
+        // The club's members as its website names them, when members choose their interests there.
+        services.AddScoped<IWebsiteMemberLookup, WebsiteMemberLookup>();
         services.AddScoped<IEmailImageRepository, EmailImageRepository>();
         services.AddScoped<IEmailTemplateRepository, EmailTemplateRepository>();
         services.AddScoped<IAutomationRepository, AutomationRepository>();
