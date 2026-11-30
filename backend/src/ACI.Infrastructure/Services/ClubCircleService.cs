@@ -130,10 +130,12 @@ public sealed class ClubCircleService : IClubCircles
     }
 
     /// <summary>
-    /// The family (group of options) an option belongs to, for headings on the page. None yet:
-    /// the field's option groups are where it will come from, once fields have them.
+    /// The family the club put an option in (the field's option groups: "Wine" in Lifestyle), for
+    /// the page's headings; null for an option in no family, or a field without families.
     /// </summary>
-    private static string? FamilyOf(CustomFieldDefinition definition, string option) => null;
+    private static string? FamilyOf(CustomFieldDefinition definition, string option) =>
+        CustomFieldOptionGroups.Read(definition)
+            .FirstOrDefault(g => g.Options.Contains(option, StringComparer.OrdinalIgnoreCase))?.Name;
 
     // ── reading ──────────────────────────────────────────────────────────────
 

@@ -135,6 +135,27 @@ public class ClubCirclesTests
             VisitedAtUtc = DateTime.UtcNow.AddDays(-daysAgo),
         });
 
+    [Fact]
+    public async Task EachCircleComesUnderTheFamilyTheClubPutItsInterestIn()
+    {
+        await using var app = new App();
+        var club = await ClubAsync(app);
+        // The club's interests set up in one click: four families, on members and leads.
+        await Json(await club.Owner.PostAsync("/api/custom-fields/presets/interests", null), "set up member interests");
+        var anna = await MemberAsync(club, "Anna");
+        await Interests(club, anna, "Wine", "Golf");
+
+        var list = await Json(await club.Owner.GetAsync("/api/circles"), "the circles");
+        var families = list.GetProperty("circles").EnumerateArray()
+            .ToDictionary(c => c.GetProperty("name").GetString()!, c => c.GetProperty("family").GetString());
+        families["Wine"].Should().Be("Lifestyle");
+        families["Golf"].Should().Be("Sport & Wellness");
+        families["Philanthropy"].Should().Be("Business & Engagement");
+
+        var wine = await Json(await club.Owner.GetAsync("/api/circles/detail?option=wine"), "the Wine circle");
+        (wine.GetProperty("name").GetString(), wine.GetProperty("family").GetString()).Should().Be(("Wine", "Lifestyle"));
+    }
+
     /// <summary>When a member chose an option: the row for it dated this many days back.</summary>
     private static void Chosen(AppDbContext db, Guid memberId, string option, int daysAgo)
     {
