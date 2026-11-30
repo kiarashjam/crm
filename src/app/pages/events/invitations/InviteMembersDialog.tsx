@@ -63,10 +63,12 @@ function letterProblem(letter: { subject: string; body: string }, name: string):
   return null;
 }
 
-export function InviteMembersDialog({ event, open, onOpenChange }: {
+export function InviteMembersDialog({ event, open, onOpenChange, startWith = null }: {
   event: ClubEvent;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** An audience chosen elsewhere (a circle's "Invite to an event"): who it starts with when it opens, in place of every active member. */
+  startWith?: MemberAudienceFilter | null;
 }) {
   const [describedBy, setDescribedBy] = useState<string | undefined>();
   const describe = useCallback((el: HTMLParagraphElement | null) => setDescribedBy(el?.id || undefined), []);
@@ -109,6 +111,16 @@ export function InviteMembersDialog({ event, open, onOpenChange }: {
   // sends nothing more and answers with the first send.
   const sendId = useRef(newSendId());
   const done = phase === 'done';
+
+  // An audience handed over starts the filters once; after a send, the next one starts afresh.
+  const startedWith = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || !startWith) return;
+    const key = JSON.stringify(startWith);
+    if (startedWith.current === key) return;
+    startedWith.current = key;
+    setFilters(startWith);
+  }, [open, startWith]);
 
   const filtersKey = JSON.stringify(filters);
   const chosenSample = sampleMemberId === undefined ? audience?.recipients[0]?.memberId ?? null : sampleMemberId;

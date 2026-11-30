@@ -185,3 +185,45 @@ export function habitsInWords(filter: MemberAudienceFilter, eventName?: (id: str
   if (c.notVisitedDays) words.push(`has not visited in the last ${c.notVisitedDays} days`);
   return words;
 }
+
+// ── an audience handed to another page ───────────────────────────────────────
+//
+// A circle's "Invite to an event" and "Email this group" open the event's "Invite members" and
+// the campaign composer with the audience already chosen. The conditions travel in the address
+// (`audienceField`, repeated, each "key:op[:value]" as the Members list writes them), so the
+// link survives a reload; the page that takes them starts its audience from them, then takes
+// them out of its address, so a reload later does not open it again.
+
+/** The query parameter that hands an audience's field conditions to another page. */
+export const AUDIENCE_FIELD_PARAM = 'audienceField';
+
+/** At most as many conditions as the server keeps. */
+const MAX_PRESET_FIELDS = 20;
+
+/** A link to `path` that opens its audience with these field conditions. */
+export function presetAudienceHref(path: string, fields: string[]): string {
+  const query = new URLSearchParams();
+  for (const field of fields) query.append(AUDIENCE_FIELD_PARAM, field);
+  return `${path}?${query.toString()}`;
+}
+
+/** The field conditions an address hands over, those that read as "key:op[:value]"; null when none. */
+export function readAudiencePreset(params: URLSearchParams): string[] | null {
+  const fields = params.getAll(AUDIENCE_FIELD_PARAM)
+    .map((f) => f.trim())
+    .filter((f) => f.length <= 500 && /^[^:\s][^:]*:[a-z]+(:.*)?$/i.test(f))
+    .slice(0, MAX_PRESET_FIELDS);
+  return fields.length ? fields : null;
+}
+
+/** The address without the conditions handed over, once the page has taken them. */
+export function withoutAudiencePreset(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  next.delete(AUDIENCE_FIELD_PARAM);
+  return next;
+}
+
+/** The audience handed-over conditions start: current (active) members who meet them, as both flows start. */
+export function presetAudience(fields: string[]): MemberAudienceFilter {
+  return { statuses: ['Active'], fields };
+}

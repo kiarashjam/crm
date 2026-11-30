@@ -3,15 +3,18 @@
 // members", and one reminder for those who have not answered. And the expected attendance, an
 // estimate from each member's own past show rate at the club's events.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BellRing, Loader2, MailPlus, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ClubEvent } from '@/app/api/events';
 import { InvitationsNeedServerError, remindInvitations, type EventInvitation, type ExpectedAttendance } from '@/app/api/eventInvitations';
+import type { MemberAudienceFilter } from '@/app/api/memberAudience';
+import { servesDemoData } from '@/app/api/apiClient';
 import { Button } from '@/app/components/ui/button';
 import { LoadFailed } from '@/app/components/LoadFailed';
 import { WriteOnly } from '@/app/components/WriteOnly';
 import { PERMISSION } from '@/app/api/organizations';
+import { useMay } from '@/app/hooks/useMay';
 import { useEventInvitations, useExpectedAttendance } from '@/app/hooks/queries';
 import { currentDateLocale } from '@/app/i18n/current';
 import { InviteMembersDialog } from './InviteMembersDialog';
@@ -77,14 +80,42 @@ export function ExpectedAttendanceLine({ eventId }: { eventId: string }) {
   );
 }
 
-export function InvitationsPanel({ event }: { event: ClubEvent }) {
+export function InvitationsPanel({ event, preset = null, onPresetUsed }: {
+  event: ClubEvent;
+  /**
+   * An audience handed over from another page (a circle's "Invite to an event"): "Invite members"
+   * opens with it, for those who may invite, while the event can still be invited to.
+   */
+  preset?: MemberAudienceFilter | null;
+  /** Told once the preset has been taken, so the page can drop it from its address. */
+  onPresetUsed?: () => void;
+}) {
   const invitations = useEventInvitations(event.id);
   const [inviting, setInviting] = useState(false);
   const [reminding, setReminding] = useState(false);
+  const [startWith, setStartWith] = useState<MemberAudienceFilter | null>(null);
+  const may = useMay();
   const open = event.status === 'Published' && Date.parse(event.startAtUtc) > Date.now();
+  const needsServer = invitations.error instanceof InvitationsNeedServerError;
+
+  useEffect(() => {
+    if (!preset) return;
+    if (may(PERMISSION.ClubMembers)) {
+      // Demo data has no server to invite from; asked before the list says so, so the dialog never flashes open.
+      if (servesDemoData()) toast.warning(new InvitationsNeedServerError().message);
+      else if (open) {
+        setStartWith(preset);
+        setInviting(true);
+      } else {
+        toast.warning('Members can be invited to a published event that has not started.');
+      }
+    }
+    onPresetUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- taken once, when a preset arrives
+  }, [preset]);
 
   // In demo mode there is no server to send from: the panel says so once, quietly.
-  if (invitations.error instanceof InvitationsNeedServerError) {
+  if (needsServer) {
     return (
       <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500" aria-label="Invitations">
         Inviting members with a reply link needs a connected server.
@@ -177,7 +208,12 @@ export function InvitationsPanel({ event }: { event: ClubEvent }) {
         </>
       )}
 
-      <InviteMembersDialog event={event} open={inviting} onOpenChange={(next) => { setInviting(next); if (!next) void invitations.refetch(); }} />
+      <InviteMembersDialog
+        event={event}
+        open={inviting}
+        startWith={startWith}
+        onOpenChange={(next) => { setInviting(next); if (!next) void invitations.refetch(); }}
+      />
     </section>
   );
 }

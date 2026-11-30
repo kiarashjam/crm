@@ -38,6 +38,7 @@ export const nav: Translation<typeof en> = {
   'nav.posTickets': 'Kassenbons',
   'nav.members': 'Mitglieder',
   'nav.importMembers': 'Mitglieder importieren',
+  'nav.circles': 'Clubs im Club',
   'nav.households': 'Haushalte',
   'nav.applications': 'Anträge',
   'nav.corporateMemberships': 'Firmenmitgliedschaften',
