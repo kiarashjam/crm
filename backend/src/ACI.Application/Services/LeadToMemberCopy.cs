@@ -5,8 +5,8 @@ namespace ACI.Application.Services;
 
 /// <summary>
 /// What the lead's record holds about someone, carried onto the club member made from them: the
-/// lead's tags, and the values of the lead's custom fields copied to the member fields with the
-/// same key (a lead's "Interests" to the member's "Interests").
+/// lead's tags, the values of the lead's custom fields copied to the member fields with the
+/// same key (a lead's "Interests" to the member's "Interests"), and the language set on the lead.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,7 +25,7 @@ namespace ACI.Application.Services;
 public interface ILeadToMemberCopy
 {
     /// <summary>
-    /// Copies the lead's tags and same-key custom field values onto the member, unless they were
+    /// Copies the lead's tags, same-key custom field values and language onto the member, unless they were
     /// copied for this member before. <paramref name="leadId"/> names the lead when the caller
     /// knows it; otherwise the member's own lead. Nothing for a lead or member not in the workspace.
     /// </summary>

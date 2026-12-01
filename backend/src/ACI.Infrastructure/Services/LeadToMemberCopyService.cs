@@ -1,3 +1,4 @@
+using ACI.Application.Common.I18n;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
@@ -30,7 +31,7 @@ public sealed class LeadToMemberCopyService : ILeadToMemberCopy
         using var acting = _db.ActFor(organizationId, actorUserId);
         var member = await _db.ClubMembers.AsNoTracking()
             .Where(m => m.Id == memberId && m.OrganizationId == organizationId && m.ErasedAtUtc == null)
-            .Select(m => new { m.LeadId, m.LeadDetailsCopiedAtUtc })
+            .Select(m => new { m.LeadId, m.LeadDetailsCopiedAtUtc, m.PreferredLanguage })
             .FirstOrDefaultAsync(ct);
         if (member == null || member.LeadDetailsCopiedAtUtc != null) return LeadToMemberCopyResult.None;
         // The lead the caller names comes from a request: it counts only when it is this workspace's.
@@ -105,6 +106,19 @@ public sealed class LeadToMemberCopyService : ILeadToMemberCopy
                     added.Add(row);
                 }
                 fields++;
+            }
+
+            // The language set on the lead, for a member the club has none for yet (an applicant
+            // keeps the one they applied in): their statements and the club's emails follow it.
+            var language = member.PreferredLanguage == null
+                ? AppLanguages.Normalise(await _db.Leads.AsNoTracking().Where(l => l.Id == lead).Select(l => l.Language).FirstOrDefaultAsync(ct))
+                : null;
+            if (language != null)
+            {
+                if (marked != null) marked.PreferredLanguage ??= language;
+                else await _db.ClubMembers
+                    .Where(m => m.Id == memberId && m.OrganizationId == organizationId && m.PreferredLanguage == null)
+                    .ExecuteUpdateAsync(set => set.SetProperty(m => m.PreferredLanguage, language), ct);
             }
 
             await _db.SaveChangesAsync(ct);

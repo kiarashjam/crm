@@ -247,7 +247,9 @@ public sealed class OnboardingService : IOnboardingService
     {
         if (Problem(request.WelcomeMessage, request.EmailSubject, request.EmailHtml, request.StartsOnUtc) is { } problem) return problem;
         var settings = await _onboarding.GetSettingsAsync(organizationId, ct);
-        var language = Language(request.Language) ?? settings?.DefaultLanguage ?? "fr";
+        // As the handoff will be: the language asked for, else the one on the person's lead, else the workspace's.
+        var leadLanguage = request.DealId is Guid forDeal ? await _onboarding.LeadLanguageAsync(organizationId, forDeal, null, ct) : null;
+        var language = Language(request.Language) ?? Language(leadLanguage) ?? settings?.DefaultLanguage ?? "fr";
 
         string name = request.Name?.Trim() ?? "", email = request.Email?.Trim() ?? "";
         string? company = request.Company, dealName = request.DealName;
@@ -350,7 +352,10 @@ public sealed class OnboardingService : IOnboardingService
             return new Error("Onboarding.AlreadyExists",
                 $"This deal was handed over on {last.CreatedAtUtc:d MMM yyyy}. Resend it from the deal instead.");
 
-        var language = Language(request.Language) ?? settings!.DefaultLanguage;
+        // The language the person reads, set on their lead: the welcome is in it unless another
+        // was chosen (the welcome is French or English), and the member it makes is written to in it.
+        var leadLanguage = await _onboarding.LeadLanguageAsync(organizationId, dealId, request.LeadId, ct);
+        var language = Language(request.Language) ?? Language(leadLanguage) ?? settings!.DefaultLanguage;
         var startsOn = request.StartsOnUtc?.Date;
         // A date, or still to be decided: one or the other, never neither.
         var undetermined = startsOn == null;
@@ -400,7 +405,7 @@ public sealed class OnboardingService : IOnboardingService
         // A workspace that has turned its club off has no members list to show them on: they
         // would be kept where nobody sees them. The handoff, which is what was asked for, goes on.
         if ((request.AddToClubMembers ?? settings!.AddToClubMembers) && await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct))
-            onboarding.ClubMemberId = await JoinClubAsync(onboarding, person, userId, ct);
+            onboarding.ClubMemberId = await JoinClubAsync(onboarding, person, userId, leadLanguage, ct);
 
         _onboarding.Add(onboarding);
         await _onboarding.SaveAsync(ct);
@@ -543,8 +548,12 @@ public sealed class OnboardingService : IOnboardingService
     /// (a countersigned membership contract may have admitted them already), else the one with
     /// their email, with the start brought up to date; else a new pending member.
     /// </summary>
-    private async Task<Guid?> JoinClubAsync(DealOnboarding onboarding, Person person, Guid userId, CancellationToken ct)
+    /// <param name="leadLanguage">The language set on the person's lead, which their club emails follow; null: the welcome's.</param>
+    private async Task<Guid?> JoinClubAsync(DealOnboarding onboarding, Person person, Guid userId, string? leadLanguage, CancellationToken ct)
     {
+        // The language on their lead (which may be one the welcome is not written in, such as
+        // German), else the one the portal welcomes them in.
+        var language = AppLanguages.Normalise(leadLanguage) ?? AppLanguages.Normalise(onboarding.Language);
         var member = await _onboarding.ClubMemberForAsync(onboarding.OrganizationId, onboarding.Email, onboarding.ContactId, onboarding.LeadId, ct);
         if (member == null)
         {
@@ -573,9 +582,8 @@ public sealed class OnboardingService : IOnboardingService
                 LeadId = leadId,
                 StartsOnUtc = onboarding.StartsOnUtc,
                 StartUndetermined = onboarding.StartUndetermined,
-                // The language the portal welcomes them in ("fr" or "en"): the club's statements
-                // and reminders to them follow it.
-                PreferredLanguage = AppLanguages.Normalise(onboarding.Language),
+                // The club's statements and reminders to them follow it.
+                PreferredLanguage = language,
             };
             var created = await _club.CreateMemberAsync(userId, onboarding.OrganizationId, Request(onboarding.LeadId), ct);
             // The lead came from the browser: one the club cannot link to is left off, not a reason to add nobody.
@@ -598,8 +606,8 @@ public sealed class OnboardingService : IOnboardingService
             member.StartsOnUtc = onboarding.StartsOnUtc;
             member.StartUndetermined = onboarding.StartUndetermined;
             member.ContactId ??= onboarding.ContactId;
-            // A member the club already had keeps the language staff set; one with none takes the handoff's.
-            member.PreferredLanguage ??= AppLanguages.Normalise(onboarding.Language);
+            // A member the club already had keeps the language staff set; one with none takes the lead's or the handoff's.
+            member.PreferredLanguage ??= language;
         }
         member.DealId ??= onboarding.DealId;
         return member.Id;

@@ -30,10 +30,17 @@ public sealed class NewsletterAudienceRequest
 
     /// <summary>Leads already converted into a contact or deal too. Off: they are left out.</summary>
     public bool IncludeConverted { get; set; }
+
+    /// <summary>
+    /// Only leads who read this language, "fr" or "en": the one set on them, else the
+    /// workspace's (AppLanguages.ForLead). The others are left out as "other_language", so the
+    /// French letter goes to French readers and the English one to English readers. None: everyone.
+    /// </summary>
+    public string? Language { get; set; }
 }
 
 /// <summary>A lead in the audience, or left out of it with why.</summary>
-/// <param name="Reason">For one left out: "no_email", "do_not_contact", "suppressed", "already_booked" or "duplicate".</param>
+/// <param name="Reason">For one left out: "other_language", "no_email", "do_not_contact", "suppressed", "already_booked" or "duplicate".</param>
 public sealed record NewsletterPersonDto(Guid LeadId, string Name, string? Email, string Status, string? Reason = null);
 
 /// <summary>
@@ -47,12 +54,14 @@ public sealed record NewsletterPersonDto(Guid LeadId, string Name, string? Email
 /// <param name="Suppressed">Their address unsubscribed through the mail service, bounced or complained.</param>
 /// <param name="Duplicates">Another chosen lead has the same address and gets the one email.</param>
 /// <param name="AlreadyBooked">A meeting already booked and still to come.</param>
+/// <param name="OtherLanguage">They read another language than the one asked for (<see cref="NewsletterAudienceRequest.Language"/>).</param>
 /// <param name="Recipients">The first of those who get it, for the list's preview.</param>
 /// <param name="LeftOut">The first of those left out, with why.</param>
 /// <param name="MaxRecipients">The most one newsletter goes to.</param>
 public sealed record NewsletterAudienceDto(
     int Matching, int WillReceive, int NoEmail, int DoNotContact, int Suppressed, int Duplicates,
-    IReadOnlyList<NewsletterPersonDto> Recipients, IReadOnlyList<NewsletterPersonDto> LeftOut, int MaxRecipients, int AlreadyBooked = 0);
+    IReadOnlyList<NewsletterPersonDto> Recipients, IReadOnlyList<NewsletterPersonDto> LeftOut, int MaxRecipients, int AlreadyBooked = 0,
+    int OtherLanguage = 0);
 
 /// <summary>What a newsletter can do in this workspace: whether it can give each lead a booking link, and if not, why.</summary>
 public sealed record NewsletterSetupDto(
