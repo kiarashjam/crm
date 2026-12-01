@@ -70,8 +70,8 @@ export function WelcomeLanguageTabs({
               selected ? 'bg-white shadow-sm dark:bg-slate-800' : 'hover:bg-white/60 dark:hover:bg-white/5',
             )}
           >
-            <span className="flex w-full min-w-0 items-center gap-2">
-              <span className={cn('truncate text-sm font-semibold', selected ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-300')}>{l.label}</span>
+            <span className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className={cn('text-sm font-semibold', selected ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-300')}>{l.label}</span>
               {l.id === defaultLanguage && (
                 <span className="shrink-0 rounded-full bg-slate-900/5 px-1.5 py-px text-[10px] font-medium uppercase tracking-wide text-slate-500 dark:bg-white/10 dark:text-slate-300">
                   {t('welcome.default')}
@@ -80,14 +80,14 @@ export function WelcomeLanguageTabs({
             </span>
             <span
               className={cn(
-                'inline-flex max-w-full items-center gap-1 text-xs',
+                'inline-flex max-w-full items-start gap-1 text-xs',
                 state === 'written' ? 'text-emerald-700 dark:text-emerald-300' : state === 'fallback' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500',
               )}
             >
-              {state === 'written' ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                : state === 'fallback' ? <CornerDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  : <LayoutTemplate className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-              <span className="truncate">
+              {state === 'written' ? <Check className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                : state === 'fallback' ? <CornerDownRight className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                  : <LayoutTemplate className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />}
+              <span>
                 {state === 'written' ? t('welcome.written') : state === 'fallback' && fallback ? t(USES[fallback.id]) : t('welcome.portalDesign')}
               </span>
             </span>

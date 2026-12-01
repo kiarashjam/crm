@@ -600,7 +600,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
         icon={Mail}
         tone="orange"
         title="Welcome email"
-        description={DESIGNS.find((d) => d.id === design)?.hint}
+        description={states[tab] === 'fallback' ? undefined : DESIGNS.find((d) => d.id === design)?.hint}
       >
         <div className="mb-4 space-y-3">
           <WelcomeLanguageTabs languages={LANGUAGES} active={tab} onSelect={setTab} states={states} defaultLanguage={language} panelId="welcome-email-panel" />
@@ -624,12 +624,14 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                   key={d.id}
                   type="button"
                   role="radio"
-                  aria-checked={design === d.id}
+                  // With nothing written in this language, its members get the default language's
+                  // email (said above it), so none of the three is this language's yet.
+                  aria-checked={design === d.id && states[tab] !== 'fallback'}
                   disabled={!canEdit}
                   onClick={() => chooseDesign(d.id)}
                   className={cn(
                     'inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm font-medium transition',
-                    design === d.id ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-800',
+                    design === d.id && states[tab] !== 'fallback' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-800',
                   )}
                 >
                   <d.icon className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">{d.label}</span>
@@ -651,7 +653,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
               />
             </div>
 
-            {design === 'portal' && (
+            {design === 'portal' && states[tab] !== 'fallback' && (
               <div className="flex items-start gap-3 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
                 <LayoutTemplate className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
                 <p>
