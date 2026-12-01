@@ -7,7 +7,7 @@ import { Label } from '@/app/components/ui/label';
 import { Switch } from '@/app/components/ui/switch';
 import { Textarea } from '@/app/components/ui/textarea';
 import { cn } from '@/app/components/ui/utils';
-import type { OnboardingSettings } from '@/app/api/onboarding';
+import { welcomeEmailFor, welcomeEmails, type OnboardingSettings } from '@/app/api/onboarding';
 import { useModules } from '@/app/hooks/useModules';
 import type { WelcomeDraft } from './welcome';
 import { EmailImageTools } from './EmailImageTools';
@@ -83,7 +83,9 @@ export function WelcomeFields({
   const clubOn = useModules().club;
   const configured = Boolean(settings?.configured);
   const open = !showToggle || draft.send;
-  const hasTemplate = Boolean(settings?.emailHtml);
+  // The workspace's email in the language chosen (else its default language's), as the handoff will take it.
+  const template = settings ? welcomeEmailFor(welcomeEmails(settings), draft.language, settings.defaultLanguage) : null;
+  const hasTemplate = Boolean(template?.html);
 
   return (
     <div className="space-y-3">
@@ -216,8 +218,8 @@ export function WelcomeFields({
                         checked={draft.customEmail}
                         onCheckedChange={(v) => set({
                           customEmail: v,
-                          emailSubject: v && !draft.emailSubject ? settings?.emailSubject ?? '' : draft.emailSubject,
-                          emailHtml: v && !draft.emailHtml ? settings?.emailHtml ?? '' : draft.emailHtml,
+                          emailSubject: v && !draft.emailSubject ? template?.subject ?? '' : draft.emailSubject,
+                          emailHtml: v && !draft.emailHtml ? template?.html ?? '' : draft.emailHtml,
                         })}
                         aria-label="Write this email's own HTML"
                       />
