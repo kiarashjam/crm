@@ -7,7 +7,8 @@ import { settings } from './settings';
 import { nav } from './nav';
 import { members } from './members';
 import { portal } from './portal';
+import { leadHistory } from './leadHistory';
 
-export const sections = { common, publicPages, messages, signing, settings, nav, members, portal };
+export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory };
 
-export const fr = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal };
+export const fr = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory };

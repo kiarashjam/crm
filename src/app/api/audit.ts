@@ -23,6 +23,17 @@ export type AuditAction =
   | 'assigned' | 'email_sent' | 'merged' | 'converted' | 'voided'
   | 'exported' | 'erased' | 'purged';
 
+/**
+ * One field an edit changed, with its value before and after (null when empty). `field` is
+ * a stable key ("phone", "owner", "status", "pipeline.contractStatus"); the lead's History
+ * names it in each language. The server keeps these for a lead's edits.
+ */
+export interface AuditChange {
+  field: string;
+  from?: string | null;
+  to?: string | null;
+}
+
 export interface AuditEvent {
   id: string;
   entityType: AuditEntity;
@@ -33,6 +44,8 @@ export interface AuditEvent {
   summary: string;
   actorName?: string;
   createdAtUtc: string;
+  /** What the edit changed, field by field; none for a line that changed no field, or one from before values were kept. */
+  changes?: AuditChange[] | null;
 }
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
@@ -47,6 +60,20 @@ const store = createMockStore<AuditEvent>({
     { id: 'au-5', entityType: 'deal', entityId: '2', entityLabel: 'Annual contract', action: 'assigned', summary: 'Assigned to Demo User', actorName: 'Admin', createdAtUtc: hoursAgo(50) },
     { id: 'au-6', entityType: 'contact', entityId: '4', entityLabel: 'Duplicate Inc', action: 'merged', summary: 'Merged 2 duplicate contacts', actorName: 'Demo User', createdAtUtc: hoursAgo(72) },
     { id: 'au-7', entityType: 'lead', entityId: '5', entityLabel: 'Jordan Lee', action: 'converted', summary: 'Converted to contact + deal', actorName: 'Demo User', createdAtUtc: hoursAgo(96) },
+    // Alex Turner's history, as the lead's page shows it.
+    {
+      id: 'au-8', entityType: 'lead', entityId: '1', entityLabel: 'Alex Turner', action: 'updated', summary: 'Updated email and phone', actorName: 'Sarah Martin', createdAtUtc: hoursAgo(26),
+      changes: [{ field: 'email', from: 'alex@turner.example', to: 'alex.turner@example.com' }, { field: 'phone', from: '+1 555-0199', to: '+1 555-0101' }],
+    },
+    {
+      id: 'au-9', entityType: 'lead', entityId: '1', entityLabel: 'Alex Turner', action: 'updated', summary: 'Updated source', actorName: 'Sarah Martin', createdAtUtc: hoursAgo(29),
+      changes: [{ field: 'source', from: 'Events', to: 'Website' }],
+    },
+    {
+      id: 'au-10', entityType: 'lead', entityId: '1', entityLabel: 'Alex Turner', action: 'assigned', summary: 'Assigned to Demo User', actorName: 'Sarah Martin', createdAtUtc: hoursAgo(30),
+      changes: [{ field: 'owner', from: null, to: 'Demo User' }],
+    },
+    { id: 'au-11', entityType: 'lead', entityId: '1', entityLabel: 'Alex Turner', action: 'created', summary: 'Lead created', actorName: 'System', createdAtUtc: hoursAgo(31) },
   ],
   idOf: (e) => e.id,
 });
