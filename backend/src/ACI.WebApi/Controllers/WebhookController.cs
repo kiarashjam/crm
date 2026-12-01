@@ -297,6 +297,7 @@ public class WebhookController : ControllerBase
     }
 
     /// <summary>"Referred by Anna Muster (anna@…) · code PAV-7KQ", from what the sender said, or null.</summary>
+    /// <param name="request">What the website sent.</param>
     /// <param name="lead">The words before who it was: "Referred by", "Also referred by".</param>
     private static string? Referral(WebhookLeadRequest request, string lead = "Referred by")
     {
