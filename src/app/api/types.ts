@@ -102,6 +102,11 @@ export interface Lead {
   /** Empty for an establishment known by no email. */
   email: string;
   phone?: string;
+  /**
+   * The language Cadence writes to them in ("fr", "en", "de"). None: the workspace's own
+   * (see pages/leads/leadLanguage.ts), so read it through leadLanguage(), never as it is.
+   */
+  language?: string;
   referredByContactId?: string;
   referredByContactName?: string;
   /** The lead's spouse or partner and family, spouse first. Filled on list reads. */

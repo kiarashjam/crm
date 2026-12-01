@@ -995,7 +995,8 @@ export default function Leads() {
       existingContactId: undefined,
       existingDealId: undefined,
     });
-    setWelcome(draftFrom(onboardingSettings));
+    // In the language set on the lead; one with none follows the workspace's, as the welcome does.
+    setWelcome(draftFrom(onboardingSettings, lead.language));
     setWelcomeConfirm(false);
     Promise.all([getContacts(), getDeals(), getPipelines()])
       .then(([contacts, deals, pipelines]) => {
@@ -1014,7 +1015,7 @@ export default function Leads() {
     getOnboardingSettings()
       .then((s) => {
         setOnboardingSettings(s);
-        setWelcome(draftFrom(s));
+        setWelcome(draftFrom(s, lead.language));
         // A workspace that welcomes every new customer converts into the deal the welcome
         // goes with: unticked, the usual conversion made a contact alone, no deal to find
         // and no welcome sent. The email is still previewed before anything goes.

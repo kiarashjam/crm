@@ -733,6 +733,9 @@ public static partial class DomainErrors
         public static readonly Error ReferrerIsSelf = new(
             "Lead.ReferrerIsSelf", "A lead cannot be referred by the contact made from that same lead");
 
+        public static readonly Error LanguageInvalid = new(
+            "Lead.LanguageInvalid", "The language is French (fr), English (en) or German (de), or none to follow the workspace");
+
         /// <summary>A 409: the code ends ".Conflict".</summary>
         public static readonly Error Changed = new(
             "Lead.Changed.Conflict",

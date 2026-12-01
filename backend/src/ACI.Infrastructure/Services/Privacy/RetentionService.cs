@@ -435,13 +435,14 @@ public sealed class RetentionService : IRetention
     // ── Details around requests and the audit trail ─────────────────────────
 
     /// <summary>
-    /// Audit lines older than <paramref name="cutoff"/> that still name what they were about.
-    /// The lines of erasures and retention runs name nobody (a pseudonym, "Retention"); the line
-    /// of an export names the person whose data was downloaded, like any other line.
+    /// Audit lines older than <paramref name="cutoff"/> that still name what they were about, or
+    /// keep the values an edit changed (an old phone, a past address). The lines of erasures and
+    /// retention runs name nobody (a pseudonym, "Retention"); the line of an export names the
+    /// person whose data was downloaded, like any other line.
     /// </summary>
     private IQueryable<AuditEvent> OldAuditLabels(Guid organizationId, DateTime cutoff) =>
-        _db.AuditEvents.Where(e => e.OrganizationId == organizationId && e.CreatedAtUtc < cutoff && e.EntityLabel != null
-            && (e.EntityType != "privacy" || e.Action == "exported"));
+        _db.AuditEvents.Where(e => e.OrganizationId == organizationId && e.CreatedAtUtc < cutoff
+            && (e.EntityLabel != null && (e.EntityType != "privacy" || e.Action == "exported") || e.Changes != null));
 
     private async Task<int> CountDetailsAsync(Guid organizationId, DateTime cutoff, CancellationToken ct) =>
         await OldAuditLabels(organizationId, cutoff).CountAsync(ct)
@@ -463,9 +464,13 @@ public sealed class RetentionService : IRetention
     private async Task<int> PurgeDetailsAsync(Guid organizationId, DateTime cutoff, CancellationToken ct)
     {
         // An audit line keeps who did what kind of thing and when; the name of the record it
-        // was about goes.
+        // was about goes, and so do the values its edit changed (the summary still names the fields).
         var lines = await OldAuditLabels(organizationId, cutoff).OrderBy(e => e.CreatedAtUtc).Take(RowsPerRun).ToListAsync(ct);
-        foreach (var line in lines) line.EntityLabel = null;
+        foreach (var line in lines)
+        {
+            if (line.EntityType != "privacy" || line.Action == "exported") line.EntityLabel = null;
+            line.Changes = null;
+        }
         var hooks = await _db.OutboundMessages.Where(m => m.OrganizationId == organizationId && m.Channel == OutboundChannels.Webhook && m.CreatedAtUtc < cutoff && m.PayloadJson != null)
             .OrderBy(m => m.CreatedAtUtc).Take(RowsPerRun).ToListAsync(ct);
         foreach (var hook in hooks) hook.PayloadJson = null;

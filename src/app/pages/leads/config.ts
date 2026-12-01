@@ -130,6 +130,7 @@ export const EMPTY_LEAD_FORM: LeadForm = {
   name: '',
   email: '',
   phone: '',
+  language: '',
   jobTitle: '',
   establishmentType: '',
   addressLine: '',

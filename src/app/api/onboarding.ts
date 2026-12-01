@@ -186,6 +186,16 @@ export async function startOnboarding(dealId: string, request: StartOnboardingRe
   return authFetchJson<Onboarding>(`/api/deals/${dealId}/onboarding`, { method: 'POST', body: JSON.stringify(request) });
 }
 
+/**
+ * The language a welcome for the deal's person starts in: the one set on their lead, else the
+ * workspace's. Null when it could not be read: the welcome then starts in the workspace's.
+ */
+export async function getDealWelcomeLanguage(dealId: string): Promise<OnboardingLanguage | null> {
+  if (servesDemoData()) return null;
+  const answer = await authFetchJson<{ language: string; fromLead: boolean }>(`/api/deals/${dealId}/onboarding/language`);
+  return answer?.language === 'fr' || answer?.language === 'en' ? answer.language : null;
+}
+
 export async function getDealOnboarding(dealId: string): Promise<Onboarding[]> {
   if (servesDemoData()) return [];
   return (await authFetchJson<Onboarding[]>(`/api/deals/${dealId}/onboarding`)) ?? [];

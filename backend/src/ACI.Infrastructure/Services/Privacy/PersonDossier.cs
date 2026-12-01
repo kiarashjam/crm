@@ -509,6 +509,9 @@ internal sealed class PersonDossier
             var ids = chunk.ToList();
             d.Audit.AddRange(await Q(db.AuditEvents).Where(e => e.EntityId != null && ids.Contains(e.EntityId.Value)).ToListAsync(ct));
         }
+        // An edit elsewhere can name them among its values: the lead they referred, "referred by"
+        // them. Searched like notes on other records, so the erasure replaces the mention there too.
+        d.Audit.AddRange(await MentioningAsync(Q(db.AuditEvents), needles, n => e => e.Changes != null && e.Changes.Contains(n), ct));
         d.Audit = d.Audit.DistinctBy(e => e.Id).OrderBy(e => e.CreatedAtUtc).ToList();
         return d;
     }

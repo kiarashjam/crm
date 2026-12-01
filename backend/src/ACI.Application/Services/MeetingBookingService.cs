@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ACI.Application.Common;
+using ACI.Application.Common.I18n;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Domain.Entities;
@@ -268,6 +269,8 @@ public sealed class MeetingBookingService : IMeetingBookingService
             Name = Clip(NameOf(report, null), 200)!,
             Email = email,
             Phone = Clip(Blank(report.Phone), 50),
+            // The language they booked in, on the website: what Cadence writes to them in.
+            Language = AppLanguages.Normalise(report.Language),
             Status = "New",
             Source = Clip(site == null ? "Rendez-vous" : $"Rendez-vous {site}", 64),
             Description = Clip(Blank(report.Message), 2000),

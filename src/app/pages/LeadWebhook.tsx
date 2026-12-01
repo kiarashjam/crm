@@ -26,6 +26,7 @@ import { usePageLoading } from '@/app/components/LoadingOverlay';
 import PageHero from '@/app/components/PageHero';
 import { StaggerItem, liftOnHover } from '@/app/components/motion/Stagger';
 import { currentDateLocale } from '@/app/i18n/current';
+import { useT } from '@/app/i18n';
 
 /** An establishment sent by webhook: the place's own fields, and the person to speak to there. */
 const ESTABLISHMENT_SAMPLE = `{
@@ -130,6 +131,7 @@ echo $response;
 };
 
 export default function LeadWebhook() {
+  const { t } = useT();
   const navigate = useNavigate();
   const { currentOrg } = useOrg();
   const { establishments } = useLeadKinds();
@@ -522,6 +524,11 @@ export default function LeadWebhook() {
                   <span className="text-slate-600">string</span>
                 </div>
                 <p className="text-slate-600 text-xs">Where lead came from (defaults to "webhook")</p>
+                <div className="flex justify-between mt-3">
+                  <span className="font-mono text-slate-700">language</span>
+                  <span className="text-slate-600">string</span>
+                </div>
+                <p className="text-slate-600 text-xs">{t('leadLanguage.webhookField')}</p>
               </div>
             </div>
           </div>

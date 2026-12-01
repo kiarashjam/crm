@@ -36,6 +36,15 @@ public record WebhookLeadRequest
     public string? Phone { get; init; }
 
     /// <summary>
+    /// The language the person signed up in ("language": "fr" or "en"; "de" too), optional:
+    /// what Cadence writes to them in. A value that is not one of Cadence's languages is
+    /// ignored, and the lead follows the workspace's. An open lead with this email takes it
+    /// only when it has none yet: one set by the team stays.
+    /// </summary>
+    [StringLength(8)]
+    public string? Language { get; init; }
+
+    /// <summary>
     /// Company name - will create company if provided (optional).
     /// </summary>
     [StringLength(200, ErrorMessage = "Company name cannot exceed 200 characters")]
@@ -71,7 +80,7 @@ public record WebhookLeadRequest
     /// <summary>
     /// Who referred this lead, when a website's form or member portal knows: their name
     /// ("referredBy") and email ("referrerEmail"), and the code they shared ("referralCode",
-    /// e.g. PAV-7KQ). The lead records them as "Referred by" (a contact here, found by the email
+    /// e.g. P46-7KQ). The lead records them as "Referred by" (a contact here, found by the email
     /// or made for them), so the person who brought them in is credited.
     /// </summary>
     [StringLength(200)] public string? ReferredBy { get; init; }

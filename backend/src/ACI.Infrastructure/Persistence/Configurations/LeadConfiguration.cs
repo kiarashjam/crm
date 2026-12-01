@@ -13,6 +13,8 @@ internal sealed class LeadConfiguration : IEntityTypeConfiguration<Lead>
         builder.Property(e => e.Name).HasMaxLength(256).IsRequired();
         builder.Property(e => e.Email).HasMaxLength(256).IsRequired();
         builder.Property(e => e.Phone).HasMaxLength(64);
+        // As a member's (ClubMember.PreferredLanguage): one of AppLanguages, or null for the workspace's.
+        builder.Property(e => e.Language).HasMaxLength(5);
         builder.Property(e => e.Source).HasMaxLength(64);
         builder.Property(e => e.Status).HasMaxLength(64).IsRequired();
         builder.Property(e => e.Description).HasMaxLength(2000);

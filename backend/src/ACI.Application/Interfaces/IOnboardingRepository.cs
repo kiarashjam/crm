@@ -44,6 +44,12 @@ public interface IOnboardingRepository
 
     Task<(string Name, string Email)?> ReferrerOfAsync(Guid organizationId, Guid dealId, Guid? leadId, Guid? clubMemberId, CancellationToken ct = default);
 
+    /// <summary>
+    /// The language set on the lead a handoff's deal came from (the lead named, else the one
+    /// converted into the deal), or null when it has none: then the workspace's applies.
+    /// </summary>
+    Task<string?> LeadLanguageAsync(Guid organizationId, Guid dealId, Guid? leadId, CancellationToken ct = default);
+
     /// <summary>Keeps every change made through this repository; a concurrent change to a handoff throws ConcurrencyConflictException.</summary>
     Task SaveAsync(CancellationToken ct = default);
 

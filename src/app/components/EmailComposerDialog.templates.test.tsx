@@ -56,12 +56,14 @@ beforeEach(() => {
   api.sendEmail.mockResolvedValue({ id: 'm1', status: 'sent' });
 });
 
-async function openComposer() {
+async function openComposer(language?: string) {
   const user = userEvent.setup();
   const onOpenChange = vi.fn();
   render(
     <MemoryRouter>
-      <EmailComposerDialog open onOpenChange={onOpenChange} to="jean@example.ch" recipientName="Jean Dupont" company="Dupont SA" context={{ leadId: 'l1' }} />
+      <EmailComposerDialog
+        open onOpenChange={onOpenChange} to="jean@example.ch" recipientName="Jean Dupont" company="Dupont SA" context={{ leadId: 'l1' }} language={language}
+      />
     </MemoryRouter>,
   );
   const list = await screen.findByRole('complementary', { name: 'Prepared emails' });
@@ -90,6 +92,19 @@ describe('the composer with prepared emails', () => {
     await user.click(screen.getByRole('radio', { name: 'English' }));
     expect(subject().value).toBe('An invitation to discover {{workspace}}');
     expect(localStorage.getItem('cadence.email.language')).toBe('en');
+  });
+
+  it("opens in the language the person reads, whatever was written in last, and puts the prepared email in in it", async () => {
+    localStorage.setItem('cadence.email.language', 'fr');
+    const { user, list } = await openComposer('en');
+    expect(screen.getByRole('radio', { name: 'English' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(within(list).getByRole('button', { name: /Invitation to visit the club/ }));
+    expect(subject().value).toBe('An invitation to discover {{workspace}}');
+  });
+
+  it('passes over a language the prepared emails are not written in', async () => {
+    await openComposer('de');
+    expect(screen.getByRole('radio', { name: 'Français' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('asks before replacing what the person wrote', async () => {

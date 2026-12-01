@@ -70,8 +70,8 @@ public class RetentionTests
         db.AddRange(oldMessage, oldActivity, recentMessage, hook);
         db.OutboundAttachments.Add(new OutboundAttachment { Id = Guid.NewGuid(), OrganizationId = org, OutboundMessageId = oldMessage.Id, FileName = "statement.pdf", Content = [1, 2, 3], CreatedAtUtc = old });
         db.CopyHistoryItems.Add(new CopyHistoryItem { Id = Guid.NewGuid(), UserId = owner, OrganizationId = org, Type = "email", Copy = "Dear Someone", RecipientName = "Someone", RecipientId = "x", CreatedAtUtc = old });
-        var oldAudit = new AuditEvent { Id = Guid.NewGuid(), OrganizationId = org, OwnerUserId = owner, EntityType = "contact", EntityLabel = "Someone Old", Action = "updated", Summary = "Updated phone", ActorName = "Olga", CreatedAtUtc = old };
-        var recentAudit = new AuditEvent { Id = Guid.NewGuid(), OrganizationId = org, OwnerUserId = owner, EntityType = "contact", EntityLabel = "Someone New", Action = "updated", Summary = "Updated phone", ActorName = "Olga", CreatedAtUtc = now };
+        var oldAudit = new AuditEvent { Id = Guid.NewGuid(), OrganizationId = org, OwnerUserId = owner, EntityType = "contact", EntityLabel = "Someone Old", Action = "updated", Summary = "Updated phone", ActorName = "Olga", CreatedAtUtc = old, Changes = "[{\"field\":\"phone\",\"from\":\"079 111 11 11\",\"to\":\"079 222 22 22\"}]" };
+        var recentAudit = new AuditEvent { Id = Guid.NewGuid(), OrganizationId = org, OwnerUserId = owner, EntityType = "contact", EntityLabel = "Someone New", Action = "updated", Summary = "Updated phone", ActorName = "Olga", CreatedAtUtc = now, Changes = "[{\"field\":\"phone\",\"from\":\"079 333 33 33\",\"to\":\"079 444 44 44\"}]" };
         db.AuditEvents.AddRange(oldAudit, recentAudit);
         db.Notifications.Add(new Notification { Id = Guid.NewGuid(), UserId = owner, OrganizationId = org, Title = "Someone Old got in touch", CreatedAtUtc = old });
         await db.SaveChangesAsync();
@@ -176,8 +176,9 @@ public class RetentionTests
         db.OutboundMessages.Single(m => m.Id == s.RecentMessage).Body.Should().Be("Recent words.");
         db.CopyHistoryItems.Any(c => c.OrganizationId == s.Org).Should().BeFalse();
 
-        db.AuditEvents.Single(e => e.Id == s.OldAudit).Should().Match<AuditEvent>(e => e.EntityLabel == null && e.Summary == "Updated phone" && e.ActorName == "Olga");
-        db.AuditEvents.Single(e => e.Id == s.RecentAudit).EntityLabel.Should().Be("Someone New");
+        db.AuditEvents.Single(e => e.Id == s.OldAudit).Should().Match<AuditEvent>(e => e.EntityLabel == null && e.Summary == "Updated phone" && e.ActorName == "Olga"
+            && e.Changes == null, "the phone numbers an old edit kept go with the name");
+        db.AuditEvents.Single(e => e.Id == s.RecentAudit).Should().Match<AuditEvent>(e => e.EntityLabel == "Someone New" && e.Changes != null);
         db.OutboundMessages.Single(m => m.Id == s.OldHook).PayloadJson.Should().BeNull();
         db.Notifications.Any(n => n.OrganizationId == s.Org).Should().BeFalse();
 
