@@ -7,6 +7,9 @@ using ACI.Domain.Entities;
 
 namespace ACI.Application.Services;
 
+/// <summary>Someone a website referred whom the workspace already has: their converted lead and their club member, either of which may be none.</summary>
+public sealed record KnownPerson(Guid? LeadId, Guid? MemberId);
+
 public interface ILeadOpsService
 {
     Task<IReadOnlyList<ScoringRuleDto>> GetScoringRulesAsync(Guid? organizationId, CancellationToken ct = default);
@@ -37,6 +40,22 @@ public interface ILeadOpsService
     /// same place (its name in its city), else one with its email.
     /// </summary>
     Task<Guid?> AttachEstablishmentInquiryAsync(Guid? organizationId, Guid actingUserId, string name, string? city, string? email, string source, string summary, CancellationToken ct = default);
+    /// <summary>
+    /// A website says someone else referred an open lead that already has a referrer. The first
+    /// keeps the credit; the new one is written on the lead (its timeline and its history), so the
+    /// team can decide who gets it by changing "Referred by".
+    /// </summary>
+    /// <param name="referral">"Also referred by Anna Muster (anna@…) · referral code P46-7KQ".</param>
+    Task NoteAnotherReferrerAsync(Guid organizationId, Guid actingUserId, Guid leadId, string referral, CancellationToken ct = default);
+
+    /// <summary>
+    /// A website refers someone the workspace already has: a club member (pending or active), or
+    /// a lead converted with no member who has left since. No lead is made for them, which would
+    /// put a stranger's lead in front of the team for their own member; the referral is written on
+    /// their converted lead and on their member's history instead. Null when they are not known
+    /// that way, and a lead is to be made as for anyone.
+    /// </summary>
+    Task<KnownPerson?> RecordReferralOfKnownPersonAsync(Guid organizationId, Guid actingUserId, string email, string referral, CancellationToken ct = default);
     Task<IReadOnlyList<LeadStatusEventDto>> HistoryAsync(Guid leadId, Guid userId, Guid? organizationId, CancellationToken ct = default);
     Task<Result<BulkLeadUpdateResult>> BulkUpdateAsync(Guid userId, Guid? organizationId, BulkLeadUpdateRequest request, CancellationToken ct = default);
     Task<ConversionReportDto> ConversionReportAsync(Guid? organizationId, CancellationToken ct = default);
@@ -58,6 +77,10 @@ public sealed class LeadOpsService : ILeadOpsService
     private readonly ITenantContext? _tenant;
     private readonly IPrivacySettings? _privacy;
     private readonly IConsentRepository? _consent;
+    private readonly IAuditRepository? _audit;
+
+    /// <summary>Who the history names for what a website posted: nobody on the team did it.</summary>
+    internal const string WebsiteActor = "Website";
 
     public LeadOpsService(
         ILeadOpsRepository ops,
@@ -70,8 +93,10 @@ public sealed class LeadOpsService : ILeadOpsService
         ICollaborationNotifier? collaboration = null,
         ITenantContext? tenant = null,
         IPrivacySettings? privacy = null,
-        IConsentRepository? consent = null)
+        IConsentRepository? consent = null,
+        IAuditRepository? audit = null)
     {
+        _audit = audit;
         _ops = ops;
         _leads = leads;
         _leadRepository = leadRepository;
@@ -435,6 +460,71 @@ public sealed class LeadOpsService : ILeadOpsService
             $"{existing.Name} sent a new inquiry via {source}.",
             $"/leads/{existing.Id}"), ct);
         return existing.Id;
+    }
+
+    public async Task NoteAnotherReferrerAsync(Guid organizationId, Guid actingUserId, Guid leadId, string referral, CancellationToken ct = default)
+    {
+        var lead = await _leadRepository.GetByIdAsync(leadId, actingUserId, organizationId, ct);
+        if (lead == null) return;
+        var summary = Clip($"{referral} (the first referrer keeps the credit)", 500);
+        // The same referral posted again (the website retrying, the member pressing twice) is written once.
+        if (_audit != null && (await _audit.GetAsync(actingUserId, organizationId, RecordTypes.Lead, lead.Id, 200, ct)).Any(e => e.Summary == summary))
+            return;
+        await _activities.CreateAsync(lead.UserId, organizationId, new CreateActivityRequest
+        {
+            Type = "note",
+            Subject = Clip(referral, 200),
+            Body = $"{referral}.\n{lead.Name} was already referred by someone else, who keeps the credit. To give it to this person instead, change \"Referred by\" on this lead.",
+            LeadId = lead.Id,
+            IsAutomated = true,
+        }, ct);
+        await AuditAsync(organizationId, lead.UserId, RecordTypes.Lead, lead.Id, lead.Name, summary, ct);
+    }
+
+    public async Task<KnownPerson?> RecordReferralOfKnownPersonAsync(Guid organizationId, Guid actingUserId, string email, string referral, CancellationToken ct = default)
+    {
+        var (convertedLead, member) = await _ops.FindKnownByEmailAsync(organizationId, email, ct);
+        // A member who has left (lapsed, cancelled, resigned) and is referred back is a lead again.
+        var isMember = member is { Status: "Active" or "Pending" };
+        if (!isMember && (member != null || convertedLead == null)) return null;
+
+        var why = isMember ? "They are already a member, so no new lead was made." : "Their lead was already converted, so no new lead was made.";
+        if (convertedLead != null)
+        {
+            await _activities.CreateAsync(convertedLead.UserId, organizationId, new CreateActivityRequest
+            {
+                Type = "note",
+                Subject = Clip(referral, 200),
+                Body = $"{referral}, on the website.\n{why}",
+                LeadId = convertedLead.Id,
+                IsAutomated = true,
+            }, ct);
+            await AuditAsync(organizationId, convertedLead.UserId, RecordTypes.Lead, convertedLead.Id, convertedLead.Name, $"{referral}, on the website. {why}", ct);
+        }
+        if (isMember)
+            await AuditAsync(organizationId, member!.OwnerUserId, RecordTypes.Member, member.Id, $"{member.FirstName} {member.LastName}".Trim(),
+                $"{referral}, on the website. {why}", ct);
+        return new KnownPerson(convertedLead?.Id, isMember ? member!.Id : null);
+    }
+
+    /// <summary>A line in the record's history, as the website's: nobody on the team wrote it.</summary>
+    private async Task AuditAsync(Guid organizationId, Guid ownerUserId, string entityType, Guid entityId, string? label, string summary, CancellationToken ct)
+    {
+        if (_audit == null) return;
+        await _audit.AddAsync(new AuditEvent
+        {
+            Id = Guid.NewGuid(),
+            OrganizationId = organizationId,
+            OwnerUserId = ownerUserId,
+            EntityType = entityType,
+            EntityId = entityId,
+            EntityLabel = string.IsNullOrWhiteSpace(label) ? null : Clip(label.Trim(), 200),
+            Action = "updated",
+            Summary = Clip(summary, 500),
+            ActorUserId = null,
+            ActorName = WebsiteActor,
+            CreatedAtUtc = DateTime.UtcNow,
+        }, ct);
     }
 
     /// <summary>What the workspace's leads are; null for a personal workspace, which takes both.</summary>

@@ -219,9 +219,17 @@ public class WebhookController : ControllerBase
         if (existingId is Guid openLead && (referrer != null || language != null))
         {
             var open = await _leadService.GetByIdAsync(openLead, organization.OwnerUserId, organization.Id, ct);
-            // An open lead keeps the referrer it has; one with none takes this one.
-            if (referrer is Guid referredBy && open.IsSuccess && open.Value.ReferredByContactId == null)
-                await _leadService.SetReferralAsync(openLead, organization.OwnerUserId, organization.Id, referredBy, ct);
+            if (referrer is Guid referredBy && open.IsSuccess)
+            {
+                // An open lead keeps the referrer it has; one with none takes this one.
+                if (open.Value.ReferredByContactId == null)
+                    await _leadService.SetReferralAsync(openLead, organization.OwnerUserId, organization.Id, referredBy, ct);
+                // Someone else referred them too. The website accepts every referral without a
+                // word to the member; the team decides who gets the credit, so the first keeps it
+                // and the other is written on the lead for them to see. The same one again: nothing new.
+                else if (open.Value.ReferredByContactId != referredBy && Referral(request, "Also referred by") is { } also)
+                    await _leadOps.NoteAnotherReferrerAsync(organization.Id, organization.OwnerUserId, openLead, also, ct);
+            }
             // And the language the team set, or an earlier sign-up gave it; one with none takes this one.
             if (language != null && open.IsSuccess && open.Value.Language == null)
                 await _leadService.UpdateAsync(openLead, organization.OwnerUserId, organization.Id, new UpdateLeadRequest { Language = language }, ct);
@@ -230,6 +238,19 @@ public class WebhookController : ControllerBase
             return Ok(new { id = existingId, duplicate = true, message = establishment
                 ? "An open lead for this establishment already exists; the inquiry was added to it."
                 : "An open lead with this email already exists; the inquiry was added to it." });
+
+        // A referral for someone already the workspace's own (a member, a converted lead): no
+        // second lead for them, which the team would take for a newcomer and might even credit.
+        // The referral is noted where they are. Any other inquiry from them is a new lead, as before.
+        if (!establishment && email.Length > 0 && Referral(request) is { } referral
+            && await _leadOps.RecordReferralOfKnownPersonAsync(organization.Id, organization.OwnerUserId, email, referral, ct) is { } known)
+            return Ok(new
+            {
+                id = known.LeadId, memberId = known.MemberId, duplicate = true,
+                message = known.MemberId != null
+                    ? "This person is already a member, so no lead was made; the referral is noted on their record."
+                    : "This person's lead was already converted, so no lead was made; the referral is noted on it.",
+            });
 
         // An establishment is its own company, found or made by the lead service; the
         // company name is for a person's employer.
@@ -276,14 +297,15 @@ public class WebhookController : ControllerBase
     }
 
     /// <summary>"Referred by Anna Muster (anna@…) · code PAV-7KQ", from what the sender said, or null.</summary>
-    private static string? Referral(WebhookLeadRequest request)
+    /// <param name="lead">The words before who it was: "Referred by", "Also referred by".</param>
+    private static string? Referral(WebhookLeadRequest request, string lead = "Referred by")
     {
         var name = request.ReferredBy?.Trim();
         var email = request.ReferrerEmail?.Trim();
         var code = request.ReferralCode?.Trim();
         if (string.IsNullOrEmpty(name) && string.IsNullOrEmpty(email) && string.IsNullOrEmpty(code)) return null;
         var who = string.IsNullOrEmpty(name) ? email : string.IsNullOrEmpty(email) ? name : $"{name} ({email})";
-        return string.Join(" · ", new[] { who == null ? null : $"Referred by {who}", string.IsNullOrEmpty(code) ? null : $"referral code {code}" }
+        return string.Join(" · ", new[] { who == null ? null : $"{lead} {who}", string.IsNullOrEmpty(code) ? null : $"referral code {code}" }
             .Where(part => part != null));
     }
 
