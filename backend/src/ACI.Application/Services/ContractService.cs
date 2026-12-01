@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ACI.Application.Common;
+using ACI.Application.Common.I18n;
 using ACI.Application.Common.Pdf;
 using ACI.Application.Configuration;
 using ACI.Application.DTOs;
@@ -426,6 +427,7 @@ public class ContractService : IContractService
         var emailSent = await _email.SendContractForSignatureEmailAsync(
             contract.CounterpartyEmail, contract.CounterpartyName,
             org?.Name ?? "", contract.Title, signingUrl,
+            await _contracts.LanguageOfAsync(contract, ct),
             // The whole agreement, so they can read it before deciding to follow a
             // link. Watermarked unsigned, so it cannot be mistaken for the executed
             // copy that arrives later.
@@ -908,16 +910,20 @@ public class ContractService : IContractService
         // demonstrably holding the same file.
         var document = DocumentAttachment(contract, orgName);
 
+        // The counterparty's copy in their language; ours in the one we chose for the app, and
+        // in theirs when we never chose. The contract and its signature record are the same in both.
+        var language = await _contracts.LanguageOfAsync(contract, ct);
         var toClient = await _email.SendExecutedContractEmailAsync(
             contract.CounterpartyEmail, contract.CounterpartyName,
-            orgName, contract.Title, contract.Body, block, document, ct);
+            orgName, contract.Title, contract.Body, block, language, document, ct);
 
         var us = await _users.GetByIdAsync(userId, ct);
         var toUs = false;
         if (us is not null && !string.IsNullOrWhiteSpace(us.Email))
         {
             toUs = await _email.SendExecutedContractEmailAsync(
-                us.Email, us.Name ?? "", orgName, contract.Title, contract.Body, block, document, ct);
+                us.Email, us.Name ?? "", orgName, contract.Title, contract.Body, block,
+                AppLanguages.Normalise(us.Language) ?? language, document, ct);
         }
 
         var both = toClient && toUs;

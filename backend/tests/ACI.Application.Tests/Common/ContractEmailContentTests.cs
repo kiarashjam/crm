@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using ACI.Application.Common;
+using ACI.Application.Common.I18n;
 
 namespace ACI.Application.Tests.Common;
 
@@ -250,6 +251,104 @@ public class ContractEmailContentTests
         EmailLayout.E("").Should().BeEmpty();
         // Ampersand first, or the escapes of the other escapes get double-encoded.
         EmailLayout.E("a & b < c").Should().Be("a &amp; b &lt; c");
+    }
+
+    // ── In the language of the person signing ───────────────────────────────────
+
+    /// <summary>The HTML part escapes what it is given, accented letters and « » included.</summary>
+    private static string H(string text) => EmailLayout.E(text);
+
+    private const string Nb = "\u00a0";
+
+    [Theory]
+    [InlineData("en", "Pavillon 46: please review and sign “Membership Agreement”", "Hi Jean Dupont,", "Contract: Membership Agreement",
+        "A copy is attached to this email", "Read and sign the contract", "The link works for 30 days.", "Kind regards,", "Sent by Cadence on behalf of Pavillon 46.")]
+    [InlineData("de", "Pavillon 46: Bitte prüfen und unterschreiben Sie «Membership Agreement»", "Guten Tag Jean Dupont,", "Vertrag: Membership Agreement",
+        "Ein Exemplar liegt dieser E-Mail bei", "Vertrag lesen und unterschreiben", "Der Link ist 30 Tage gültig.", "Freundliche Grüsse", "Gesendet von Cadence im Auftrag von Pavillon 46.")]
+    [InlineData("fr", "Pavillon 46" + Nb + ": veuillez relire et signer «" + Nb + "Membership Agreement" + Nb + "»", "Bonjour Jean Dupont,", "Contrat" + Nb + ": Membership Agreement",
+        "Un exemplaire est joint à cet e-mail", "Lire et signer le contrat", "Le lien est valable 30 jours.", "Avec nos meilleures salutations", "Envoyé par Cadence au nom de Pavillon 46.")]
+    public void ForSignature_IsWrittenInTheSignersLanguage(
+        string language, string subject, string hi, string fact, string attached, string button, string link, string signOff, string footer)
+    {
+        var e = ContractEmailContent.ForSignature(Sender, "Jean Dupont", Org, "Membership Agreement", Url, hasAttachment: true, language: language);
+
+        e.Subject.Should().Be(subject);
+        e.Text.Should().Contain(hi).And.Contain(fact).And.Contain(attached).And.Contain(link)
+            .And.Contain($"{signOff}\nPavillon 46").And.Contain(footer).And.Contain(Url);
+        e.Html.Should().Contain($"<html lang=\"{language}\"").And.Contain($">{H(button)}<").And.Contain(H(hi)).And.Contain(H(link)).And.Contain(H(footer));
+    }
+
+    [Theory]
+    [InlineData("de", "Erinnerung: Membership Agreement", "Ein Vertrag wartet auf Ihre Unterschrift.",
+        "Gesendet am: 23. November 2026", "Link gültig bis: 23. Dezember 2026", "Nichts ist vereinbart, bevor Sie unterschreiben.")]
+    [InlineData("fr", "Rappel" + Nb + ": Membership Agreement", "Un contrat attend votre signature.",
+        "Envoyé le" + Nb + ": 23 novembre 2026", "Lien valable jusqu’au" + Nb + ": 23 décembre 2026", "Rien n’est convenu tant que vous n’avez pas signé.")]
+    public void Reminder_IsWrittenInTheSignersLanguage_WithItsDaysInTheirWords(
+        string language, string subject, string lead, string sentOn, string until, string notAgreed)
+    {
+        var e = ContractEmailContent.Reminder(Sender, "Jean Dupont", Org, "Membership Agreement",
+            new DateTime(2026, 11, 23, 9, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 23, 9, 0, 0, DateTimeKind.Utc), language);
+
+        e.Subject.Should().Be(subject);
+        e.Text.Should().Contain(lead).And.Contain(sentOn).And.Contain(until).And.Contain(notAgreed).And.NotContain("Reminder");
+        e.Html.Should().Contain($"<html lang=\"{language}\"").And.Contain(H(lead)).And.Contain(H(notAgreed));
+    }
+
+    [Theory]
+    [InlineData("de", "Von beiden Parteien unterschrieben: «Membership Agreement»", "«Membership Agreement» wurde nun von beiden Parteien unterschrieben.",
+        "Der unterschriebene Vertrag liegt für Ihre Unterlagen als PDF bei.", "Das Signaturprotokoll unten ist der Nachweis")]
+    [InlineData("fr", "Signé par les deux parties" + Nb + ": «" + Nb + "Membership Agreement" + Nb + "»", "«" + Nb + "Membership Agreement" + Nb + "» a maintenant été signé par les deux parties.",
+        "Le contrat signé est joint en PDF pour vos archives.", "Le relevé des signatures ci-dessous en est la preuve")]
+    public void Executed_IsWrittenInTheSignersLanguage_AroundTheContractAsItWasSigned(
+        string language, string subject, string lead, string attached, string note)
+    {
+        const string body = "# Membership Agreement\n\n1. The Member agrees...";
+        const string signatures = "SIGNATURE RECORD\n\nCounterparty : Jean Dupont";
+
+        var e = ContractEmailContent.Executed(Sender, "Jean Dupont", Org, "Membership Agreement", body, signatures, hasAttachment: true, language: language);
+
+        e.Subject.Should().Be(subject);
+        e.Text.Should().Contain(lead).And.Contain(attached).And.Contain(note);
+        // The contract and its signature record are the evidence: as they were signed, in any language.
+        e.Text.Should().Contain(body).And.Contain(signatures);
+        e.Html.Should().Contain(H(note)).And.Contain(H(attached));
+        e.Html.IndexOf(H(note), StringComparison.Ordinal).Should().BeLessThan(e.Html.IndexOf("SIGNATURE RECORD", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheButtonsFallbackLineIsInTheSignersLanguageToo()
+    {
+        ContractEmailContent.ForSignature(Sender, "Jean", Org, "Agreement", Url, language: "fr").Html
+            .Should().Contain(H("Si le bouton ne fonctionne pas")).And.NotContain("If the button does not work");
+        ContractEmailContent.ForSignature(Sender, "", Org, "Agreement", Url, language: "de").Text.Should().Contain("\n\nGuten Tag,\n\n");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("it")]
+    [InlineData("EN-gb")]
+    public void AnyOtherLanguage_OrNone_IsTheEnglishTheyAlwaysWere(string? language)
+    {
+        var dates = (new DateTime(2026, 11, 23, 0, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc));
+        ContractEmailContent.ForSignature(Sender, "Jean", Org, "Agreement", Url, true, language)
+            .Should().Be(ContractEmailContent.ForSignature(Sender, "Jean", Org, "Agreement", Url, true));
+        ContractEmailContent.Reminder(Sender, "Jean", Org, "Agreement", dates.Item1, dates.Item2, language)
+            .Should().Be(ContractEmailContent.Reminder(Sender, "Jean", Org, "Agreement", dates.Item1, dates.Item2));
+        ContractEmailContent.Executed(Sender, "Jean", Org, "Agreement", "body", "sigs", false, language)
+            .Should().Be(ContractEmailContent.Executed(Sender, "Jean", Org, "Agreement", "body", "sigs"));
+    }
+
+    [Theory]
+    [InlineData("de", "en", "en", "de")]
+    [InlineData(null, "en", "de", "en")]
+    [InlineData("", "it", "en", "en")]
+    [InlineData(null, null, null, "fr")]
+    [InlineData("EN-gb", null, "de", "en")]
+    public void TheirLanguageIsTheLeadsElseTheMembersTheyBecameElseTheWorkspacesElseFrench(
+        string? lead, string? member, string? workspace, string expected)
+    {
+        AppLanguages.ForContract(lead, member, workspace).Should().Be(expected);
     }
 
     private static IEnumerable<EmailContent> All() => new[]

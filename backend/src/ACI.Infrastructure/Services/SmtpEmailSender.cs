@@ -318,23 +318,23 @@ public sealed class SmtpEmailSender : IEmailSender
 
     public async Task<bool> SendContractForSignatureEmailAsync(
         string toEmail, string recipientName, string organizationName,
-        string contractTitle, string signUrl,
+        string contractTitle, string signUrl, string language,
         EmailAttachment? attachment = null, CancellationToken ct = default)
     {
         if (!SmtpConfigured("contract signature request", toEmail, signUrl)) return false;
         var email = ContractEmailContent.ForSignature(
             _options.FromName, recipientName, organizationName, contractTitle, signUrl,
-            hasAttachment: attachment is not null);
+            hasAttachment: attachment is not null, language: language);
         return await SendAsync(toEmail, recipientName, email.Subject, email.Text, email.Html, attachment, ct);
     }
 
     public async Task<bool> SendContractReminderEmailAsync(
         string toEmail, string recipientName, string organizationName, string contractTitle,
-        DateTime? sentAtUtc, DateTime? linkExpiresAtUtc, CancellationToken ct = default)
+        DateTime? sentAtUtc, DateTime? linkExpiresAtUtc, string language, CancellationToken ct = default)
     {
         if (!SmtpConfigured("contract reminder", toEmail, null)) return false;
         var email = ContractEmailContent.Reminder(
-            _options.FromName, recipientName, organizationName, contractTitle, sentAtUtc, linkExpiresAtUtc);
+            _options.FromName, recipientName, organizationName, contractTitle, sentAtUtc, linkExpiresAtUtc, language);
         return await SendAsync(toEmail, recipientName, email.Subject, email.Text, email.Html, null, ct);
     }
 
@@ -350,13 +350,13 @@ public sealed class SmtpEmailSender : IEmailSender
 
     public async Task<bool> SendExecutedContractEmailAsync(
         string toEmail, string recipientName, string organizationName,
-        string contractTitle, string contractBody, string signatureBlock,
+        string contractTitle, string contractBody, string signatureBlock, string language,
         EmailAttachment? attachment = null, CancellationToken ct = default)
     {
         if (!SmtpConfigured("executed contract copy", toEmail, null)) return false;
         var email = ContractEmailContent.Executed(
             _options.FromName, recipientName, organizationName, contractTitle,
-            contractBody, signatureBlock, hasAttachment: attachment is not null);
+            contractBody, signatureBlock, hasAttachment: attachment is not null, language: language);
         return await SendAsync(toEmail, recipientName, email.Subject, email.Text, email.Html, attachment, ct);
     }
 }

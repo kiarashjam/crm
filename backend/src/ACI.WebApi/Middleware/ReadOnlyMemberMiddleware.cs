@@ -136,6 +136,12 @@ public sealed class ReadOnlyMemberMiddleware
         if (string.Equals(path, "/api/custom-fields/values/batch", Ignore)) return true;
         if (string.Equals(path, "/api/tags/records/batch", Ignore)) return true;
 
+        // The welcome email filled in for a sample member (or a deal's contact the caller may
+        // see), as Settings › Welcome & portal shows it in each language: it changes nothing. A
+        // POST because the email being looked at does not fit in a URL. Sending a test of it is
+        // refused as before.
+        if (string.Equals(path, "/api/onboarding/preview", Ignore)) return true;
+
         // Accepting an invitation — /api/invites/accept or /api/invites/{id}/accept —
         // concerns only their own membership. Creating an invite
         // (/api/invites/{organizationId}) is administrative and is NOT included.

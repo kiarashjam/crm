@@ -1,3 +1,4 @@
+using ACI.Application.Common.I18n;
 using ACI.Application.Interfaces;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
@@ -45,6 +46,39 @@ public class ContractRepository : IContractRepository
         await _db.Leads.Where(l => l.Id == leadId && l.OrganizationId == organizationId)
             .Select(l => l.ConvertedToDealId)
             .FirstOrDefaultAsync(ct);
+
+    public async Task<string> LanguageOfAsync(Contract contract, CancellationToken ct = default)
+    {
+        var (org, leadId) = (contract.OrganizationId, contract.LeadId);
+        var lead = leadId != null
+            ? await _db.Leads.Where(l => l.Id == leadId && l.OrganizationId == org)
+                .Select(l => new { l.Language, l.ConvertedToDealId }).FirstOrDefaultAsync(ct)
+            : null;
+        if (AppLanguages.Normalise(lead?.Language) is { } own) return own;
+
+        // The member the person became: the one the deal brought in (the contract's, or the one
+        // its lead became), the one who came in as its lead, or the deal's contact as a member.
+        var dealId = contract.DealId ?? lead?.ConvertedToDealId;
+        var contactId = dealId == null ? null
+            : await _db.Deals.Where(d => d.Id == dealId && d.OrganizationId == org).Select(d => d.ContactId).FirstOrDefaultAsync(ct);
+        string? member = null;
+        if (dealId != null || leadId != null)
+        {
+            member = await _db.ClubMembers
+                .Where(m => m.OrganizationId == org && m.ErasedAtUtc == null && m.PreferredLanguage != null
+                    && ((dealId != null && m.DealId == dealId)
+                        || (leadId != null && m.LeadId == leadId)
+                        || (contactId != null && m.ContactId == contactId)))
+                .OrderBy(m => m.JoinedAtUtc)
+                .Select(m => m.PreferredLanguage)
+                .FirstOrDefaultAsync(ct);
+        }
+        if (AppLanguages.Normalise(member) is { } members) return members;
+
+        var workspace = await _db.OnboardingSettings.Where(s => s.OrganizationId == org)
+            .Select(s => s.DefaultLanguage).FirstOrDefaultAsync(ct);
+        return AppLanguages.ForContract(lead?.Language, member, workspace);
+    }
 
     public async Task<Contract?> GetBySigningTokenHashAsync(string tokenHash, CancellationToken ct = default)
     {

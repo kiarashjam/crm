@@ -35,6 +35,14 @@ public interface IContractRepository
     Task<Guid?> DealOfLeadAsync(Guid leadId, Guid organizationId, CancellationToken ct = default);
 
     /// <summary>
+    /// The language the contract's emails are written to the person signing in
+    /// (<see cref="Common.I18n.AppLanguages.ForContract"/>): the one set on its lead, else the
+    /// one of the club member its deal or lead became, else the workspace's welcome language,
+    /// else French. Read in the contract's workspace.
+    /// </summary>
+    Task<string> LanguageOfAsync(Contract contract, CancellationToken ct = default);
+
+    /// <summary>
     /// Looked up by token hash alone — the public signing path.
     /// </summary>
     /// <remarks>

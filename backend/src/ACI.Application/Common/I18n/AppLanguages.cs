@@ -63,6 +63,18 @@ public static class AppLanguages
         Normalise(preferred) ?? Normalise(workspaceDefault) ?? French;
 
     /// <summary>
+    /// The language a contract's emails are written to the person signing in: the one set on
+    /// its lead, else the one of the club member they became, else the workspace's as for a lead.
+    /// </summary>
+    /// <remarks>
+    /// The lead first, because that is where the team sets a person's language before there is
+    /// any contract. A contract drafted on a deal alone has no lead; the member the deal made, if
+    /// it made one, still says which language they read.
+    /// </remarks>
+    public static string ForContract(string? leadLanguage, string? memberLanguage, string? workspaceDefault) =>
+        ForLead(Normalise(leadLanguage) ?? Normalise(memberLanguage), workspaceDefault);
+
+    /// <summary>
     /// The culture dates are written in for a language and a workspace: the language with the
     /// workspace's region, so month names are the reader's and the order is the region's
     /// ("fr" in a de-CH workspace writes fr-CH).
