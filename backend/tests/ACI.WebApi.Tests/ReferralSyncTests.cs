@@ -73,7 +73,7 @@ public class ReferralSyncTests
     }
 
     /// <summary>A lead as the website sends one: from its form with a member's code, or from a member's referral in the portal.</summary>
-    private static object WebsiteLead(string name, string email, string? referredBy = "Anna Muster", string? referrerEmail = "anna@pavillon46.ch", string? code = "PAV-7KQ") => new
+    private static object WebsiteLead(string name, string email, string? referredBy = "Anna Muster", string? referrerEmail = "anna@pavillon46.ch", string? code = "P46-7KQ") => new
     {
         name, email, phone = "+41 79 000 00 00", companyName = "", source = "Referral from pavillon46.ch",
         referredBy, referrerEmail, referralCode = code,
@@ -89,7 +89,7 @@ public class ReferralSyncTests
         var anna = lea.GetProperty("referredByContactId").GetGuid();
         var read = await Json(await owner.GetAsync($"/api/leads/{lea.GetProperty("id").GetGuid()}"), "Léa's lead");
         read.GetProperty("referredByContactName").GetString().Should().Be("Anna Muster");
-        read.GetProperty("description").GetString().Should().Be("Referred by Anna Muster (anna@pavillon46.ch) · referral code PAV-7KQ");
+        read.GetProperty("description").GetString().Should().Be("Referred by Anna Muster (anna@pavillon46.ch) · referral code P46-7KQ");
         var contact = await Json(await owner.GetAsync($"/api/contacts/{anna}"), "the referrer, as a contact");
         contact.GetProperty("email").GetString().Should().Be("anna@pavillon46.ch");
 
@@ -100,7 +100,7 @@ public class ReferralSyncTests
 
         // A referrer already a contact here is that contact.
         var hugo = await Json(await owner.PostAsync("/api/contacts", Body(new { name = "Hugo Meyer", email = "hugo@pavillon46.ch" })), "Hugo, a contact");
-        var sara = await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Sara Blanc", "sara@example.ch", "Hugo M.", "HUGO@pavillon46.ch", "PAV-2QX"))),
+        var sara = await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Sara Blanc", "sara@example.ch", "Hugo M.", "HUGO@pavillon46.ch", "P46-2QX"))),
             "Sara from the website", HttpStatusCode.Created);
         sara.GetProperty("referredByContactId").GetGuid().Should().Be(hugo.GetProperty("id").GetGuid());
 

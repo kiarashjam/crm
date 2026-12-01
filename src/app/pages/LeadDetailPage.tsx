@@ -5,7 +5,7 @@ import {
   ArrowLeft, Mail, Phone, Building2, Sparkles, Trash2,
   User as UserIcon, CheckCircle2, Loader2, Pencil, Plus, Calendar,
   MessageSquarePlus, FileText, Clock, UserPlus, Copy, Check, AlertCircle,
-  ArrowRightCircle, Eye, Store, MapPin, UserRound, Globe, Handshake,
+  ArrowRightCircle, Eye, Store, MapPin, UserRound, Globe, Handshake, History,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/app/api/apiClient';
@@ -26,7 +26,7 @@ import {
 } from '@/app/api';
 import type { Lead, Company, Contact, LeadStatus, LeadSource, Activity, TaskItem } from '@/app/api/types';
 import { getOrgMembers, orgCan, PERMISSION, type OrgMemberDto } from '@/app/api/organizations';
-import { LeadStatusTimeline } from './leads/components/LeadStatusTimeline';
+import { LeadHistory } from './leads/components/LeadHistory';
 import { useOrg } from '@/app/contexts/OrgContext';
 import { useDocumentTitle } from '@/app/hooks/useDocumentTitle';
 import { useMotionPreference } from '@/app/hooks/useMotionPreference';
@@ -81,6 +81,7 @@ import EmailComposerDialog from '@/app/components/EmailComposerDialog';
 import { usePageLoading } from '@/app/components/LoadingOverlay';
 import { WriteOnly } from '@/app/components/WriteOnly';
 import { currentDateLocale } from '@/app/i18n/current';
+import { useT } from '@/app/i18n';
 
 type Tab = 'activity' | 'tasks' | 'notes';
 
@@ -181,7 +182,11 @@ export default function LeadDetailPage() {
   const [orgMembers, setOrgMembers] = useState<OrgMemberDto[]>([]);
 
   // UI
+  const { t } = useT();
   const [tab, setTab] = useState<Tab>('activity');
+  // Moves when a change the lead's own fields do not show is saved (its owner), so the
+  // History card reads the trail again after the server wrote the line.
+  const [historyTick, setHistoryTick] = useState(0);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -498,6 +503,7 @@ export default function LeadDetailPage() {
     assignLead(lead.id, next ?? null)
       .then((updated) => {
         if (!updated) toast.error('Failed to save assignment');
+        else setHistoryTick((n) => n + 1);
       })
       .catch(() => toast.error('Failed to save assignment'));
     createActivity({ type: 'system', subject: m ? `Assigned to ${m.name}` : 'Unassigned', leadId: lead.id })
@@ -1509,7 +1515,6 @@ export default function LeadDetailPage() {
                         {lead.enrichedDomain ? ` · company from ${lead.enrichedDomain}` : ''}
                       </p>
                     )}
-                    <LeadStatusTimeline leadId={lead.id} status={lead.status} />
                   </div>
                 </SideCard>
               </motion.div>
@@ -1570,6 +1575,19 @@ export default function LeadDetailPage() {
                       </Select>
                     </SidebarSelectField>
                   </div>
+                </SideCard>
+              </motion.div>
+
+              {/* History: who changed what, from what to what, and when; read-only roles see it
+                  too. It replaced the status timeline that sat in the Contact card: status
+                  moves are in it, with every other change. Read again whenever the lead moves. */}
+              <motion.div {...card(4)}>
+                <SideCard title={t('leadHistory.title')} tone="slate" icon={<History className="w-3.5 h-3.5" />}>
+                  <LeadHistory
+                    key={lead.id}
+                    leadId={lead.id}
+                    refreshKey={[lead.status, lead.version, lead.referredByContactId, historyTick].join('|')}
+                  />
                 </SideCard>
               </motion.div>
 
@@ -1774,6 +1792,7 @@ const CARD_ICON: Partial<Record<Tone, string>> = {
   rose: 'from-rose-500 to-red-500',
   sky: 'from-sky-500 to-blue-500',
   violet: 'from-violet-500 to-fuchsia-500',
+  slate: 'from-slate-500 to-slate-700',
 };
 
 /** A sidebar card: a coloured icon and a small caps title, then its content. */

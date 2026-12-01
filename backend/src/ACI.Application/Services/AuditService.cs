@@ -65,8 +65,12 @@ public sealed class AuditService : IAuditService
         return Result.Success(ToDto(line));
     }
 
-    private static AuditEventDto ToDto(AuditEvent e) =>
-        new(e.Id, e.EntityType, e.EntityId, e.EntityLabel, e.Action, e.Summary, e.ActorName, e.CreatedAtUtc);
+    private static AuditEventDto ToDto(AuditEvent e)
+    {
+        var changes = AuditChanges.Read(e.Changes);
+        return new(e.Id, e.EntityType, e.EntityId, e.EntityLabel, e.Action, e.Summary, e.ActorName, e.CreatedAtUtc,
+            changes.Count == 0 ? null : changes.Select(c => new AuditChangeDto(c.Field, c.From, c.To)).ToList());
+    }
 
     private static string? Truncate(string? text, int max) =>
         string.IsNullOrEmpty(text) ? null : text.Length <= max ? text : text[..(max - 1)] + "…";

@@ -60,7 +60,7 @@ public static class PersonDataInventory
         [typeof(MemberMessage)] = "Anonymised; the campaign's totals stay.",
         [typeof(ConsentRecord)] = "Deleted.",
         [typeof(EmailSuppression)] = "Never kept as the address: on request a fingerprint marked erased replaces each row; by the retention settings an unsubscribe, complaint or bounce keeps its reason under a fingerprint.",
-        [typeof(AuditEvent)] = "Their name replaced by the pseudonym; who did what and when stays.",
+        [typeof(AuditEvent)] = "Their name replaced by the pseudonym, and the values their records' edits kept removed; who did what and when stays.",
         [typeof(ClubVisit)] = "Anonymised; kept for the club's figures.",
         [typeof(LoyaltyLedgerEntry)] = "Anonymised; kept for the club's figures.",
         [typeof(ClubHouseAccount)] = "Kept: the account's balance and currency, under the member's id (no name), or the contact's id for a private client's account.",
