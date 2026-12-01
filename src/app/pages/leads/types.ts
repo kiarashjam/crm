@@ -10,6 +10,8 @@ export type LeadForm = {
   name: string;
   email: string;
   phone: string;
+  /** The language set on the lead ('fr', 'en', 'de'); empty: the workspace's. */
+  language: string;
   // A person's.
   jobTitle: string;
   // An establishment's (country a person may have too).

@@ -8,7 +8,9 @@ import { Spinner } from '@/app/components/motion/CadenceLoader';
 import { WriteOnly } from '@/app/components/WriteOnly';
 import { PERMISSION } from '@/app/api/organizations';
 import { servesDemoData } from '@/app/api/apiClient';
-import { getOnboardingSettings, resendOnboarding, startOnboarding, type OnboardingSettings } from '@/app/api/onboarding';
+import {
+  getDealWelcomeLanguage, getOnboardingSettings, resendOnboarding, startOnboarding, type OnboardingLanguage, type OnboardingSettings,
+} from '@/app/api/onboarding';
 import { OnboardingTimeline, useDealOnboarding } from './OnboardingTimeline';
 import { WelcomeConfirmDialog } from './WelcomeConfirmDialog';
 import { WelcomeFields } from './WelcomeFields';
@@ -35,10 +37,14 @@ export function DealWelcomeCard({ dealId, contactName, dealName, index }: { deal
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
 
+  // The language the person reads, set on their lead: the welcome starts in it.
+  const [personLanguage, setPersonLanguage] = useState<OnboardingLanguage | null>(null);
+
   useEffect(() => {
     if (servesDemoData()) return;
     getOnboardingSettings().then(setSettings).catch(() => setSettings(null));
-  }, []);
+    getDealWelcomeLanguage(dealId).then(setPersonLanguage).catch(() => setPersonLanguage(null));
+  }, [dealId]);
 
   const previewRequest = useMemo(() => (confirming ? toPreviewRequest(draft, { dealId }) : null), [confirming, draft, dealId]);
 
@@ -119,7 +125,7 @@ export function DealWelcomeCard({ dealId, contactName, dealName, index }: { deal
             <Button
               type="button"
               size="sm"
-              onClick={() => { setDraft({ ...draftFrom(settings), send: true }); setComposing(true); }}
+              onClick={() => { setDraft({ ...draftFrom(settings, personLanguage), send: true }); setComposing(true); }}
               className="bg-gradient-to-r from-orange-500 to-pink-500 text-white hover:from-orange-600 hover:to-pink-600"
             >
               <Send className="h-3.5 w-3.5" /> Welcome {contactName?.split(' ')[0] || 'them'}

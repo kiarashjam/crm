@@ -12,6 +12,13 @@ public class Lead : Common.BaseEntity, Common.IVersioned
     public string Name { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string? Phone { get; set; }
+
+    /// <summary>
+    /// The language Cadence writes to this person in ("fr", "en", "de"): the welcome, the
+    /// meeting invitation and, once they are a member, the club's emails. Null: the
+    /// workspace's own (see AppLanguages.ForLead), so nobody has to be set one by one.
+    /// </summary>
+    public string? Language { get; set; }
     public Guid? CompanyId { get; set; }
     /// <summary>The contact who referred this lead. Null when nobody did, or nobody was recorded.</summary>
     public Guid? ReferredByContactId { get; set; }

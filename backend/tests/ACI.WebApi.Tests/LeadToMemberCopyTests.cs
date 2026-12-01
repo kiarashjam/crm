@@ -161,6 +161,34 @@ public class LeadToMemberCopyTests
     }
 
     [Fact]
+    public async Task ApprovingTheLeadsApplication_GivesTheMemberTheLeadsLanguage_ButNeverOverTheirOwn()
+    {
+        using var club = await ClubAsync();
+        var lead = (await Json(await club.Owner.PostAsync("/api/leads", Body(new { name = "Emma Stone", email = "emma@example.com", status = "New", language = "en" })),
+            "add Emma, who reads English")).GetProperty("id").GetGuid();
+        var application = await Json(await club.Owner.PostAsync($"/api/applications/from-lead/{lead}", null), "apply from the lead");
+        await Json(await club.Owner.PutAsync($"/api/applications/{application.GetProperty("id").GetGuid()}", Body(new { requestedTier = "Silver" })), "pick the tier");
+
+        var approved = await Json(await club.Owner.PostAsync($"/api/applications/{application.GetProperty("id").GetGuid()}/approve", Body(new { })), "approve");
+
+        var memberId = approved.GetProperty("memberId").GetGuid();
+        (await club.App.Services.Read(db => db.ClubMembers.Single(m => m.Id == memberId))).PreferredLanguage
+            .Should().Be("en", "the club writes to her in the language set on her lead");
+
+        // A member the club already writes to in German keeps it.
+        var other = new Lead { Id = Guid.NewGuid(), UserId = club.OwnerId, OrganizationId = club.Org, Name = "Max Muster", Email = "max@example.ch", Status = "New", Language = "fr", CreatedAtUtc = DateTime.UtcNow };
+        var max = new ClubMember
+        {
+            Id = Guid.NewGuid(), OrganizationId = club.Org, OwnerUserId = club.OwnerId, FirstName = "Max", LastName = "Muster", Email = "max@example.ch",
+            Status = "Active", JoinedAtUtc = DateTime.UtcNow, RenewsAtUtc = DateTime.UtcNow.AddYears(1), LeadId = other.Id, PreferredLanguage = "de",
+        };
+        await SaveAsync(club, other, max);
+        using (var scope = club.App.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<ILeadToMemberCopy>().CopyAsync(club.Org, max.Id, null, club.OwnerId);
+        (await club.App.Services.Read(db => db.ClubMembers.Single(m => m.Id == max.Id))).PreferredLanguage.Should().Be("de");
+    }
+
+    [Fact]
     public async Task ValuesGoToCompatibleFieldsOnly_NeverOverWhatTheMemberHas_AndOncePerMember()
     {
         using var club = await ClubAsync();

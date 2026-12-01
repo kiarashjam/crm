@@ -19,9 +19,12 @@ export function leadProfilePayload(form: LeadForm, mode: 'create' | 'update', wa
   const empty = mode === 'update' ? null : undefined;
   const t = (s: string) => s.trim() || empty;
   const kind = mode === 'update' && was === form.kind ? {} : { kind: form.kind };
+  // Any lead's: the language its person is written to in. Empty follows the workspace's.
+  const language = { language: form.language.trim() || empty };
   if (form.kind === 'establishment') {
     return {
       ...kind,
+      ...language,
       establishmentType: t(form.establishmentType),
       addressLine: t(form.addressLine),
       postalCode: t(form.postalCode),
@@ -37,6 +40,7 @@ export function leadProfilePayload(form: LeadForm, mode: 'create' | 'update', wa
   }
   return {
     ...kind,
+    ...language,
     // Sent only once typed: a person's job title and country were kept by the server but never editable here.
     ...(form.jobTitle.trim() || mode === 'update' ? { jobTitle: t(form.jobTitle) } : {}),
     ...(form.country.trim() || mode === 'update' ? { country: t(form.country) } : {}),

@@ -17,7 +17,7 @@ public sealed class LeadNewsletterRepository : ILeadNewsletterRepository
     public LeadNewsletterRepository(AppDbContext db) => _db = db;
 
     private sealed record Row(Guid Id, string Kind, string Name, string? Email, string? ContactPersonName, string? ContactPersonEmail,
-        string Status, Guid? ConvertedToContactId, DateTime CreatedAtUtc);
+        string Status, Guid? ConvertedToContactId, DateTime CreatedAtUtc, string? Language);
 
     public async Task<IReadOnlyList<NewsletterLead>> LeadsAsync(Guid organizationId, NewsletterAudienceRequest filters, int take, CancellationToken ct = default)
     {
@@ -49,7 +49,7 @@ public sealed class LeadNewsletterRepository : ILeadNewsletterRepository
         var rows = await query
             .OrderBy(l => l.CreatedAtUtc).ThenBy(l => l.Id)
             .Take(take)
-            .Select(l => new Row(l.Id, l.Kind, l.Name, l.Email, l.ContactPersonName, l.ContactPersonEmail, l.Status, l.ConvertedToContactId, l.CreatedAtUtc))
+            .Select(l => new Row(l.Id, l.Kind, l.Name, l.Email, l.ContactPersonName, l.ContactPersonEmail, l.Status, l.ConvertedToContactId, l.CreatedAtUtc, l.Language))
             .ToListAsync(ct);
         return rows.Select(ToLead).ToList();
     }
@@ -58,7 +58,7 @@ public sealed class LeadNewsletterRepository : ILeadNewsletterRepository
     {
         var row = await _db.Leads.AsNoTracking()
             .Where(l => l.OrganizationId == organizationId && l.Id == leadId)
-            .Select(l => new Row(l.Id, l.Kind, l.Name, l.Email, l.ContactPersonName, l.ContactPersonEmail, l.Status, l.ConvertedToContactId, l.CreatedAtUtc))
+            .Select(l => new Row(l.Id, l.Kind, l.Name, l.Email, l.ContactPersonName, l.ContactPersonEmail, l.Status, l.ConvertedToContactId, l.CreatedAtUtc, l.Language))
             .FirstOrDefaultAsync(ct);
         return row == null ? null : ToLead(row);
     }
@@ -68,7 +68,7 @@ public sealed class LeadNewsletterRepository : ILeadNewsletterRepository
     {
         var establishment = r.Kind == LeadKinds.Establishment;
         var name = establishment && !string.IsNullOrWhiteSpace(r.ContactPersonName) ? r.ContactPersonName.Trim() : r.Name.Trim();
-        return new NewsletterLead(r.Id, name, LeadKindRules.EmailOf(r.Kind, r.Email, r.ContactPersonEmail), r.Status, r.ConvertedToContactId, r.CreatedAtUtc);
+        return new NewsletterLead(r.Id, name, LeadKindRules.EmailOf(r.Kind, r.Email, r.ContactPersonEmail), r.Status, r.ConvertedToContactId, r.CreatedAtUtc, r.Language);
     }
 
     public async Task<NewsletterUnreachable> UnreachableAsync(Guid organizationId, IReadOnlyCollection<NewsletterLead> leads, CancellationToken ct = default)

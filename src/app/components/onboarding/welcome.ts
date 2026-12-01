@@ -21,13 +21,19 @@ export interface WelcomeDraft {
   emailHtml: string;
 }
 
-export function draftFrom(settings: OnboardingSettings | null): WelcomeDraft {
+/**
+ * A new welcome, as the workspace sets it up. `personLanguage` is the language the person
+ * reads (their lead's): the welcome starts in it when it is one the welcome is written in,
+ * French or English; otherwise in the workspace's.
+ */
+export function draftFrom(settings: OnboardingSettings | null, personLanguage?: string | null): WelcomeDraft {
+  const theirs: OnboardingLanguage | null = personLanguage === 'fr' || personLanguage === 'en' ? personLanguage : null;
   return {
     send: Boolean(settings?.configured && settings.enabled),
     welcomeMessage: '',
     startsOn: '',
     undetermined: true,
-    language: settings?.defaultLanguage ?? 'fr',
+    language: theirs ?? settings?.defaultLanguage ?? 'fr',
     addToClubMembers: settings?.addToClubMembers ?? true,
     customEmail: false,
     emailSubject: '',

@@ -1,4 +1,5 @@
 using ACI.Application.Common;
+using ACI.Application.Common.I18n;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Domain.Entities;
@@ -214,6 +215,9 @@ public class LeadService : ILeadService
         }
         if (establishment && LeadKindRules.CheckEstablishment(request.EstablishmentType, request.Website, request.ContactPersonEmail, request.Seats) is { } badEstablishment)
             return badEstablishment;
+        // One of the languages Cadence writes in, or none for the workspace's.
+        if (!AppLanguages.IsValidChoice(request.Language))
+            return DomainErrors.Lead.LanguageInvalid;
 
         var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks { CompanyId = request.CompanyId }, ct);
         if (links.IsFailure) return links.Error;
@@ -249,6 +253,7 @@ public class LeadService : ILeadService
             Name = request.Name.Trim(),
             Email = request.Email?.Trim() ?? "",
             Phone = request.Phone?.Trim(),
+            Language = AppLanguages.Normalise(request.Language),
             CompanyId = request.CompanyId,
             Source = request.Source?.Trim(),
             Status = request.Status?.Trim() ?? "New",
@@ -391,6 +396,8 @@ public class LeadService : ILeadService
         // Whatever of the establishment's fields is sent is checked, as it is saved below.
         if (LeadKindRules.CheckEstablishment(request.EstablishmentType, request.Website, request.ContactPersonEmail, request.Seats) is { } badEstablishment)
             return badEstablishment;
+        if (!AppLanguages.IsValidChoice(request.Language))
+            return DomainErrors.Lead.LanguageInvalid;
 
         if (request.CompanyId is Guid companyId && companyId != existing.CompanyId)
         {
@@ -432,6 +439,9 @@ public class LeadService : ILeadService
         else if (request.Clears(nameof(request.Seats))) existing.Seats = null;
         if (request.Phone != null) existing.Phone = request.Phone.Trim();
         else if (request.Clears(nameof(request.Phone))) existing.Phone = null;
+        // Empty, as null, takes it off: they follow the workspace's language again.
+        if (request.Language != null) existing.Language = AppLanguages.Normalise(request.Language);
+        else if (request.Clears(nameof(request.Language))) existing.Language = null;
         if (request.CompanyId != null) existing.CompanyId = request.CompanyId;
         else if (request.Clears(nameof(request.CompanyId))) existing.CompanyId = null;
         if (request.Source != null) existing.Source = request.Source.Trim();
@@ -1060,7 +1070,8 @@ public class LeadService : ILeadService
             ContactPersonPhone: e.ContactPersonPhone,
             ConvertedToContactId: e.ConvertedToContactId,
             ConvertedToDealId: e.ConvertedToDealId,
-            ConvertedToCompanyId: e.ConvertedToCompanyId);
+            ConvertedToCompanyId: e.ConvertedToCompanyId,
+            Language: e.Language);
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 

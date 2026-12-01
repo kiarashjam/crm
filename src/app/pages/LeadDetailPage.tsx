@@ -82,6 +82,9 @@ import { usePageLoading } from '@/app/components/LoadingOverlay';
 import { WriteOnly } from '@/app/components/WriteOnly';
 import { currentDateLocale } from '@/app/i18n/current';
 import { useT } from '@/app/i18n';
+import { LANGUAGE_NAMES, type Language } from '@/app/i18n/languages';
+import { LeadLanguageField } from './leads/detail/LeadLanguageField';
+import { leadLanguage, useWorkspaceLeadLanguage } from './leads/leadLanguage';
 
 type Tab = 'activity' | 'tasks' | 'notes';
 
@@ -143,6 +146,8 @@ export default function LeadDetailPage() {
   const { currentOrgId, currentOrg, isReadOnly: viewOnly } = useOrg();
   // Working a lead takes records.edit: finance, the front desk and read-only members see it.
   const isReadOnly = viewOnly || !orgCan(currentOrg, PERMISSION.EditRecords);
+  // The language the lead reads, for the email composer to open in.
+  const workspaceLanguage = useWorkspaceLeadLanguage();
   // Less motion when the OS or Settings asks for it: things appear instead of moving.
   const reduce = useMotionPreference();
   const rise = (delay = 0) => (reduce
@@ -526,6 +531,7 @@ export default function LeadDetailPage() {
   // Emptied, the phone and description are sent as null, which takes them off: an empty
   // phone was refused as not a phone number.
   const savePhone = (v: string) => patchLead({ phone: v.trim() || null }, { subject: 'Phone updated' });
+  const saveLanguage = (language: Language) => patchLead({ language }, { subject: `Communication language: ${LANGUAGE_NAMES[language]}` });
   const saveDescription = (v: string) => patchLead({ description: v.trim() || null }, { subject: 'Description updated' });
   const saveScore = async (v: string): Promise<boolean> => {
     const n = parseInt(v, 10);
@@ -1490,6 +1496,8 @@ export default function LeadDetailPage() {
                   <motion.div {...card(3)}>
                     <SideCard title="Contact person" tone="sky" icon={<UserRound className="w-3.5 h-3.5" />}>
                       <ContactPersonDetails lead={lead} readOnly={isReadOnly} patch={patchLead} />
+                      {/* The language the person spoken to there is written to in. */}
+                      <div className="mt-2.5"><LeadLanguageField lead={lead} readOnly={isReadOnly} save={saveLanguage} /></div>
                     </SideCard>
                   </motion.div>
                 </>
@@ -1508,6 +1516,7 @@ export default function LeadDetailPage() {
                     <InlineField label="Name" value={lead.name} onSave={saveName} readOnly={isReadOnly} icon={<UserIcon className="w-3.5 h-3.5" />} />
                     <InlineField label="Email" type="email" value={lead.email ?? ''} onSave={saveEmail} readOnly={isReadOnly} icon={<Mail className="w-3.5 h-3.5" />} />
                     <InlineField label="Phone" type="tel" value={lead.phone ?? ''} onSave={savePhone} readOnly={isReadOnly} icon={<Phone className="w-3.5 h-3.5" />} />
+                    <LeadLanguageField lead={lead} readOnly={isReadOnly} save={saveLanguage} />
                     {lead.firstResponseDueAtUtc && (
                       <p className="text-xs text-slate-500">
                         First response due {new Date(lead.firstResponseDueAtUtc).toLocaleString(currentDateLocale())}
@@ -1667,6 +1676,7 @@ export default function LeadDetailPage() {
           recipientName={(place ? lead.contactPersonName : lead.name) || undefined}
           company={(place ? lead.name : lead.companyName) || undefined}
           context={{ leadId: lead.id }}
+          language={leadLanguage(lead, workspaceLanguage)}
           aiContext={`${lead.name}${lead.companyName ? ` at ${lead.companyName}` : ''} · ${lead.status} lead`}
           onSent={() => {
             getActivitiesByLead(lead.id).then(setActivities).catch(() => {});

@@ -6601,6 +6601,10 @@ namespace ACI.Infrastructure.Migrations
                         .HasColumnType("nvarchar(20)")
                         .HasDefaultValue("person");
 
+                    b.Property<string>("Language")
+                        .HasMaxLength(5)
+                        .HasColumnType("nvarchar(5)");
+
                     b.Property<DateTime?>("LastContactedAt")
                         .HasColumnType("datetime2");
 

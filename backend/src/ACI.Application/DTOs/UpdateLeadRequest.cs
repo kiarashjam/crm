@@ -31,6 +31,13 @@ public record UpdateLeadRequest : IMergePatchRequest
     public string? Phone { get; init; }
 
     /// <summary>
+    /// The language to write to them in: "fr", "en" or "de". Sent as null or empty, it is taken
+    /// off and they follow the workspace's language; left out, it is kept.
+    /// </summary>
+    [StringLength(8)]
+    public string? Language { get; init; }
+
+    /// <summary>
     /// Associated company ID.
     /// </summary>
     public Guid? CompanyId { get; init; }

@@ -319,6 +319,7 @@ public sealed class LeadRepository : ILeadRepository
         existing.Name = lead.Name;
         existing.Email = lead.Email;
         existing.Phone = lead.Phone;
+        existing.Language = lead.Language;
         existing.CompanyId = lead.CompanyId;
         existing.Source = lead.Source;
         existing.Status = lead.Status;
@@ -454,6 +455,7 @@ public sealed class LeadRepository : ILeadRepository
 
             // The kept lead's own values stay; what it is missing is filled in.
             keep.Phone = RecordMerge.Fill(keep.Phone, drop.Phone);
+            keep.Language = RecordMerge.Fill(keep.Language, drop.Language);
             keep.CompanyId ??= drop.CompanyId;
             // Not a referrer that is the person themselves, made from either lead.
             if (keep.ReferredByContactId == null && drop.ReferredByContactId is Guid referrer

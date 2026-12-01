@@ -150,6 +150,44 @@ async function toEmail(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('inviting leads to a meeting', () => {
+  it("goes only to people who read the letter's language, says how many read another, and counts again for the other", async () => {
+    serve();
+    server.use(http.post(`${API}/audience`, async ({ request }) => {
+      const body = (await request.json()) as NewsletterAudienceRequest;
+      asked.audience.push(body);
+      if (!body.language) return HttpResponse.json(audience({ matching: 27, willReceive: 27, noEmail: 0, doNotContact: 0, suppressed: 0, leftOut: [] }));
+      const french = body.language === 'fr';
+      return HttpResponse.json(audience({
+        willReceive: french ? 21 : 3, noEmail: 0, doNotContact: 0, suppressed: 0, otherLanguage: french ? 6 : 24,
+        leftOut: [{ leadId: 'x', name: 'Emma Stone', email: 'emma@example.com', status: 'New', reason: 'other_language' }],
+      }));
+    }));
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(screen.getByRole('button', { name: 'Invite to a meeting' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Invite to a meeting' });
+    await waitFor(() => expect(count()).toHaveTextContent('21 leads will receive it'), { timeout: 3000 });
+
+    const only = within(dialog).getByRole('switch', { name: 'Only people who read French' });
+    expect(only).toHaveAttribute('aria-checked', 'true');
+    expect(last(asked.audience)).toMatchObject({ language: 'fr' });
+    expect(within(dialog).getByText('6 leads read another language')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /6 left out/ }));
+    expect(within(dialog).getByRole('list', { name: 'Why they are left out' })).toHaveTextContent('Reads another language');
+
+    // The English letter, for the English readers: the letter's language and the count follow.
+    await user.click(within(within(dialog).getByRole('group', { name: 'Letter in' })).getByRole('button', { name: 'English' }));
+    await waitFor(() => expect(count()).toHaveTextContent('3 leads will receive it'), { timeout: 3000 });
+    expect(last(asked.audience)).toMatchObject({ language: 'en' });
+    expect(within(dialog).getByRole('switch', { name: 'Only people who read English' })).toBeInTheDocument();
+
+    // Turned off: everyone, whatever they read.
+    await user.click(within(dialog).getByRole('switch', { name: 'Only people who read English' }));
+    await waitFor(() => expect(count()).toHaveTextContent('27 leads will receive it'), { timeout: 3000 });
+    expect(last(asked.audience)).not.toHaveProperty('language');
+    expect(within(dialog).queryByText(/read another language/)).not.toBeInTheDocument();
+  });
+
   it('is offered only to someone who may send it', async () => {
     serve();
     state.org = owner({ isOwner: false, role: 1, permissions: ['records.export'] });
@@ -182,10 +220,11 @@ describe('inviting leads to a meeting', () => {
     const user = userEvent.setup();
     const dialog = await open(user);
 
-    // Asked for once the filters rested: not the lost, only the statuses on.
+    // Asked for once the filters rested: not the lost, only the statuses on, only French readers.
     expect(asked.audience[0]).toEqual({
       includeStatuses: ['New', 'Contacted', 'Connected'],
       excludeStatuses: ['Lost / Not Interested'],
+      language: 'fr',
     });
     const statuses = within(dialog).getByRole('group', { name: 'Status' });
     expect(within(statuses).getByRole('button', { name: /Lost \/ Not Interested/ })).toHaveAttribute('aria-pressed', 'false');

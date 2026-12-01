@@ -8,7 +8,8 @@ import { nav } from './nav';
 import { members } from './members';
 import { portal } from './portal';
 import { leadHistory } from './leadHistory';
+import { leadLanguage } from './leadLanguage';
 
-export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory };
+export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory, leadLanguage };
 
-export const fr = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory };
+export const fr = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory, ...leadLanguage };

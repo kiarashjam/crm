@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ACI.Application.Common;
+using ACI.Application.Common.I18n;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Domain.Entities;
@@ -123,7 +124,8 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
             plan.Recipients.Take(SampleSize).Select(r => Person(r.Lead, null)).ToList(),
             plan.LeftOut.Take(SampleSize).ToList(),
             MaxRecipients,
-            plan.LeftOut.Count(p => p.Reason == Reasons.AlreadyBooked));
+            plan.LeftOut.Count(p => p.Reason == Reasons.AlreadyBooked),
+            plan.LeftOut.Count(p => p.Reason == Reasons.OtherLanguage));
     }
 
     private static class Reasons
@@ -133,6 +135,7 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
         public const string Suppressed = "suppressed";
         public const string Duplicate = "duplicate";
         public const string AlreadyBooked = "already_booked";
+        public const string OtherLanguage = "other_language";
     }
 
     private sealed record Recipient(NewsletterLead Lead, string Email);
@@ -147,6 +150,10 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
     {
         var leads = await _newsletters.LeadsAsync(organizationId, filters, MaxRead, ct);
         var unreachable = await _newsletters.UnreachableAsync(organizationId, leads, ct);
+        // Who reads the letter's language: their own, else the workspace's. Asked first, as the
+        // statuses are: someone who reads another language is not this letter's to send, whatever else.
+        var only = Language(filters.Language, null);
+        var workspaceLanguage = only == null ? null : (await _onboarding.GetSettingsAsync(organizationId, ct))?.DefaultLanguage;
         var recipients = new List<Recipient>();
         var leftOut = new List<NewsletterPersonDto>();
         var addresses = new HashSet<string>(StringComparer.Ordinal);
@@ -154,7 +161,8 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
         {
             var email = lead.Email?.Trim() ?? "";
             var key = email.ToLowerInvariant();
-            var reason = email.Length == 0 || !ValidationHelper.IsValidEmail(email) ? Reasons.NoEmail
+            var reason = only != null && AppLanguages.ForLead(lead.Language, workspaceLanguage) != only ? Reasons.OtherLanguage
+                : email.Length == 0 || !ValidationHelper.IsValidEmail(email) ? Reasons.NoEmail
                 : unreachable.DoNotContact.Contains(lead.Id) ? Reasons.DoNotContact
                 : unreachable.Suppressed.Contains(key) ? Reasons.Suppressed
                 : unreachable.Booked.Contains(lead.Id) ? Reasons.AlreadyBooked
@@ -396,6 +404,8 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
             return new Error("Newsletter.Filters", "Too many choices in one filter.");
         if (filters.CreatedFrom is DateOnly from && filters.CreatedTo is DateOnly to && to < from)
             return new Error("Newsletter.Filters", "The \"created to\" day is before the \"created from\" day.");
+        if (!string.IsNullOrWhiteSpace(filters.Language) && Language(filters.Language, null) == null)
+            return new Error("Newsletter.Filters", "Only people who read \"fr\" or \"en\" can be chosen.");
         return null;
     }
 

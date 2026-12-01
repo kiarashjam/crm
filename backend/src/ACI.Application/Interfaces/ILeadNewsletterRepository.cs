@@ -4,8 +4,9 @@ using ACI.Domain.Entities;
 namespace ACI.Application.Interfaces;
 
 /// <summary>A lead as a newsletter needs it: who to greet, where to write, and what the filters read.</summary>
+/// <param name="Language">The language set on the lead; null: the workspace's.</param>
 public sealed record NewsletterLead(
-    Guid Id, string Name, string? Email, string Status, Guid? ConvertedToContactId, DateTime CreatedAtUtc);
+    Guid Id, string Name, string? Email, string Status, Guid? ConvertedToContactId, DateTime CreatedAtUtc, string? Language = null);
 
 /// <summary>Of a newsletter's leads, those email may not go to.</summary>
 /// <param name="DoNotContact">Leads marked do not contact: through their person contact, or a contact with their address.</param>
