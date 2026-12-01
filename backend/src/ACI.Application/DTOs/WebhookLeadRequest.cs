@@ -71,7 +71,7 @@ public record WebhookLeadRequest
     /// <summary>
     /// Who referred this lead, when a website's form or member portal knows: their name
     /// ("referredBy") and email ("referrerEmail"), and the code they shared ("referralCode",
-    /// e.g. PAV-7KQ). The lead records them as "Referred by" (a contact here, found by the email
+    /// e.g. P46-7KQ). The lead records them as "Referred by" (a contact here, found by the email
     /// or made for them), so the person who brought them in is credited.
     /// </summary>
     [StringLength(200)] public string? ReferredBy { get; init; }

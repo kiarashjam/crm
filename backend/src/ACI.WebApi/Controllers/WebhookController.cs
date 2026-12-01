@@ -268,7 +268,7 @@ public class WebhookController : ControllerBase
         return CreatedAtAction(nameof(CreateLeadViaWebhook), new { id = leadResult.Value.Id }, leadResult.Value);
     }
 
-    /// <summary>"Referred by Anna Muster (anna@…) · code PAV-7KQ", from what the sender said, or null.</summary>
+    /// <summary>"Referred by Anna Muster (anna@…) · code P46-7KQ", from what the sender said, or null.</summary>
     private static string? Referral(WebhookLeadRequest request)
     {
         var name = request.ReferredBy?.Trim();
