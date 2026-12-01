@@ -76,7 +76,8 @@ export function AudienceStep({
         {/* One letter, one language: the French one to French readers, the English one to the rest. */}
         <section aria-labelledby={`${ids}-language`} className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 dark:border-sky-500/30 dark:bg-sky-500/10">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+            {/* Wide enough for its words: on a phone the letter's language goes below it. */}
+            <div className="flex min-w-[15rem] flex-1 items-center gap-3">
               <Switch
                 id={`${ids}-same-language`}
                 checked={filters.sameLanguage}
@@ -88,7 +89,7 @@ export function AudienceStep({
                 {t(language === 'fr' ? 'leadLanguage.onlyFr' : 'leadLanguage.onlyEn')}
               </Label>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <span className="text-xs text-slate-500 dark:text-slate-400" aria-hidden>{t('leadLanguage.letterIn')}</span>
               <Segmented
                 label={t('leadLanguage.letterIn')}
