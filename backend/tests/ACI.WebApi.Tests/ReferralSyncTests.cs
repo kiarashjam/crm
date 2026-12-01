@@ -177,7 +177,7 @@ public class ReferralSyncTests
         (await LeadsWithAsync("paul@example.ch")).Should().Be(0, "a member is not a new lead");
         (await Json(await owner.GetAsync($"/api/audit?entityType=member&entityId={paul}"), "Paul's history")).EnumerateArray()
             .Select(e => e.GetProperty("summary").GetString()).Should().Contain(
-                "Referred by Anna Muster (anna@pavillon46.ch) · referral code PAV-7KQ, on the website. They are already a member, so no new lead was made.");
+                "Referred by Anna Muster (anna@pavillon46.ch) · referral code P46-7KQ, on the website. They are already a member, so no new lead was made.");
 
         // Léa's lead was converted (into a contact, no member): the referral goes on that lead.
         var lea = (await Json(await owner.PostAsync("/api/leads", Body(new { name = "Léa Favre", email = "lea@example.ch", status = "New" })), "Léa")).GetProperty("id").GetGuid();
@@ -187,7 +187,7 @@ public class ReferralSyncTests
         forLea.GetProperty("id").GetGuid().Should().Be(lea);
         (await LeadsWithAsync("lea@example.ch")).Should().Be(1);
         var note = (await Json(await owner.GetAsync($"/api/activities/lead/{lea}"), "Léa's timeline")).EnumerateArray()
-            .Single(a => a.GetProperty("subject").GetString() == "Referred by Hugo Meyer (hugo@pavillon46.ch) · referral code PAV-7KQ");
+            .Single(a => a.GetProperty("subject").GetString() == "Referred by Hugo Meyer (hugo@pavillon46.ch) · referral code P46-7KQ");
         note.GetProperty("body").GetString().Should().Contain("already converted");
 
         // Tom left the club: referred back, he is a lead again. And a member's own inquiry, with no referral, is one as before.
