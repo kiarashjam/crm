@@ -113,6 +113,13 @@ describe('LeadHistory', () => {
     expect(changeText('Communication language:')).toBe('Communication language: fr → en');
   });
 
+  it('names the communication language and its languages, not their codes', async () => {
+    audit.mockResolvedValueOnce([line('g1', { changes: [{ field: 'language', from: 'fr', to: 'en' }] })]);
+    render(<LeadHistory leadId="l1" />);
+    expect(await screen.findByText('Communication language:')).toBeInTheDocument();
+    expect(changeText('Communication language:')).toBe('Communication language: Français → English');
+  });
+
   it('says when it could not be read, and tries again', async () => {
     audit.mockRejectedValueOnce(new Error('offline'));
     render(<LeadHistory leadId="l1" />);

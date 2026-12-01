@@ -17,6 +17,7 @@ export const leadHistory: Translation<typeof en> = {
   'leadHistory.field.name': 'Name',
   'leadHistory.field.email': 'E-Mail',
   'leadHistory.field.phone': 'Telefon',
+  'leadHistory.field.language': 'Kommunikationssprache',
   'leadHistory.field.company': 'Firma',
   'leadHistory.field.source': 'Quelle',
   'leadHistory.field.status': 'Status',

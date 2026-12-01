@@ -4,6 +4,7 @@ import { getAuditLog, type AuditAction, type AuditChange, type AuditEvent } from
 import { RetryButton } from '@/app/components/LoadFailed';
 import { cn } from '@/app/components/ui/utils';
 import { useFormat, useT, type Formats, type I18nValue, type MessageKey } from '@/app/i18n';
+import { LANGUAGE_NAMES, type Language } from '@/app/i18n/languages';
 import { establishmentTypeOption } from '@/app/lib/leadKinds';
 import {
   CONTRACT_LABELS, DEPOSIT_LABELS, DROPOUT_REASON_LABELS, OUTCOME_LABELS, OUTREACH_LABELS,
@@ -71,6 +72,7 @@ function localDay(value: string): Date {
 export function valueText(t: T, formats: Formats, field: string, value?: string | null): string | null {
   if (value === null || value === undefined || value === '') return null;
   if (field === 'kind') return known(t, `leadHistory.kind.${value}`) ?? value;
+  if (field === 'language') return LANGUAGE_NAMES[value as Language] ?? value;
   if (field === 'establishmentType') return establishmentTypeOption(value)?.label ?? value;
   if (field.startsWith('pipeline.')) {
     if (value === 'true') return t('common.yes');

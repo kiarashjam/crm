@@ -23,6 +23,7 @@ export const leadHistory = {
   'leadHistory.field.name': 'Name',
   'leadHistory.field.email': 'Email',
   'leadHistory.field.phone': 'Phone',
+  'leadHistory.field.language': 'Communication language',
   'leadHistory.field.company': 'Company',
   'leadHistory.field.source': 'Source',
   'leadHistory.field.status': 'Status',
