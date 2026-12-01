@@ -99,6 +99,13 @@ public sealed class OnboardingRepository : IOnboardingRepository
         return string.IsNullOrWhiteSpace(referrer?.Email) ? null : ($"{referrer.FirstName} {referrer.LastName}".Trim(), referrer.Email.Trim());
     }
 
+    public async Task<string?> LeadLanguageAsync(Guid organizationId, Guid dealId, Guid? leadId, CancellationToken ct = default) =>
+        await _db.Leads
+            .Where(l => l.OrganizationId == organizationId && (leadId != null ? l.Id == leadId : l.ConvertedToDealId == dealId) && l.Language != null)
+            .OrderByDescending(l => l.UpdatedAtUtc ?? l.CreatedAtUtc)
+            .Select(l => l.Language)
+            .FirstOrDefaultAsync(ct);
+
     public async Task SaveAsync(CancellationToken ct = default)
     {
         try

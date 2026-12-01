@@ -46,6 +46,11 @@ public sealed class SaveOnboardingSettingsRequest
 /// <summary>A new signing secret, shown this once.</summary>
 public sealed record OnboardingSecretDto(string Secret);
 
+/// <summary>The language a welcome for a deal's person starts in: theirs (set on their lead), else the workspace's.</summary>
+/// <param name="Language">"fr" or "en".</param>
+/// <param name="FromLead">True when it is the language set on their lead.</param>
+public sealed record OnboardingLanguageDto(string Language, bool FromLead);
+
 /// <summary>What the receiver answered to a signed test post, and who it says it sends from.</summary>
 /// <param name="CallbackProblem">Why the portal could not report a handoff's progress back here, or null.</param>
 public sealed record OnboardingPingDto(bool Ok, int? StatusCode, string? Error, string? FromName = null, string? FromEmail = null, string? CallbackProblem = null);

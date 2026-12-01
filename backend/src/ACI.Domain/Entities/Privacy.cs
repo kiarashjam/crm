@@ -54,8 +54,8 @@ public class PrivacySettings : Common.BaseEntity, Common.IVersioned
     public int? MailRetentionMonths { get; set; }
     /// <summary>
     /// Months the details around requests and the audit trail are kept: the names on audit
-    /// lines, the data posted to the workspace's webhook, the raw tickets from the POS, and
-    /// notifications.
+    /// lines and the values their edits changed, the data posted to the workspace's webhook,
+    /// the raw tickets from the POS, and notifications.
     /// </summary>
     public int? DetailRetentionMonths { get; set; }
 

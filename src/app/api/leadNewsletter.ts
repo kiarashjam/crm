@@ -17,7 +17,7 @@ import { authFetchJson, servesDemoData, type RequestOptions } from './apiClient'
 export type NewsletterLanguage = 'fr' | 'en';
 
 /** Why a lead the filters chose is left out. The server may add reasons: show any other as it is. */
-export type NewsletterLeftOutReason = 'no_email' | 'do_not_contact' | 'suppressed' | 'duplicate';
+export type NewsletterLeftOutReason = 'other_language' | 'no_email' | 'do_not_contact' | 'suppressed' | 'duplicate';
 
 /**
  * Which leads a newsletter goes to. Empty lists (or left out) mean every one; a lead always
@@ -40,6 +40,11 @@ export interface NewsletterAudienceRequest {
   createdTo?: string | null;
   /** Leads already converted into a contact or deal too. Off: they are left out. */
   includeConverted?: boolean;
+  /**
+   * Only leads who read this language: the one set on them, else the workspace's. The others
+   * are left out as "other_language". None: everyone.
+   */
+  language?: NewsletterLanguage | null;
 }
 
 /** A lead in the audience, or left out of it with why. */
@@ -74,6 +79,8 @@ export interface NewsletterAudience {
   maxRecipients: number;
   /** A meeting already booked and still to come. */
   alreadyBooked?: number;
+  /** They read another language than the one asked for. */
+  otherLanguage?: number;
 }
 
 /** What a newsletter can do in this workspace: whether it can give each lead a booking link, and if not, why. */

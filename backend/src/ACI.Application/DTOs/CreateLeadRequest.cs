@@ -29,6 +29,13 @@ public record CreateLeadRequest
     public string? Phone { get; init; }
 
     /// <summary>
+    /// The language to write to them in: "fr", "en" or "de" (a locale such as "fr-CH" is read
+    /// as its language). Left out or empty: the workspace's.
+    /// </summary>
+    [StringLength(8)]
+    public string? Language { get; init; }
+
+    /// <summary>
     /// Associated company ID (optional).
     /// </summary>
     public Guid? CompanyId { get; init; }

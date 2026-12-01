@@ -108,6 +108,14 @@ public class OnboardingController : ControllerBase
         return (await _onboarding.ForDealAsync(dealId, org, userId, ct)).ToActionResult();
     }
 
+    /// <summary>The language a welcome for the deal's person starts in: the one set on their lead, else the workspace's.</summary>
+    [HttpGet("/api/deals/{dealId:guid}/onboarding/language")]
+    public async Task<ActionResult<OnboardingLanguageDto>> LanguageForDeal(Guid dealId, CancellationToken ct)
+    {
+        if (_currentUser.UserId is not { } userId || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();
+        return (await _onboarding.LanguageForDealAsync(dealId, org, userId, ct)).ToActionResult();
+    }
+
     /// <summary>Hands the deal's contact over to the portal: it opens their account and sends the welcome email.</summary>
     [HttpPost("/api/deals/{dealId:guid}/onboarding")]
     [Requires(MemberPermissions.EditRecords)]

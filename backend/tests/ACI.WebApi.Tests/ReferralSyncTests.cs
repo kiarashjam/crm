@@ -73,7 +73,7 @@ public class ReferralSyncTests
     }
 
     /// <summary>A lead as the website sends one: from its form with a member's code, or from a member's referral in the portal.</summary>
-    private static object WebsiteLead(string name, string email, string? referredBy = "Anna Muster", string? referrerEmail = "anna@pavillon46.ch", string? code = "PAV-7KQ") => new
+    private static object WebsiteLead(string name, string email, string? referredBy = "Anna Muster", string? referrerEmail = "anna@pavillon46.ch", string? code = "P46-7KQ") => new
     {
         name, email, phone = "+41 79 000 00 00", companyName = "", source = "Referral from pavillon46.ch",
         referredBy, referrerEmail, referralCode = code,
@@ -89,7 +89,7 @@ public class ReferralSyncTests
         var anna = lea.GetProperty("referredByContactId").GetGuid();
         var read = await Json(await owner.GetAsync($"/api/leads/{lea.GetProperty("id").GetGuid()}"), "Léa's lead");
         read.GetProperty("referredByContactName").GetString().Should().Be("Anna Muster");
-        read.GetProperty("description").GetString().Should().Be("Referred by Anna Muster (anna@pavillon46.ch) · referral code PAV-7KQ");
+        read.GetProperty("description").GetString().Should().Be("Referred by Anna Muster (anna@pavillon46.ch) · referral code P46-7KQ");
         var contact = await Json(await owner.GetAsync($"/api/contacts/{anna}"), "the referrer, as a contact");
         contact.GetProperty("email").GetString().Should().Be("anna@pavillon46.ch");
 
@@ -100,7 +100,7 @@ public class ReferralSyncTests
 
         // A referrer already a contact here is that contact.
         var hugo = await Json(await owner.PostAsync("/api/contacts", Body(new { name = "Hugo Meyer", email = "hugo@pavillon46.ch" })), "Hugo, a contact");
-        var sara = await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Sara Blanc", "sara@example.ch", "Hugo M.", "HUGO@pavillon46.ch", "PAV-2QX"))),
+        var sara = await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Sara Blanc", "sara@example.ch", "Hugo M.", "HUGO@pavillon46.ch", "P46-2QX"))),
             "Sara from the website", HttpStatusCode.Created);
         sara.GetProperty("referredByContactId").GetGuid().Should().Be(hugo.GetProperty("id").GetGuid());
 
@@ -125,6 +125,75 @@ public class ReferralSyncTests
         await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Léa Favre", "lea@example.ch", "Hugo Meyer", "hugo@pavillon46.ch"))), "again, by Hugo", HttpStatusCode.OK);
         (await Json(await owner.GetAsync($"/api/leads/{id}"), "the lead")).GetProperty("referredByContactName").GetString()
             .Should().Be("Anna Muster", "the referrer it had is kept");
+    }
+
+    [Fact]
+    public async Task AnOpenLeadReferredBySomeoneElseToo_KeepsTheFirst_AndTheOtherIsWrittenOnTheLeadForTheTeam()
+    {
+        await using var app = new App();
+        var (owner, website, _) = await WorkspaceAsync(app);
+        var id = (await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Léa Favre", "lea@example.ch"))), "Léa, referred by Anna", HttpStatusCode.Created))
+            .GetProperty("id").GetGuid();
+
+        await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Léa Favre", "lea@example.ch", "Hugo Meyer", "hugo@pavillon46.ch", "P46-2QX"))),
+            "Léa, referred by Hugo too", HttpStatusCode.OK);
+
+        (await Json(await owner.GetAsync($"/api/leads/{id}"), "the lead")).GetProperty("referredByContactName").GetString()
+            .Should().Be("Anna Muster", "the first referrer keeps the credit until the team changes it");
+        const string also = "Also referred by Hugo Meyer (hugo@pavillon46.ch) · referral code P46-2QX";
+        async Task<List<JsonElement>> NotesAsync() =>
+            (await Json(await owner.GetAsync($"/api/activities/lead/{id}"), "the timeline")).EnumerateArray()
+                .Where(a => a.GetProperty("subject").GetString() == also).ToList();
+        async Task<List<JsonElement>> HistoryAsync() =>
+            (await Json(await owner.GetAsync($"/api/audit?entityType=lead&entityId={id}"), "the history")).EnumerateArray()
+                .Where(e => e.GetProperty("summary").GetString()!.StartsWith(also, StringComparison.Ordinal)).ToList();
+        (await NotesAsync()).Should().ContainSingle("the team sees the other referral on the lead's timeline");
+        var line = (await HistoryAsync()).Should().ContainSingle("and in its history").Subject;
+        line.GetProperty("actorName").GetString().Should().Be("Website", "nobody on the team did it");
+
+        // The same referrals again (a retry, a second press): nothing new on the lead.
+        await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Léa Favre", "lea@example.ch"))), "Anna again", HttpStatusCode.OK);
+        await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Léa Favre", "lea@example.ch", "Hugo Meyer", "hugo@pavillon46.ch", "P46-2QX"))),
+            "Hugo again", HttpStatusCode.OK);
+        (await NotesAsync()).Should().ContainSingle();
+        (await HistoryAsync()).Should().ContainSingle();
+        (await Json(await owner.GetAsync($"/api/audit?entityType=lead&entityId={id}"), "the history")).EnumerateArray()
+            .Count(e => e.GetProperty("summary").GetString()!.StartsWith("Also referred by Anna", StringComparison.Ordinal)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AReferralForSomeoneAlreadyAMemberOrConverted_MakesNoSecondLead_AndIsNotedOnTheirRecord()
+    {
+        await using var app = new App();
+        var (owner, website, _) = await WorkspaceAsync(app);
+        async Task<int> LeadsWithAsync(string email) => await app.Services.Read(db => db.Leads.Count(l => l.Email == email));
+
+        // Paul is a member: Anna's referral of him makes no lead, and his history says so.
+        var paul = (await Json(await owner.PostAsync("/api/members", Body(new { firstName = "Paul", lastName = "Meier", email = "paul@example.ch", tier = "Gold", status = "Active" })),
+            "Paul, a member")).GetProperty("id").GetGuid();
+        var forPaul = await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Paul Meier", "paul@example.ch"))), "Paul, referred", HttpStatusCode.OK);
+        forPaul.GetProperty("duplicate").GetBoolean().Should().BeTrue();
+        forPaul.GetProperty("memberId").GetGuid().Should().Be(paul);
+        (await LeadsWithAsync("paul@example.ch")).Should().Be(0, "a member is not a new lead");
+        (await Json(await owner.GetAsync($"/api/audit?entityType=member&entityId={paul}"), "Paul's history")).EnumerateArray()
+            .Select(e => e.GetProperty("summary").GetString()).Should().Contain(
+                "Referred by Anna Muster (anna@pavillon46.ch) · referral code P46-7KQ, on the website. They are already a member, so no new lead was made.");
+
+        // Léa's lead was converted (into a contact, no member): the referral goes on that lead.
+        var lea = (await Json(await owner.PostAsync("/api/leads", Body(new { name = "Léa Favre", email = "lea@example.ch", status = "New" })), "Léa")).GetProperty("id").GetGuid();
+        await Json(await owner.PostAsync($"/api/leads/{lea}/convert", Body(new { createContact = true })), "convert Léa");
+        var forLea = await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Léa Favre", "lea@example.ch", "Hugo Meyer", "hugo@pavillon46.ch"))),
+            "Léa, referred", HttpStatusCode.OK);
+        forLea.GetProperty("id").GetGuid().Should().Be(lea);
+        (await LeadsWithAsync("lea@example.ch")).Should().Be(1);
+        var note = (await Json(await owner.GetAsync($"/api/activities/lead/{lea}"), "Léa's timeline")).EnumerateArray()
+            .Single(a => a.GetProperty("subject").GetString() == "Referred by Hugo Meyer (hugo@pavillon46.ch) · referral code P46-7KQ");
+        note.GetProperty("body").GetString().Should().Contain("already converted");
+
+        // Tom left the club: referred back, he is a lead again. And a member's own inquiry, with no referral, is one as before.
+        await Json(await owner.PostAsync("/api/members", Body(new { firstName = "Tom", lastName = "Roth", email = "tom@example.ch", tier = "Gold", status = "Cancelled" })), "Tom, a former member");
+        await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Tom Roth", "tom@example.ch"))), "Tom, referred back", HttpStatusCode.Created);
+        await Json(await website.PostAsync("/api/webhook/leads", Body(WebsiteLead("Paul Meier", "paul@example.ch", null, null, null))), "Paul's own inquiry", HttpStatusCode.Created);
     }
 
     [Fact]

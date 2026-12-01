@@ -57,7 +57,9 @@ public record LeadDto(
     // converted lead to its deal.
     Guid? ConvertedToContactId = null,
     Guid? ConvertedToDealId = null,
-    Guid? ConvertedToCompanyId = null);
+    Guid? ConvertedToCompanyId = null,
+    // The language set on the lead ("fr", "en", "de"); null follows the workspace's.
+    string? Language = null);
 
 /// <summary>The lead to fold into the one named in the route.</summary>
 public record MergeLeadsRequest(Guid OtherLeadId);

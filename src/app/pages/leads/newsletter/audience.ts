@@ -2,8 +2,9 @@
 // it from. The server decides who is left out and why; this only says it in a few words.
 
 import type { ComponentType } from 'react';
-import { Ban, CalendarCheck, Copy, MailWarning, MailX } from 'lucide-react';
-import type { NewsletterAudience, NewsletterAudienceRequest } from '@/app/api/leadNewsletter';
+import { Ban, CalendarCheck, Copy, Languages, MailWarning, MailX } from 'lucide-react';
+import type { NewsletterAudience, NewsletterAudienceRequest, NewsletterLanguage } from '@/app/api/leadNewsletter';
+import type { MessageKey } from '@/app/i18n';
 import { LOST_STATUSES, statusIn } from '../leadStatusSync';
 import { STATUS_BADGE_COLORS } from '../config';
 
@@ -21,6 +22,11 @@ export interface AudienceFilters {
   createdFrom: string;
   createdTo: string;
   includeConverted: boolean;
+  /**
+   * Only people who read the letter's language (their own, else the workspace's). On unless
+   * turned off: the letter is in one language, and goes again in the other for the rest.
+   */
+  sameLanguage: boolean;
 }
 
 export const DEFAULT_FILTERS: AudienceFilters = {
@@ -32,6 +38,7 @@ export const DEFAULT_FILTERS: AudienceFilters = {
   createdFrom: '',
   createdTo: '',
   includeConverted: false,
+  sameLanguage: true,
 };
 
 /** A status meaning the person is out: lost, or said they are not interested. */
@@ -58,7 +65,9 @@ function daysAgo(days: number, today: Date): string {
  * the ones not, so a lead in an old status the list no longer has ("Lost", after the rename to
  * "Lost / Not Interested") is not invited by accident. Every status chosen: no status filter.
  */
-export function toAudienceRequest(filters: AudienceFilters, all: readonly string[], today = new Date()): NewsletterAudienceRequest {
+export function toAudienceRequest(
+  filters: AudienceFilters, all: readonly string[], language: NewsletterLanguage | null = null, today = new Date(),
+): NewsletterAudienceRequest {
   const on = chosenStatuses(filters, all);
   const off = all.filter((s) => !on.includes(s));
   const request: NewsletterAudienceRequest = {};
@@ -76,6 +85,7 @@ export function toAudienceRequest(filters: AudienceFilters, all: readonly string
     request.createdFrom = daysAgo(Number(filters.created), today);
   }
   if (filters.includeConverted) request.includeConverted = true;
+  if (filters.sameLanguage && language) request.language = language;
   return request;
 }
 
@@ -89,11 +99,14 @@ export function moreFilterCount(filters: AudienceFilters): number {
 
 export interface ReasonInfo {
   label: string;
+  /** The words in the reader's language, where there are some; else `label`. */
+  key?: MessageKey;
   icon: ComponentType<{ className?: string }>;
 }
 
 /** Why someone is left out, in a few words. */
 export const REASONS: Record<string, ReasonInfo> = {
+  other_language: { label: 'Reads another language', key: 'leadLanguage.reasonOtherLanguage', icon: Languages },
   no_email: { label: 'No email', icon: MailX },
   do_not_contact: { label: 'Do not contact', icon: Ban },
   suppressed: { label: 'Unsubscribed or bounced', icon: MailWarning },
@@ -108,6 +121,7 @@ export function reasonInfo(reason: string | null | undefined): ReasonInfo {
 /** The counts of those left out, by reason, as the server gave them; those with none are not listed. */
 export function leftOutCounts(audience: NewsletterAudience): { reason: string; count: number }[] {
   return [
+    { reason: 'other_language', count: audience.otherLanguage ?? 0 },
     { reason: 'no_email', count: audience.noEmail },
     { reason: 'do_not_contact', count: audience.doNotContact },
     { reason: 'suppressed', count: audience.suppressed },
@@ -117,7 +131,7 @@ export function leftOutCounts(audience: NewsletterAudience): { reason: string; c
 }
 
 export function leftOutTotal(audience: NewsletterAudience): number {
-  return audience.noEmail + audience.doNotContact + audience.suppressed + (audience.alreadyBooked ?? 0) + audience.duplicates;
+  return (audience.otherLanguage ?? 0) + audience.noEmail + audience.doNotContact + audience.suppressed + (audience.alreadyBooked ?? 0) + audience.duplicates;
 }
 
 /** A status's colours, as the Leads page shows them; grey for one it does not know. */
