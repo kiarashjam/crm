@@ -147,6 +147,10 @@ public interface IEmailSender
     /// <param name="organizationName">Who is asking them to sign.</param>
     /// <param name="contractTitle">Title of the contract.</param>
     /// <param name="signUrl">Absolute URL of the signing page, carrying the token.</param>
+    /// <param name="language">
+    /// The counterparty's language, en, de or fr (IContractRepository.LanguageOfAsync): the
+    /// club promised that contract emails reach people in their own.
+    /// </param>
     /// <param name="attachment">
     /// The unsigned copy, watermarked, so the counterparty can read the whole
     /// agreement in their own time before deciding to follow a link and sign it.
@@ -157,6 +161,7 @@ public interface IEmailSender
         string organizationName,
         string contractTitle,
         string signUrl,
+        string language,
         EmailAttachment? attachment = null,
         CancellationToken ct = default);
 
@@ -170,6 +175,7 @@ public interface IEmailSender
     /// </remarks>
     /// <param name="sentAtUtc">When the contract was sent.</param>
     /// <param name="linkExpiresAtUtc">When the link in the original email stops working.</param>
+    /// <param name="language">The counterparty's language, as for the request to sign.</param>
     Task<bool> SendContractReminderEmailAsync(
         string toEmail,
         string recipientName,
@@ -177,6 +183,7 @@ public interface IEmailSender
         string contractTitle,
         DateTime? sentAtUtc,
         DateTime? linkExpiresAtUtc,
+        string language,
         CancellationToken ct = default);
 
     /// <summary>
@@ -203,6 +210,7 @@ public interface IEmailSender
     /// if the file never arrives.
     /// </remarks>
     /// <param name="signatureBlock">Rendered "signed by / on / hash" summary.</param>
+    /// <param name="language">The language the email around the contract is written in (en, de or fr).</param>
     /// <param name="attachment">The typeset copy, or null if it could not be rendered.</param>
     Task<bool> SendExecutedContractEmailAsync(
         string toEmail,
@@ -211,6 +219,7 @@ public interface IEmailSender
         string contractTitle,
         string contractBody,
         string signatureBlock,
+        string language,
         EmailAttachment? attachment = null,
         CancellationToken ct = default);
 

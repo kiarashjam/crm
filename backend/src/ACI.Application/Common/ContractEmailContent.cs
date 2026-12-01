@@ -1,4 +1,5 @@
 using System.Globalization;
+using ACI.Application.Common.I18n;
 
 namespace ACI.Application.Common;
 
@@ -24,22 +25,36 @@ public record EmailContent(string Subject, string Text, string Html);
 /// Each message carries BOTH parts — a text-only client still gets the whole contract, not a
 /// "please enable HTML" stub.
 /// </para>
+/// <para>
+/// What goes to the counterparty is written in their language (en, de or fr, with the words in
+/// <see cref="MemberTexts"/>, as the club's other emails are); the caller works it out
+/// (IContractRepository.LanguageOfAsync). Without one it is English, as it always was. The
+/// contract's own text and its signature record are not translated: they are the evidence.
+/// </para>
 /// </remarks>
 public static class ContractEmailContent
 {
-    private static string Hi(string? recipientName)
-        => string.IsNullOrWhiteSpace(recipientName) ? "Hi," : $"Hi {recipientName.Trim()},";
+    private static string T(string language, string key, params (string, object?)[] args) => MemberTexts.T(language, key, args);
 
-    private static EmailDesign Counterparty(string organizationName, string senderName) =>
+    /// <summary>One of ours, else English: what these emails were written in before they had a language.</summary>
+    private static string Language(string? language) => AppLanguages.Normalise(language) ?? AppLanguages.English;
+
+    private static string Hi(string? recipientName) => Hi(AppLanguages.English, recipientName);
+
+    private static string Hi(string language, string? recipientName)
+        => string.IsNullOrWhiteSpace(recipientName) ? T(language, "contract.hiNoName") : T(language, "contract.hi", ("name", recipientName.Trim()));
+
+    private static EmailDesign Counterparty(string organizationName, string senderName, string language) =>
         new(EmailLook.Club, organizationName)
         {
-            Language = "en",
+            Language = language,
             FooterNote = string.IsNullOrWhiteSpace(organizationName)
-                ? $"Sent by {senderName}."
-                : $"Sent by {senderName} on behalf of {organizationName.Trim()}.",
+                ? T(language, "contract.sentBy", ("sender", senderName))
+                : T(language, "contract.sentByFor", ("sender", senderName), ("club", organizationName.Trim())),
         };
 
-    private static string Day(DateTime utc) => utc.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+    /// <summary>A day with the month in the reader's language (English keeps the invariant names it always printed).</summary>
+    private static string Day(DateTime utc, string language) => utc.ToString(T(language, "contract.day"), MemberTexts.Culture(language, null));
 
     /// <summary>Step 3: the counterparty is asked to read and sign.</summary>
     /// <param name="hasAttachment">
@@ -47,26 +62,30 @@ public static class ContractEmailContent
     /// attachment nobody mentions is an attachment nobody opens — and a recipient
     /// who has been told to expect one will notice if a relay strips it.
     /// </param>
+    /// <param name="language">The counterparty's language: en, de or fr; anything else is English.</param>
     public static EmailContent ForSignature(
         string senderName, string recipientName, string organizationName,
-        string contractTitle, string signUrl, bool hasAttachment = false)
+        string contractTitle, string signUrl, bool hasAttachment = false, string? language = null)
     {
-        var subject = $"{organizationName}: please review and sign “{contractTitle}”";
-        var design = Counterparty(organizationName, senderName);
-        design.Eyebrow = "Contract for signature";
-        design.Title = "Please review and sign";
-        design.Preheader = $"{organizationName} has sent you “{contractTitle}” to read and sign.";
+        var l = Language(language);
+        var (club, title) = (("club", (object?)organizationName), ("title", (object?)contractTitle));
+        var subject = T(l, "contract.signSubject", club, title);
+        var design = Counterparty(organizationName, senderName, l);
+        design.Eyebrow = T(l, "contract.signEyebrow");
+        design.Title = T(l, "contract.signTitle");
+        design.Preheader = T(l, "contract.signPreheader", club, title);
         design
-            .Paragraph(Hi(recipientName))
-            .Paragraph($"{organizationName} has sent you a contract to review and sign.")
-            .Facts([("Contract", contractTitle), ("From", organizationName), ("Attached", hasAttachment ? "An unsigned copy (PDF)" : null)])
-            .Paragraph(hasAttachment
-                ? "A copy is attached to this email so you can read it at your leisure. It is marked unsigned until both parties have signed."
-                : null)
-            .Button("Read and sign the contract", signUrl)
-            .Note($"Nothing is agreed until you sign. If anything looks wrong, reply to this email instead of signing and we will sort it out. " +
-                  $"The link works for {ContractSigningToken.Lifetime.TotalDays:0} days.")
-            .SignOff("Kind regards,", organizationName);
+            .Paragraph(Hi(l, recipientName))
+            .Paragraph(T(l, "contract.signLead", club))
+            .Facts([
+                (T(l, "contract.factContract"), contractTitle),
+                (T(l, "contract.factFrom"), organizationName),
+                (T(l, "contract.factAttached"), hasAttachment ? T(l, "contract.unsignedCopy") : null),
+            ])
+            .Paragraph(hasAttachment ? T(l, "contract.copyAttached") : null)
+            .Button(T(l, "contract.signButton"), signUrl)
+            .Note(T(l, "contract.signNote", ("days", ContractSigningToken.Lifetime.TotalDays.ToString("0", CultureInfo.InvariantCulture))))
+            .SignOff(T(l, "signOff"), organizationName);
         return EmailLayout.Compose(design, subject);
     }
 
@@ -77,26 +96,29 @@ public static class ContractEmailContent
     /// </summary>
     /// <param name="sentAtUtc">When the contract was sent.</param>
     /// <param name="linkExpiresAtUtc">When the link in the original email stops working.</param>
+    /// <param name="language">The counterparty's language: en, de or fr; anything else is English.</param>
     public static EmailContent Reminder(
         string senderName, string recipientName, string organizationName, string contractTitle,
-        DateTime? sentAtUtc = null, DateTime? linkExpiresAtUtc = null)
+        DateTime? sentAtUtc = null, DateTime? linkExpiresAtUtc = null, string? language = null)
     {
-        var design = Counterparty(organizationName, senderName);
-        design.Eyebrow = "Reminder";
-        design.Title = "A gentle reminder";
-        design.Preheader = $"“{contractTitle}” is still waiting for your signature.";
+        var l = Language(language);
+        var title = ("title", (object?)contractTitle);
+        var design = Counterparty(organizationName, senderName, l);
+        design.Eyebrow = T(l, "contract.reminderEyebrow");
+        design.Title = T(l, "contract.reminderTitle");
+        design.Preheader = T(l, "contract.reminderPreheader", title);
         design
-            .Paragraph(Hi(recipientName))
-            .Paragraph("A contract is waiting for your signature. Please use the link from the original email to read and sign it.")
+            .Paragraph(Hi(l, recipientName))
+            .Paragraph(T(l, "contract.reminderLead"))
             .Facts([
-                ("Contract", contractTitle),
-                ("From", string.IsNullOrWhiteSpace(organizationName) ? null : organizationName),
-                ("Sent on", sentAtUtc is { } sent ? Day(sent) : null),
-                ("Link works until", linkExpiresAtUtc is { } expires ? Day(expires) : null),
+                (T(l, "contract.factContract"), contractTitle),
+                (T(l, "contract.factFrom"), string.IsNullOrWhiteSpace(organizationName) ? null : organizationName),
+                (T(l, "contract.factSentOn"), sentAtUtc is { } sent ? Day(sent, l) : null),
+                (T(l, "contract.factLinkUntil"), linkExpiresAtUtc is { } expires ? Day(expires, l) : null),
             ])
-            .Paragraph("Nothing is agreed until you sign.", muted: true)
-            .SignOff("Kind regards,", organizationName);
-        return EmailLayout.Compose(design, $"Reminder: {contractTitle}");
+            .Paragraph(T(l, "contract.notAgreed"), muted: true)
+            .SignOff(T(l, "signOff"), organizationName);
+        return EmailLayout.Compose(design, T(l, "contract.reminderSubject", title));
     }
 
     /// <summary>Step 3 done: we are told to countersign.</summary>
@@ -136,31 +158,30 @@ public static class ContractEmailContent
     /// either way: an inline copy survives a stripped attachment, an archive-to-text
     /// rule, and a reply that quotes it.
     /// </param>
+    /// <param name="language">The reader's language: en, de or fr; anything else is English.</param>
     public static EmailContent Executed(
         string senderName, string recipientName, string organizationName,
         string contractTitle, string contractBody, string signatureBlock,
-        bool hasAttachment = false)
+        bool hasAttachment = false, string? language = null)
     {
-        var subject = $"Signed by both parties: “{contractTitle}”";
-        var design = Counterparty(organizationName, senderName);
-        design.Eyebrow = "Signed contract";
-        design.Title = "Signed by both parties";
-        design.Preheader = $"“{contractTitle}” is signed by both parties. Your copy is inside.";
+        var l = Language(language);
+        var title = ("title", (object?)contractTitle);
+        var subject = T(l, "contract.executedSubject", title);
+        var design = Counterparty(organizationName, senderName, l);
+        design.Eyebrow = T(l, "contract.executedEyebrow");
+        design.Title = T(l, "contract.executedTitle");
+        design.Preheader = T(l, "contract.executedPreheader", title);
         design
-            .Paragraph(Hi(recipientName))
-            .Paragraph($"“{contractTitle}” has now been signed by both parties.")
-            .Paragraph(hasAttachment
-                ? "The signed contract is attached as a PDF for your records. The full text and the signature record are also below, " +
-                  "so this email is a complete copy on its own."
-                : "The full text and the signature record are below — keep this email as your copy.")
+            .Paragraph(Hi(l, recipientName))
+            .Paragraph(T(l, "contract.executedLead", title))
+            .Paragraph(T(l, hasAttachment ? "contract.executedAttached" : "contract.executedInline"))
             .Heading(contractTitle)
             .Preformatted(contractBody)
-            .Note("Signed by both parties. The signature record below is the evidence: who signed and when, " +
-                  "and the hash of the exact text above.", EmailTone.Success)
+            .Note(T(l, "contract.executedNote"), EmailTone.Success)
             // Set out as written, as the contract is: its columns line up, and the 64-character
             // hash wraps on a phone where a note's text would push the email off the screen.
             .Preformatted(signatureBlock)
-            .SignOff("Kind regards,", organizationName);
+            .SignOff(T(l, "signOff"), organizationName);
         return EmailLayout.Compose(design, subject);
     }
 }
