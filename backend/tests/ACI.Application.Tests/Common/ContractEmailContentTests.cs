@@ -339,6 +339,18 @@ public class ContractEmailContentTests
             .Should().Be(ContractEmailContent.Executed(Sender, "Jean", Org, "Agreement", "body", "sigs"));
     }
 
+    [Theory]
+    [InlineData("de", "en", "en", "de")]
+    [InlineData(null, "en", "de", "en")]
+    [InlineData("", "it", "en", "en")]
+    [InlineData(null, null, null, "fr")]
+    [InlineData("EN-gb", null, "de", "en")]
+    public void TheirLanguageIsTheLeadsElseTheMembersTheyBecameElseTheWorkspacesElseFrench(
+        string? lead, string? member, string? workspace, string expected)
+    {
+        AppLanguages.ForContract(lead, member, workspace).Should().Be(expected);
+    }
+
     private static IEnumerable<EmailContent> All() => new[]
     {
         ContractEmailContent.ForSignature(Sender, "Jean Dupont", Org, "Membership Agreement", Url),

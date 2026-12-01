@@ -65,7 +65,7 @@ public class ContractServiceTests
         _email.Setup(e => e.SendContractForSignatureEmailAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _email.Setup(e => e.SendContractSignedNotificationAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
@@ -74,7 +74,7 @@ public class ContractServiceTests
         _email.Setup(e => e.SendExecutedContractEmailAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         SetLead(new Lead { Id = LeadId, Name = "Jean Dupont", Email = "jean@example.com" });
@@ -227,7 +227,7 @@ public class ContractServiceTests
         _email.Setup(e => e.SendContractForSignatureEmailAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
         var draft = await DraftReadyToSendAsync();
@@ -427,11 +427,11 @@ public class ContractServiceTests
         _email.Verify(e => e.SendExecutedContractEmailAsync(
             "jean@example.com", It.IsAny<string>(), "Pavillon 46", It.IsAny<string>(),
             It.Is<string>(b => b.Length > 0), It.Is<string>(s => s.Contains("SIGNATURE RECORD")),
-            It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
         _email.Verify(e => e.SendExecutedContractEmailAsync(
             "kia@bonapp.group", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
             It.IsAny<string>(), It.IsAny<string>(),
-            It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -448,6 +448,35 @@ public class ContractServiceTests
         _lead.PipelineState.Should().Contain("signatureDate");
     }
 
+    [Theory]
+    [InlineData("fr", "fr")]
+    [InlineData(null, "de")]
+    public async Task TheSignerIsWrittenToInTheirLanguage_AndOurExecutedCopyInOursWhenWeChoseOne(string? ours, string ourCopy)
+    {
+        // What the repository works out from the lead, the member they became and the workspace
+        // (over a database in ContractLanguageTests).
+        _contracts.Setup(r => r.LanguageOfAsync(It.IsAny<Contract>(), It.IsAny<CancellationToken>())).ReturnsAsync("de");
+        _users.Setup(r => r.GetByIdAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new User { Id = UserId, Name = "Kia", Email = "kia@bonapp.group", Language = ours });
+
+        var draft = await DraftReadyToSendAsync();
+        var sent = await _sut.SendAsync(draft.Id, UserId, OrgId, resend: false);
+        await _sut.SignByTokenAsync(TokenFrom(sent.Value),
+            new SignContractRequest { SignatureName = "Jean Dupont", Agreed = true }, null, null);
+        await _sut.CountersignAsync(draft.Id, UserId, OrgId,
+            new SignContractRequest { SignatureName = "Kia", Agreed = true }, null);
+
+        _email.Verify(e => e.SendContractForSignatureEmailAsync(
+            "jean@example.com", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            "de", It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _email.Verify(e => e.SendExecutedContractEmailAsync(
+            "jean@example.com", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            "de", It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _email.Verify(e => e.SendExecutedContractEmailAsync(
+            "kia@bonapp.group", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            ourCopy, It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task AHalfDeliveredExecutionIsNotStampedAsSent()
     {
@@ -455,7 +484,7 @@ public class ContractServiceTests
         _email.Setup(e => e.SendExecutedContractEmailAsync(
                 "kia@bonapp.group", It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
         var draft = await DraftReadyToSendAsync();
@@ -857,7 +886,7 @@ public class ContractServiceTests
         _email.Setup(e => e.SendExecutedContractEmailAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<EmailAttachment?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
         var draft = await DraftReadyToSendAsync();
