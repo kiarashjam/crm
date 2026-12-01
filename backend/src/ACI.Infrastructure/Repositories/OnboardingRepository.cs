@@ -12,9 +12,36 @@ public sealed class OnboardingRepository : IOnboardingRepository
     public OnboardingRepository(AppDbContext db) => _db = db;
 
     public Task<OnboardingSettings?> GetSettingsAsync(Guid organizationId, CancellationToken ct = default) =>
-        _db.OnboardingSettings.FirstOrDefaultAsync(s => s.OrganizationId == organizationId, ct);
+        _db.OnboardingSettings.Include(s => s.Emails).FirstOrDefaultAsync(s => s.OrganizationId == organizationId, ct);
 
     public void AddSettings(OnboardingSettings settings) => _db.OnboardingSettings.Add(settings);
+
+    public void SetEmails(OnboardingSettings settings, IReadOnlyList<OnboardingEmailVersion> emails)
+    {
+        // Each language kept is changed in place, so its row (and its id) stays.
+        foreach (var gone in settings.Emails.Where(v => emails.All(n => n.Language != v.Language)).ToList())
+        {
+            settings.Emails.Remove(gone);
+            _db.OnboardingEmailVersions.Remove(gone);
+        }
+        foreach (var email in emails)
+        {
+            var kept = settings.Emails.FirstOrDefault(v => v.Language == email.Language);
+            if (kept == null)
+            {
+                // Added by name: a row with its id already set, found only through the list,
+                // would be taken for one already stored.
+                email.OnboardingSettingsId = settings.Id;
+                settings.Emails.Add(email);
+                _db.OnboardingEmailVersions.Add(email);
+            }
+            else
+            {
+                kept.Subject = email.Subject;
+                kept.Html = email.Html;
+            }
+        }
+    }
 
     public void Add(DealOnboarding onboarding) => _db.DealOnboardings.Add(onboarding);
 

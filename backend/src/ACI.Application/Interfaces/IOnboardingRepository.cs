@@ -5,10 +5,16 @@ namespace ACI.Application.Interfaces;
 /// <summary>Where each workspace hands new customers over, and each handoff since.</summary>
 public interface IOnboardingRepository
 {
-    /// <summary>The workspace's settings, tracked, or null before anyone saved them.</summary>
+    /// <summary>The workspace's settings, tracked, with the welcome email in each language, or null before anyone saved them.</summary>
     Task<OnboardingSettings?> GetSettingsAsync(Guid organizationId, CancellationToken ct = default);
 
     void AddSettings(OnboardingSettings settings);
+
+    /// <summary>
+    /// Makes these the welcome email's versions, one per language: a language not among them
+    /// has none any more. Kept with the next <see cref="SaveAsync"/>.
+    /// </summary>
+    void SetEmails(OnboardingSettings settings, IReadOnlyList<OnboardingEmailVersion> emails);
 
     void Add(DealOnboarding onboarding);
 

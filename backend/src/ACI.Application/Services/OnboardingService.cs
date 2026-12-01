@@ -128,12 +128,25 @@ public sealed class OnboardingService : IOnboardingService
         var url = request.WebhookUrl?.Trim() ?? "";
         if (url.Length > 0 && AddressProblem(url) is { } problem) return new Error("Onboarding.WebhookUrl", problem);
         if (url.Length > 500) return new Error("Onboarding.WebhookUrl", "The address can be at most 500 characters.");
-        if ((request.EmailSubject?.Trim().Length ?? 0) > MaxSubject) return new Error("Onboarding.TooLong", $"The subject can be at most {MaxSubject} characters.");
-        if ((request.EmailHtml?.Length ?? 0) > MaxHtml) return new Error("Onboarding.TooLong", $"The email's HTML can be at most {MaxHtml / 1000} KB.");
         if (request.DefaultLanguage != null && Language(request.DefaultLanguage) == null)
             return new Error("Onboarding.Language", "The language is \"fr\" or \"en\".");
-        if (UnknownPlaceholders(request.EmailSubject, request.EmailHtml) is { Count: > 0 } unknown)
-            return Unknown(unknown);
+        if (request.Emails != null)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var email in request.Emails)
+            {
+                if (Language(email?.Language) is not { } language)
+                    return new Error("Onboarding.Language", "Each welcome email's language is \"fr\" or \"en\".");
+                if (!seen.Add(language))
+                    return new Error("Onboarding.Language", $"There is one welcome email in {LanguageName(language)}, not two.");
+                if (EmailProblem(email!.Subject, email.Html) is { } emailProblem)
+                    return emailProblem with { Description = $"The {LanguageName(language)} welcome email: {emailProblem.Description}" };
+            }
+        }
+        else if (EmailProblem(request.EmailSubject, request.EmailHtml) is { } emailProblem)
+        {
+            return emailProblem;
+        }
         if (Blank(request.SenderName) is { } senderName && (senderName.Length > 100 || senderName.Any(char.IsControl)))
             return new Error("Onboarding.Sender", "The sender's name can be at most 100 characters, on one line.");
         if (Blank(request.SenderEmail) is { } senderEmail && !IsEmail(senderEmail))
@@ -151,9 +164,29 @@ public sealed class OnboardingService : IOnboardingService
         }
         settings.WebhookUrl = url.Length == 0 ? null : url;
         if (request.Enabled is bool enabled) settings.Enabled = enabled;
-        settings.EmailSubject = Blank(request.EmailSubject);
-        settings.EmailHtml = string.IsNullOrWhiteSpace(request.EmailHtml) ? null : OnboardingTemplate.RebaseOwnImages(request.EmailHtml, _address.ApiBaseUrl);
         if (request.DefaultLanguage != null) settings.DefaultLanguage = Language(request.DefaultLanguage)!;
+
+        // The welcome email in each language. From a client that knows only one email, it is
+        // the default language's, and the other languages' stay as they are.
+        var wanted = request.Emails?.Select(e => (Language: Language(e.Language)!, e.Subject, e.Html)).ToList()
+            ?? settings.Emails.Where(v => v.Language != settings.DefaultLanguage).Select(v => (v.Language, v.Subject, v.Html))
+                .Append((settings.DefaultLanguage, request.EmailSubject, request.EmailHtml))
+                .ToList();
+        var emails = wanted
+            .Where(e => Blank(e.Subject) != null || !string.IsNullOrWhiteSpace(e.Html))
+            .Select(e => new OnboardingEmailVersion
+            {
+                Id = Guid.NewGuid(),
+                Language = e.Language,
+                Subject = Blank(e.Subject),
+                Html = string.IsNullOrWhiteSpace(e.Html) ? null : OnboardingTemplate.RebaseOwnImages(e.Html, _address.ApiBaseUrl),
+            })
+            .ToList();
+        _onboarding.SetEmails(settings, emails);
+        // The release before this one reads the one email it knew: the default language's.
+        var standing = emails.FirstOrDefault(e => e.Language == settings.DefaultLanguage);
+        settings.EmailSubject = standing?.Subject;
+        settings.EmailHtml = standing?.Html;
         if (request.AddToClubMembers is bool add) settings.AddToClubMembers = add;
         settings.SenderName = Blank(request.SenderName);
         settings.SenderEmail = Blank(request.SenderEmail)?.ToLowerInvariant();
@@ -260,8 +293,10 @@ public sealed class OnboardingService : IOnboardingService
 
         var values = await ValuesAsync(organizationId, userId, name, email, company, dealName, request.WelcomeMessage,
             request.StartsOnUtc, request.StartUndetermined, language, ct);
-        var subjectTemplate = Blank(request.EmailSubject) ?? settings?.EmailSubject;
-        var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? settings?.EmailHtml : request.EmailHtml;
+        // Unless it is given an email of its own: the workspace's in this language, else in its default language.
+        var template = WelcomeEmailFor(settings, language);
+        var subjectTemplate = Blank(request.EmailSubject) ?? template?.Subject;
+        var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? template?.Html : request.EmailHtml;
 
         var sender = Sender(settings, await _organizations.GetByIdAsync(organizationId, ct));
         var subject = OnboardingTemplate.Fill(subjectTemplate ?? DefaultSubject(language, values.Workspace), values, html: false, out var unknownInSubject);
@@ -357,8 +392,11 @@ public sealed class OnboardingService : IOnboardingService
         var values = await ValuesAsync(organizationId, userId, person.Name, person.Email, person.Company, person.Deal.Name,
             request.WelcomeMessage, startsOn, undetermined, language, ct);
 
-        var subjectTemplate = Blank(request.EmailSubject) ?? settings!.EmailSubject;
-        var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? settings!.EmailHtml : request.EmailHtml;
+        // This handoff's own email, else the workspace's in the handoff's language, else in its
+        // default language, else none and the portal sends its own design.
+        var template = WelcomeEmailFor(settings, language);
+        var subjectTemplate = Blank(request.EmailSubject) ?? template?.Subject;
+        var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? template?.Html : request.EmailHtml;
         string? subject = null, html = null;
         var unknown = new List<string>();
         if (subjectTemplate != null)
@@ -838,25 +876,36 @@ public sealed class OnboardingService : IOnboardingService
         Blank(s?.SenderEmail),
         Blank(s?.ReplyTo) ?? (Blank(workspace?.SendingAddress) is { } own && IsEmail(own) ? own : null));
 
-    private static OnboardingSettingsDto ToDto(OnboardingSettings? s, Organization? workspace) => new(
-        s?.WebhookUrl,
-        !string.IsNullOrWhiteSpace(s?.WebhookSecret),
-        string.IsNullOrWhiteSpace(s?.WebhookSecret) ? null : s!.WebhookSecret![^4..],
-        s?.Enabled ?? true,
-        s?.EmailSubject,
-        s?.EmailHtml,
-        s?.DefaultLanguage ?? "fr",
-        s?.AddToClubMembers ?? true,
-        NotSetUp(s) == null,
-        s?.UpdatedAtUtc,
-        OnboardingTemplate.CadenceFields,
-        OnboardingTemplate.ReceiverFields,
-        s?.SenderName,
-        s?.SenderEmail,
-        s?.ReplyTo,
-        Blank(workspace?.Name),
-        Blank(workspace?.SendingAddress) is { } own && IsEmail(own) ? own : null,
-        s?.BookingPageUrl);
+    private static OnboardingSettingsDto ToDto(OnboardingSettings? s, Organization? workspace)
+    {
+        var language = s?.DefaultLanguage ?? "fr";
+        var emails = (s?.Emails ?? new List<OnboardingEmailVersion>())
+            .OrderBy(v => v.Language == language ? 0 : 1).ThenBy(v => v.Language, StringComparer.Ordinal)
+            .Select(v => new OnboardingEmailDto(v.Language, v.Subject, v.Html))
+            .ToList();
+        // EmailSubject and EmailHtml: the default language's, for a client that knows only one email.
+        var standing = emails.FirstOrDefault(e => e.Language == language);
+        return new OnboardingSettingsDto(
+            s?.WebhookUrl,
+            !string.IsNullOrWhiteSpace(s?.WebhookSecret),
+            string.IsNullOrWhiteSpace(s?.WebhookSecret) ? null : s!.WebhookSecret![^4..],
+            s?.Enabled ?? true,
+            standing?.Subject,
+            standing?.Html,
+            language,
+            s?.AddToClubMembers ?? true,
+            NotSetUp(s) == null,
+            s?.UpdatedAtUtc,
+            OnboardingTemplate.CadenceFields,
+            OnboardingTemplate.ReceiverFields,
+            s?.SenderName,
+            s?.SenderEmail,
+            s?.ReplyTo,
+            Blank(workspace?.Name),
+            Blank(workspace?.SendingAddress) is { } own && IsEmail(own) ? own : null,
+            s?.BookingPageUrl,
+            emails);
+    }
 
     // ── Rules ─────────────────────────────────────────────────────────────────
 
@@ -885,6 +934,14 @@ public sealed class OnboardingService : IOnboardingService
                 ? "The portal's address must be on the public internet."
                 : null;
 
+    /// <summary>Why this cannot be a welcome email the workspace keeps, or null.</summary>
+    private static Error? EmailProblem(string? subject, string? html)
+    {
+        if ((subject?.Trim().Length ?? 0) > MaxSubject) return new Error("Onboarding.TooLong", $"The subject can be at most {MaxSubject} characters.");
+        if ((html?.Length ?? 0) > MaxHtml) return new Error("Onboarding.TooLong", $"The email's HTML can be at most {MaxHtml / 1000} KB.");
+        return UnknownPlaceholders(subject, html) is { Count: > 0 } unknown ? Unknown(unknown) : null;
+    }
+
     private static Error? Problem(string? message, string? subject, string? html, DateTime? startsOn)
     {
         if ((message?.Length ?? 0) > MaxMessage) return new Error("Onboarding.TooLong", $"The welcome message can be at most {MaxMessage} characters.");
@@ -911,6 +968,21 @@ public sealed class OnboardingService : IOnboardingService
         "en" => "en",
         _ => null,
     };
+
+    private static string LanguageName(string language) => language == "fr" ? "French" : "English";
+
+    /// <summary>
+    /// The workspace's welcome email for a handoff in <paramref name="language"/>: the one written
+    /// in it, else the default language's (as every handoff had before there were languages);
+    /// null when neither is written, and the receiver sends its own design.
+    /// </summary>
+    internal static OnboardingEmailVersion? WelcomeEmailFor(OnboardingSettings? settings, string language)
+    {
+        static bool Written(OnboardingEmailVersion v) => !string.IsNullOrWhiteSpace(v.Subject) || !string.IsNullOrWhiteSpace(v.Html);
+        if (settings == null) return null;
+        return settings.Emails.FirstOrDefault(v => v.Language == language && Written(v))
+            ?? settings.Emails.FirstOrDefault(v => v.Language == settings.DefaultLanguage && Written(v));
+    }
 
     private static string DefaultSubject(string language, string? workspace) => language == "fr"
         ? $"Bienvenue{(string.IsNullOrWhiteSpace(workspace) ? "" : " chez " + workspace)}, {{{{firstName}}}}"

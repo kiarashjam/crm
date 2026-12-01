@@ -1,9 +1,18 @@
 namespace ACI.Application.DTOs;
 
 /// <summary>
+/// The welcome email in one language. Neither a subject nor HTML: the language has none of
+/// its own, and a handoff in it takes the default language's.
+/// </summary>
+public sealed record OnboardingEmailDto(string Language, string? Subject, string? Html);
+
+/// <summary>
 /// Where the workspace hands new customers over. The secret is never read back: only
 /// whether there is one, and its last four characters to tell secrets apart.
 /// </summary>
+/// <param name="EmailSubject">The default language's welcome email: its subject (see <paramref name="Emails"/> for every language).</param>
+/// <param name="EmailHtml">The default language's welcome email: its HTML.</param>
+/// <param name="Emails">The welcome email in each language it is written in, the default language first.</param>
 public sealed record OnboardingSettingsDto(
     string? WebhookUrl,
     bool HasSecret,
@@ -25,13 +34,24 @@ public sealed record OnboardingSettingsDto(
     /// <summary>What an empty reply-to means: the organization's sending address, when it has one.</summary>
     string? DefaultReplyTo = null,
     /// <summary>The website's page where a lead books a meeting, with their invitation from a newsletter.</summary>
-    string? BookingPageUrl = null);
+    string? BookingPageUrl = null,
+    IReadOnlyList<OnboardingEmailDto>? Emails = null);
 
 public sealed class SaveOnboardingSettingsRequest
 {
     public string? WebhookUrl { get; set; }
     public bool? Enabled { get; set; }
+
+    /// <summary>
+    /// The welcome email in every language, as the settings page sends it: a language left out,
+    /// or with neither a subject nor HTML, has none of its own. Left out (null), the default
+    /// language's is <see cref="EmailSubject"/> and <see cref="EmailHtml"/>, as before languages.
+    /// </summary>
+    public List<OnboardingEmailDto>? Emails { get; set; }
+
+    /// <summary>The default language's subject, when <see cref="Emails"/> is left out.</summary>
     public string? EmailSubject { get; set; }
+    /// <summary>The default language's HTML, when <see cref="Emails"/> is left out.</summary>
     public string? EmailHtml { get; set; }
     public string? DefaultLanguage { get; set; }
     public bool? AddToClubMembers { get; set; }
