@@ -21,6 +21,24 @@ internal sealed class OnboardingSettingsConfiguration : IEntityTypeConfiguration
         builder.Property(e => e.BookingPageUrl).HasMaxLength(500);
         // One row per organization.
         builder.HasIndex(e => e.OrganizationId).IsUnique().HasDatabaseName("IX_OnboardingSettings_OrganizationId");
+        builder.HasMany(e => e.Emails)
+            .WithOne()
+            .HasForeignKey(v => v.OnboardingSettingsId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class OnboardingEmailVersionConfiguration : IEntityTypeConfiguration<OnboardingEmailVersion>
+{
+    public void Configure(EntityTypeBuilder<OnboardingEmailVersion> builder)
+    {
+        builder.ToTable("OnboardingEmailVersions");
+        builder.HasKey(e => e.Id);
+        builder.Property(e => e.Language).HasMaxLength(5).IsRequired();
+        builder.Property(e => e.Subject).HasMaxLength(300);
+        // Html is nvarchar(max), as the email before languages was.
+        // One version per language.
+        builder.HasIndex(e => new { e.OnboardingSettingsId, e.Language }).IsUnique().HasDatabaseName("UX_OnboardingEmailVersions_Settings_Language");
     }
 }
 

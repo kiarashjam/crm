@@ -7458,6 +7458,36 @@ namespace ACI.Infrastructure.Migrations
                     b.ToTable("Notifications", (string)null);
                 });
 
+            modelBuilder.Entity("ACI.Domain.Entities.OnboardingEmailVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Html")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("nvarchar(5)");
+
+                    b.Property<Guid>("OnboardingSettingsId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OnboardingSettingsId", "Language")
+                        .IsUnique()
+                        .HasDatabaseName("UX_OnboardingEmailVersions_Settings_Language");
+
+                    b.ToTable("OnboardingEmailVersions", (string)null);
+                });
+
             modelBuilder.Entity("ACI.Domain.Entities.OnboardingSettings", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9872,6 +9902,15 @@ namespace ACI.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("ACI.Domain.Entities.OnboardingEmailVersion", b =>
+                {
+                    b.HasOne("ACI.Domain.Entities.OnboardingSettings", null)
+                        .WithMany("Emails")
+                        .HasForeignKey("OnboardingSettingsId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ACI.Domain.Entities.OrgSettings", b =>
                 {
                     b.HasOne("ACI.Domain.Entities.Organization", "Organization")
@@ -10125,6 +10164,11 @@ namespace ACI.Infrastructure.Migrations
                     b.Navigation("ConvertedToContact");
 
                     b.Navigation("TaskItems");
+                });
+
+            modelBuilder.Entity("ACI.Domain.Entities.OnboardingSettings", b =>
+                {
+                    b.Navigation("Emails");
                 });
 
             modelBuilder.Entity("ACI.Domain.Entities.Organization", b =>

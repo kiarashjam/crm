@@ -60,6 +60,7 @@ public sealed class OrganizationCloner
         (typeof(AutomationFire), nameof(AutomationFire.RuleId), typeof(AutomationRule)),
         (typeof(SalesTeamMember), nameof(SalesTeamMember.TeamId), typeof(SalesTeam)),
         (typeof(EmailTemplateVersion), nameof(EmailTemplateVersion.EmailTemplateId), typeof(EmailTemplate)),
+        (typeof(OnboardingEmailVersion), nameof(OnboardingEmailVersion.OnboardingSettingsId), typeof(OnboardingSettings)),
     ];
 
     /// <summary>Tables that are not copied, and why.</summary>
