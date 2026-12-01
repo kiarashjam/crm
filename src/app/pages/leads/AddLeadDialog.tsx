@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  User, Building2, Mail, Phone, Briefcase, Sparkles, ChevronRight, Check, Tag, Activity, UserPlus, Store, UserRound,
+  User, Building2, Mail, Phone, Briefcase, Sparkles, ChevronRight, Check, Tag, Activity, UserPlus, Store, UserRound, Languages,
 } from 'lucide-react';
 import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
@@ -24,6 +24,9 @@ import { whenChosen } from '@/app/lib/whenChosen';
 import { establishmentSummary, useLeadKinds } from '@/app/lib/leadKinds';
 import { EstablishmentFields, LeadKindChooser } from './components/LeadKindFields';
 import { leadFormProblem } from './leadFormPayload';
+import { LeadLanguageSelect } from './components/LeadLanguageSelect';
+import { useWorkspaceLeadLanguage } from './leadLanguage';
+import { useT } from '@/app/i18n';
 
 /** The same four steps, the first two asking about an establishment and the person to speak to there. */
 const ESTABLISHMENT_STEPS = PERSON_STEPS.map((step) => {
@@ -55,6 +58,8 @@ export function AddLeadDialog({
     setForm((f) => ({ ...f, [field]: value }));
   const [activeStep, setActiveStep] = useState<WizardStep>('contact');
   const { choose, defaultKind } = useLeadKinds();
+  const { t } = useT();
+  const workspaceLanguage = useWorkspaceLeadLanguage();
   // An establishment is asked where it is and who to speak to there; a person, as always.
   const isPlace = form.kind === 'establishment';
   const problem = leadFormProblem(form);
@@ -342,6 +347,25 @@ export function AddLeadDialog({
                   className="h-11 bg-slate-50/50 border-slate-200 focus:bg-white focus:border-orange-300 focus:ring-orange-100 transition-all"
                 />
                 <p className="text-xs text-slate-500 mt-1.5">For direct calls or SMS follow-ups</p>
+              </div>
+
+              {/* Communication language: the workspace's until someone picks another. */}
+              <div className="group">
+                <Label htmlFor="lead-language" className="flex items-center gap-2 text-sm font-medium text-slate-700 mb-2">
+                  <div className="flex items-center justify-center w-6 h-6 rounded-md bg-sky-100 text-sky-700">
+                    <Languages className="w-3.5 h-3.5" />
+                  </div>
+                  {t('leadLanguage.label')}
+                </Label>
+                <LeadLanguageSelect
+                  id="lead-language"
+                  value={form.language}
+                  workspaceDefault={workspaceLanguage}
+                  onChange={(language) => setForm((f) => ({ ...f, language }))}
+                  className="h-11 bg-slate-50/50 border-slate-200"
+                  describedBy="lead-language-hint"
+                />
+                <p id="lead-language-hint" className="text-xs text-slate-500 mt-1.5">{t('leadLanguage.hint')}</p>
               </div>
 
               {/* Referred By */}

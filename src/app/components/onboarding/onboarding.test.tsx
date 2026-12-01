@@ -38,6 +38,14 @@ describe('a welcome draft', () => {
     expect(draftFrom({ ...settings, configured: false }).send).toBe(false);
   });
 
+  it("starts in the person's language when the welcome is written in it, else in the workspace's", () => {
+    expect(draftFrom(settings, 'fr').language).toBe('fr');
+    expect(draftFrom({ ...settings, defaultLanguage: 'fr' }, 'en').language).toBe('en');
+    expect(draftFrom(settings, 'de').language, 'German has no welcome: the workspace language stands').toBe('en');
+    expect(draftFrom(settings, null).language).toBe('en');
+    expect(draftFrom(null, undefined).language).toBe('fr');
+  });
+
   it('is a date or still to be decided, never neither', () => {
     const d = { ...draftFrom(settings), undetermined: false, startsOn: '2027-01-15', welcomeMessage: '  Welcome!  ' };
     expect(toStartRequest(d, 'lead-1')).toMatchObject({ leadId: 'lead-1', startsOnUtc: '2027-01-15', startUndetermined: false, welcomeMessage: 'Welcome!' });

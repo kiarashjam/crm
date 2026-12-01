@@ -63,7 +63,15 @@ describe('leadProfilePayload', () => {
     const create = leadProfilePayload({ ...EMPTY_LEAD_FORM, name: 'Ada', email: 'ada@example.ch' }, 'create');
     expect(create).toEqual({ kind: 'person' });
     const edit = leadProfilePayload({ ...EMPTY_LEAD_FORM, name: 'Ada', email: 'ada@example.ch', jobTitle: 'Engineer' }, 'update', 'person');
-    expect(edit).toEqual({ jobTitle: 'Engineer', country: null });
+    expect(edit).toEqual({ jobTitle: 'Engineer', country: null, language: null });
+  });
+
+  it("sends the language chosen, and on an edit takes one emptied off so the workspace's applies", () => {
+    expect(leadProfilePayload({ ...EMPTY_LEAD_FORM, name: 'Emma', email: 'emma@example.com', language: 'en' }, 'create'))
+      .toEqual({ kind: 'person', language: 'en' });
+    expect(leadProfilePayload({ ...EMPTY_LEAD_FORM, name: 'Emma', email: 'emma@example.com' }, 'create').language).toBeUndefined();
+    expect(leadProfilePayload({ ...place, language: 'de' }, 'update', 'establishment').language).toBe('de');
+    expect(leadProfilePayload({ ...EMPTY_LEAD_FORM, name: 'Emma', email: 'emma@example.com', language: '' }, 'update', 'person').language).toBeNull();
   });
 });
 

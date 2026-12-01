@@ -1,0 +1,19 @@
+// A lead's communication language: on the lead, in the new-lead form, and in the meeting
+// invitation's choice of who to send it to.
+import type { Message } from '../../format';
+
+export const leadLanguage = {
+  'leadLanguage.label': 'Communication language',
+  'leadLanguage.defaultOption': '{language} (default)',
+  'leadLanguage.hint': 'Emails to them go out in it: the welcome, invitations and, once they join, the club’s emails.',
+  'leadLanguage.followsWorkspace': 'Nobody has chosen one for them yet, so it is your workspace’s language.',
+  'leadLanguage.saved': 'Communication language saved.',
+  'leadLanguage.notSaved': 'The language was not saved.',
+  'leadLanguage.onlyFr': 'Only people who read French',
+  'leadLanguage.onlyEn': 'Only people who read English',
+  'leadLanguage.onlyHint': 'The letter is written in one language. Send it again in the other language for everyone else.',
+  'leadLanguage.letterIn': 'Letter in',
+  'leadLanguage.otherLanguage': { one: '{count} lead reads another language', other: '{count} leads read another language' },
+  'leadLanguage.welcomeDefault': 'Leads with no communication language of their own are written to in it too.',
+  'leadLanguage.reasonOtherLanguage': 'Reads another language',
+} satisfies Record<string, Message>;

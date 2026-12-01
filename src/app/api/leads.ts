@@ -24,6 +24,7 @@ export type LeadRaw = {
   name: string;
   email?: string | null;
   phone?: string | null;
+  language?: string | null;
   companyId?: string | null;
   companyName?: string | null;
   source?: string | null;
@@ -77,6 +78,7 @@ export function mapLead(d: LeadRaw): Lead {
     name: d.name,
     email: d.email ?? '',
     phone: d.phone ?? undefined,
+    language: d.language ?? undefined,
     companyId: d.companyId ?? undefined,
     companyName: d.companyName ?? undefined,
     source: d.source ?? undefined,
@@ -366,6 +368,11 @@ export async function searchLeads(query: string): Promise<Lead[]> {
 
 /** What an establishment adds to a lead, and the person fields any lead may carry. Sent as null on an update, a field is taken off. */
 export interface LeadProfileFields {
+  /**
+   * The language to write to them in ("fr", "en", "de"). Left out: kept (a new lead follows
+   * the workspace's); null or empty on an update takes it off, and they follow it again.
+   */
+  language?: string | null;
   jobTitle?: string | null;
   country?: string | null;
   establishmentType?: string | null;
@@ -434,6 +441,7 @@ export async function createLead(params: LeadProfileFields & {
     name: params.name,
     email: params.email,
     phone: params.phone,
+    language: params.language || undefined,
     ...demoProfile(params),
     companyId: params.companyId,
     source: params.source,

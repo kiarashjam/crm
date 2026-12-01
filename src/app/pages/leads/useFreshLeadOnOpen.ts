@@ -26,6 +26,7 @@ export function leadEditForm(lead: Lead, sourceOptions: Option[], statusOptions:
     name: lead.name,
     email: lead.email,
     phone: lead.phone ?? '',
+    language: lead.language ?? '',
     jobTitle: lead.jobTitle ?? '',
     establishmentType: lead.establishmentType ?? '',
     addressLine: lead.addressLine ?? '',

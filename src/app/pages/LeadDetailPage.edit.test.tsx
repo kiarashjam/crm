@@ -28,8 +28,9 @@ vi.mock('@/app/components/AppHeader', () => ({ default: () => null }));
 vi.mock('@/app/hooks/useMotionPreference', () => ({ useMotionPreference: () => true }));
 
 const org = vi.hoisted(() => ({ id: 'org-1', name: 'Pavillon 46', ownerUserId: 'u', isOwner: true, role: 0, currency: 'CHF', locale: 'de-CH', timeZone: 'Europe/Zurich' }));
+const view = vi.hoisted(() => ({ readOnly: false }));
 vi.mock('@/app/contexts/OrgContext', () => ({
-  useOrg: () => ({ isReadOnly: false, currentOrg: org, currentOrgId: org.id, organizations: [org] }),
+  useOrg: () => ({ isReadOnly: view.readOnly, currentOrg: org, currentOrgId: org.id, organizations: [org] }),
   useOrgOptional: () => ({ currentOrg: org }),
 }));
 
@@ -58,6 +59,7 @@ vi.mock('sonner', () => ({ toast }));
 const LeadDetailPage = (await import('./LeadDetailPage')).default;
 
 beforeEach(() => {
+  view.readOnly = false;
   for (const fn of Object.values(api)) fn.mockReset();
   for (const fn of Object.values(toast)) fn.mockReset();
   localStorage.clear();
@@ -146,5 +148,42 @@ describe('the lead page editor', () => {
     await waitFor(() => expect(api.updateLead).toHaveBeenCalledTimes(1));
     // Typed on the newer copy, and checked against that copy's version.
     expect(api.updateLead.mock.calls[0]![1]).toMatchObject({ phone: '+41 79 222 22 22', description: 'Coming to the gala', version: 'v2' });
+  });
+
+  it('keeps the language set on the lead when the editor saves', async () => {
+    api.getLeadById.mockResolvedValue({ ...lead, language: 'de' });
+    fireEvent.click(await renderPage());
+    await screen.findByDisplayValue('+41 79 123 45 67');
+    await saveEditor();
+    await waitFor(() => expect(api.updateLead).toHaveBeenCalledTimes(1));
+    expect(api.updateLead.mock.calls[0]![1]).toMatchObject({ language: 'de' });
+  });
+});
+
+describe("the lead's communication language", () => {
+  it("is in the contact details, the workspace's until chosen, and saves a change at once", async () => {
+    await renderPage();
+    const language = screen.getByRole('combobox', { name: 'Communication language' });
+    expect(language).toHaveValue('fr');
+    expect(screen.getByRole('option', { name: 'Français (default)' })).toBeInTheDocument();
+
+    fireEvent.change(language, { target: { value: 'en' } });
+    await waitFor(() => expect(api.updateLead).toHaveBeenCalledWith('l1', { language: 'en' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Communication language' })).toHaveValue('en'));
+  });
+
+  it('is shown to someone who may only read, who cannot change it', async () => {
+    view.readOnly = true;
+    api.getLeadById.mockResolvedValue({ ...lead, language: 'en' });
+    render(withQueries(
+      <MemoryRouter initialEntries={['/leads/l1']}>
+        <Routes>
+          <Route path="/leads/:id" element={<LeadDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+    const language = await screen.findByRole('combobox', { name: 'Communication language' }, { timeout: 5000 });
+    expect(language).toHaveValue('en');
+    expect(language).toBeDisabled();
   });
 });
