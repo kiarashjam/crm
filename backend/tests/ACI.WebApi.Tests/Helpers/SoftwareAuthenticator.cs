@@ -80,12 +80,16 @@ public sealed class SoftwareAuthenticator
         };
     }
 
-    /// <summary>Answers navigator.credentials.get with the server's options; the counter rises by one unless given.</summary>
-    public JsonObject Assert(JsonElement options, uint? signCount = null, bool userVerified = true, string? origin = null, ECDsa? signWith = null)
+    /// <summary>
+    /// Answers navigator.credentials.get with the server's options; the counter rises by one unless
+    /// given. A synced passkey says it is backed up unless <paramref name="backedUp"/> says otherwise
+    /// (its sync turned off for now).
+    /// </summary>
+    public JsonObject Assert(JsonElement options, uint? signCount = null, bool userVerified = true, string? origin = null, ECDsa? signWith = null, bool? backedUp = null)
     {
         var challenge = options.GetProperty("challenge").GetString()!;
         SignCount = signCount ?? SignCount + 1;
-        var flags = (byte)(UserPresent | (userVerified ? UserVerified : 0) | (Synced ? BackupEligible | BackedUp : 0));
+        var flags = (byte)(UserPresent | (userVerified ? UserVerified : 0) | (Synced ? BackupEligible : 0) | ((backedUp ?? Synced) ? BackedUp : 0));
         var authData = AuthenticatorData(RpId, flags, SignCount, attested: false);
         var clientData = ClientData("webauthn.get", challenge, origin ?? Origin);
         var signature = (signWith ?? Key).SignData([.. authData, .. SHA256.HashData(clientData)], HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);

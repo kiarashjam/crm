@@ -85,6 +85,68 @@ public class PasskeyTests
     }
 
     [Fact]
+    public async Task TheOptionsCarryEveryFieldTheBrowserCodeReads_WithTheConfiguredRelyingParty()
+    {
+        // The app's browser code (src/app/api/signIn.ts) builds navigator.credentials' options
+        // from these fields by name, so a library that wrote them differently would break
+        // passkeys in the browser while every ceremony here still passed.
+        await using var app = new PasskeyApp();
+        using var named = app.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Passkeys:RelyingPartyName"] = "Pavillon 46" })));
+        var (settings, userId) = await SignInAsync(named, "anna@pavillon46.ch");
+
+        var (_, create) = await CeremonyAsync(settings, "/api/auth/passkeys/registration/options", new { password = AuthenticatorApp.Password });
+        create.GetProperty("rp").GetProperty("id").GetString().Should().Be(PasskeyApp.RpId);
+        create.GetProperty("rp").GetProperty("name").GetString().Should().Be("Pavillon 46", "the name passkey prompts show for the site");
+        create.GetProperty("user").GetProperty("id").GetString().Should().Be(SoftwareAuthenticator.B64(userId.ToByteArray()), "the user handle a passkey gives back names the account");
+        create.GetProperty("user").GetProperty("name").GetString().Should().Be("anna@pavillon46.ch");
+        create.GetProperty("user").GetProperty("displayName").GetString().Should().Be("anna@pavillon46.ch");
+        SoftwareAuthenticator.FromB64(create.GetProperty("challenge").GetString()!).Should().HaveCount(32);
+        create.GetProperty("timeout").GetInt32().Should().BePositive();
+        create.GetProperty("attestation").GetString().Should().Be("none");
+        create.GetProperty("excludeCredentials").GetArrayLength().Should().Be(0);
+        var selection = create.GetProperty("authenticatorSelection");
+        selection.GetProperty("requireResidentKey").GetBoolean().Should().BeTrue("the browser code asks for a discoverable passkey from this field");
+        selection.GetProperty("residentKey").GetString().Should().Be("required");
+        selection.GetProperty("userVerification").GetString().Should().Be("required");
+        create.GetProperty("pubKeyCredParams").EnumerateArray().Select(p => (p.GetProperty("type").GetString(), p.GetProperty("alg").GetInt32()))
+            .Should().Equal(("public-key", -7), ("public-key", -257));
+
+        var (_, signIn) = await CeremonyAsync(named.CreateClient(), "/api/auth/passkeys/sign-in/options");
+        signIn.GetProperty("rpId").GetString().Should().Be(PasskeyApp.RpId);
+        SoftwareAuthenticator.FromB64(signIn.GetProperty("challenge").GetString()!).Should().HaveCount(32);
+        signIn.GetProperty("timeout").GetInt32().Should().BePositive();
+        signIn.GetProperty("userVerification").GetString().Should().Be("required");
+        signIn.GetProperty("allowCredentials").GetArrayLength().Should().Be(0, "nothing may say whose passkeys the browser could offer");
+    }
+
+    [Fact]
+    public async Task WhetherAPasskeyIsSynced_ComesFromTheAuthenticator_WhenAddedAndAtEachSignIn()
+    {
+        await using var app = new PasskeyApp();
+        var (settings, _) = await SignInAsync(app, "anna@pavillon46.ch");
+        var key = await AddPasskeyAsync(app, settings, synced: true);
+        var added = await app.Services.Read(db => db.UserPasskeys.Single());
+        added.IsBackupEligible.Should().BeTrue();
+        added.IsBackedUp.Should().BeTrue();
+
+        // Its password manager's sync turned off for now: still eligible, no longer backed up.
+        (await SignInWithAsync(app, o => key.Assert(o, signCount: 0, backedUp: false))).StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var listed = await OkJson(await settings.GetAsync("/api/auth/passkeys")))
+            listed.RootElement.EnumerateArray().Single().GetProperty("synced").GetBoolean().Should().BeFalse();
+
+        (await SignInWithAsync(app, o => key.Assert(o, signCount: 0))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await app.Services.Read(db => db.UserPasskeys.Single().IsBackedUp)).Should().BeTrue();
+
+        // A security key keeps its key to itself.
+        var (marc, _) = await SignInAsync(app, "marc@pavillon46.ch");
+        await AddPasskeyAsync(app, marc);
+        var securityKey = await app.Services.Read(db => db.UserPasskeys.Single(k => k.User.Email == "marc@pavillon46.ch"));
+        securityKey.IsBackupEligible.Should().BeFalse();
+        securityKey.IsBackedUp.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SigningInWithAPasskeyNeedsTheDeviceToVerifyThePerson()
     {
         await using var app = new PasskeyApp();
@@ -215,6 +277,7 @@ public class PasskeyTests
 
         var (ceremony, options) = await CeremonyAsync(browser, "/api/auth/passkeys/second-factor/options", new { twoFactorToken = step });
         options.GetProperty("allowCredentials").EnumerateArray().Select(c => c.GetProperty("id").GetString()).Should().Equal(key.CredentialIdText);
+        options.GetProperty("userVerification").GetString().Should().Be("preferred", "the password was the first factor");
         using var done = await OkJson(await browser.PostAsync("/api/auth/passkeys/second-factor",
             Body(new { twoFactorToken = step, ceremonyId = ceremony, credential = key.Assert(options, userVerified: false) })));
         AuthenticatorApp.Claim(done.RootElement.GetProperty("token").GetString()!, SignInMethods.ClaimType).Should().Be(SignInMethods.Password);
