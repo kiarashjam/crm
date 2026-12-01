@@ -44,6 +44,14 @@ public class EmailGalleryProductTests
             "CadenceE", "Miguel van Ackere", "Jean-Marc Dubois", title, $"{App}/leads/8b0f4e21"));
         yield return ("club-contract-executed", ContractEmailContent.Executed(
             "CadenceE", "Jean-Marc Dubois", "Pavillon 46", title, ContractBody, SignatureRecord, hasAttachment: true));
+        // In the signer's language, as the club promised.
+        yield return ("club-contract-for-signature-fr", ContractEmailContent.ForSignature(
+            "CadenceE", "Jean-Marc Dubois", "Pavillon 46", title, $"{App}/sign/c2lnbiBKZWFuLU1hcmM", hasAttachment: true, language: "fr"));
+        yield return ("club-contract-reminder-de", ContractEmailContent.Reminder(
+            "CadenceE", "Jean-Marc Dubois", "Pavillon 46", title,
+            new DateTime(2026, 11, 23, 9, 12, 0, DateTimeKind.Utc), new DateTime(2026, 12, 23, 9, 12, 0, DateTimeKind.Utc), "de"));
+        yield return ("club-contract-executed-fr", ContractEmailContent.Executed(
+            "CadenceE", "Jean-Marc Dubois", "Pavillon 46", title, ContractBody, SignatureRecord, hasAttachment: true, language: "fr"));
 
         // ── Staff digests ────────────────────────────────────────────────────
         yield return ("product-weekly-report", WeeklyDigestService.Compose(

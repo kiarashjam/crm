@@ -7,7 +7,8 @@ namespace ACI.Application.Common.I18n;
 /// What the server writes to a member, in English, German (Swiss spelling: "ss", never "ß") and
 /// French (as written in Romandy): the statement and invoice PDFs with their Swiss QR-bill, every
 /// email the club sends a member (ClubEmails: statements, reminders, pay links, events, invitations,
-/// the welcome, portal links), the marketing footer, and the defaults of the public forms.
+/// the welcome, portal links), the contract emails to the person signing (ContractEmailContent),
+/// the marketing footer, and the defaults of the public forms.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -298,6 +299,89 @@ public static partial class MemberTexts
             "Each link works once, for {minutes} minutes. If you did not ask for it, you can ignore this email: nobody can sign in without the link.",
             "Jeder Link funktioniert einmal, während {minutes} Minuten. Falls Sie ihn nicht angefordert haben, können Sie diese E-Mail ignorieren: Ohne den Link kann sich niemand anmelden.",
             $"Chaque lien fonctionne une fois, pendant {{minutes}} minutes. Si vous ne l’avez pas demandé, ignorez cet e-mail{Nb}: personne ne peut se connecter sans le lien."),
+
+        // ── a contract, to the person asked to sign it (ContractEmailContent) ──
+        // The request to sign, its one reminder and the copy signed by both parties. The English
+        // is what these emails said before they had a language. {title} is the contract's title.
+        ["contract.hi"] = new("Hi {name},", "Guten Tag {name},", "Bonjour {name},"),
+        ["contract.hiNoName"] = new("Hi,", "Guten Tag,", "Bonjour,"),
+        ["contract.sentBy"] = new("Sent by {sender}.", "Gesendet von {sender}.", "Envoyé par {sender}."),
+        ["contract.sentByFor"] = new(
+            "Sent by {sender} on behalf of {club}.",
+            "Gesendet von {sender} im Auftrag von {club}.",
+            "Envoyé par {sender} au nom de {club}."),
+        ["contract.factContract"] = new("Contract", "Vertrag", "Contrat"),
+        ["contract.factFrom"] = new("From", "Von", "De la part de"),
+        ["contract.notAgreed"] = new(
+            "Nothing is agreed until you sign.",
+            "Nichts ist vereinbart, bevor Sie unterschreiben.",
+            "Rien n’est convenu tant que vous n’avez pas signé."),
+        ["contract.signSubject"] = new(
+            "{club}: please review and sign “{title}”",
+            "{club}: Bitte prüfen und unterschreiben Sie «{title}»",
+            $"{{club}}{Nb}: veuillez relire et signer «{Nb}{{title}}{Nb}»"),
+        ["contract.signEyebrow"] = new("Contract for signature", "Vertrag zur Unterschrift", "Contrat à signer"),
+        ["contract.signTitle"] = new("Please review and sign", "Bitte prüfen und unterschreiben", "Veuillez relire et signer"),
+        ["contract.signPreheader"] = new(
+            "{club} has sent you “{title}” to read and sign.",
+            "{club} hat Ihnen «{title}» zum Lesen und Unterschreiben gesendet.",
+            $"{{club}} vous a envoyé «{Nb}{{title}}{Nb}» à lire et à signer."),
+        ["contract.signLead"] = new(
+            "{club} has sent you a contract to review and sign.",
+            "{club} hat Ihnen einen Vertrag zur Prüfung und Unterschrift gesendet.",
+            "{club} vous a envoyé un contrat à relire et à signer."),
+        ["contract.factAttached"] = new("Attached", "Beilage", "Pièce jointe"),
+        ["contract.unsignedCopy"] = new("An unsigned copy (PDF)", "Ein nicht unterschriebenes Exemplar (PDF)", "Un exemplaire non signé (PDF)"),
+        ["contract.copyAttached"] = new(
+            "A copy is attached to this email so you can read it at your leisure. It is marked unsigned until both parties have signed.",
+            "Ein Exemplar liegt dieser E-Mail bei, damit Sie es in Ruhe lesen können. Es ist als nicht unterschrieben gekennzeichnet, bis beide Parteien unterschrieben haben.",
+            $"Un exemplaire est joint à cet e-mail pour que vous puissiez le lire en toute tranquillité. Il porte la mention «{Nb}non signé{Nb}» tant que les deux parties n’ont pas signé."),
+        ["contract.signButton"] = new("Read and sign the contract", "Vertrag lesen und unterschreiben", "Lire et signer le contrat"),
+        ["contract.signNote"] = new(
+            "Nothing is agreed until you sign. If anything looks wrong, reply to this email instead of signing and we will sort it out. The link works for {days} days.",
+            "Nichts ist vereinbart, bevor Sie unterschreiben. Falls etwas nicht stimmt, antworten Sie auf diese E-Mail, statt zu unterschreiben, und wir klären es. Der Link ist {days} Tage gültig.",
+            "Rien n’est convenu tant que vous n’avez pas signé. Si quelque chose ne vous semble pas juste, répondez à cet e-mail au lieu de signer et nous réglerons cela. Le lien est valable {days} jours."),
+        ["contract.reminderSubject"] = new("Reminder: {title}", "Erinnerung: {title}", $"Rappel{Nb}: {{title}}"),
+        ["contract.reminderEyebrow"] = new("Reminder", "Erinnerung", "Rappel"),
+        ["contract.reminderTitle"] = new("A gentle reminder", "Eine freundliche Erinnerung", "Un petit rappel"),
+        ["contract.reminderPreheader"] = new(
+            "“{title}” is still waiting for your signature.",
+            "«{title}» wartet noch auf Ihre Unterschrift.",
+            $"«{Nb}{{title}}{Nb}» attend toujours votre signature."),
+        ["contract.reminderLead"] = new(
+            "A contract is waiting for your signature. Please use the link from the original email to read and sign it.",
+            "Ein Vertrag wartet auf Ihre Unterschrift. Bitte verwenden Sie den Link aus der ursprünglichen E-Mail, um ihn zu lesen und zu unterschreiben.",
+            "Un contrat attend votre signature. Veuillez utiliser le lien de l’e-mail initial pour le lire et le signer."),
+        ["contract.factSentOn"] = new("Sent on", "Gesendet am", "Envoyé le"),
+        ["contract.factLinkUntil"] = new("Link works until", "Link gültig bis", "Lien valable jusqu’au"),
+        // A day in the reminder's facts: "23 November 2026", "23. November 2026", "23 novembre 2026".
+        ["contract.day"] = new("d MMMM yyyy", "d. MMMM yyyy", "d MMMM yyyy"),
+        ["contract.executedSubject"] = new(
+            "Signed by both parties: “{title}”",
+            "Von beiden Parteien unterschrieben: «{title}»",
+            $"Signé par les deux parties{Nb}: «{Nb}{{title}}{Nb}»"),
+        ["contract.executedEyebrow"] = new("Signed contract", "Unterschriebener Vertrag", "Contrat signé"),
+        ["contract.executedTitle"] = new("Signed by both parties", "Von beiden Parteien unterschrieben", "Signé par les deux parties"),
+        ["contract.executedPreheader"] = new(
+            "“{title}” is signed by both parties. Your copy is inside.",
+            "«{title}» ist von beiden Parteien unterschrieben. Ihr Exemplar finden Sie in dieser E-Mail.",
+            $"«{Nb}{{title}}{Nb}» est signé par les deux parties. Votre exemplaire se trouve dans cet e-mail."),
+        ["contract.executedLead"] = new(
+            "“{title}” has now been signed by both parties.",
+            "«{title}» wurde nun von beiden Parteien unterschrieben.",
+            $"«{Nb}{{title}}{Nb}» a maintenant été signé par les deux parties."),
+        ["contract.executedAttached"] = new(
+            "The signed contract is attached as a PDF for your records. The full text and the signature record are also below, so this email is a complete copy on its own.",
+            "Der unterschriebene Vertrag liegt für Ihre Unterlagen als PDF bei. Der vollständige Text und das Signaturprotokoll stehen zudem unten, sodass diese E-Mail für sich allein ein vollständiges Exemplar ist.",
+            "Le contrat signé est joint en PDF pour vos archives. Le texte intégral et le relevé des signatures figurent aussi ci-dessous, si bien que cet e-mail constitue à lui seul un exemplaire complet."),
+        ["contract.executedInline"] = new(
+            "The full text and the signature record are below — keep this email as your copy.",
+            "Der vollständige Text und das Signaturprotokoll stehen unten – bewahren Sie diese E-Mail als Ihr Exemplar auf.",
+            "Le texte intégral et le relevé des signatures figurent ci-dessous – conservez cet e-mail comme votre exemplaire."),
+        ["contract.executedNote"] = new(
+            "Signed by both parties. The signature record below is the evidence: who signed and when, and the hash of the exact text above.",
+            "Von beiden Parteien unterschrieben. Das Signaturprotokoll unten ist der Nachweis: wer wann unterschrieben hat, und der Fingerabdruck (Hash) genau des obigen Textes.",
+            $"Signé par les deux parties. Le relevé des signatures ci-dessous en est la preuve{Nb}: qui a signé et quand, ainsi que l’empreinte (hash) du texte exact ci-dessus."),
 
         ["method.card"] = new("card", "Karte", "carte"),
         ["method.twint"] = new("TWINT", "TWINT", "TWINT"),
