@@ -46,7 +46,8 @@ public class OnboardingController : ControllerBase
 
     [HttpPut("settings")]
     [Requires(MemberPermissions.ManageSettings)]
-    [RequestSizeLimit(512 * 1024)]
+    // The welcome email in each language, each as large as one could be on its own.
+    [RequestSizeLimit(1024 * 1024)]
     public async Task<ActionResult<OnboardingSettingsDto>> SaveSettings([FromBody] SaveOnboardingSettingsRequest request, CancellationToken ct)
     {
         if (_currentUser.UserId is not { } userId || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();

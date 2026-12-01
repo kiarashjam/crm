@@ -10,13 +10,24 @@ import { authFetchJson, servesDemoData } from './apiClient';
 
 export type OnboardingLanguage = 'fr' | 'en';
 
+/** The welcome email in one language. Neither a subject nor HTML: none of its own, and the default language's is used. */
+export interface OnboardingEmail {
+  language: OnboardingLanguage;
+  subject?: string | null;
+  html?: string | null;
+}
+
 export interface OnboardingSettings {
   webhookUrl?: string | null;
   hasSecret: boolean;
   secretHint?: string | null;
   enabled: boolean;
+  /** The default language's welcome email (see `emails` for every language). */
   emailSubject?: string | null;
   emailHtml?: string | null;
+  /** The welcome email in each language it is written in. Absent from a server that predates languages. */
+  emails?: OnboardingEmail[];
+  /** The language a handoff starts in, and whose email a language without one of its own takes. */
   defaultLanguage: OnboardingLanguage;
   addToClubMembers: boolean;
   /** An address and a secret: handoffs can go. */
@@ -41,6 +52,9 @@ export interface OnboardingSettings {
 export interface SaveOnboardingSettings {
   webhookUrl?: string | null;
   enabled?: boolean;
+  /** The welcome email in every language; one left out, or blank, has none of its own. */
+  emails?: OnboardingEmail[];
+  /** The default language's, for a server that predates languages (one that knows them reads `emails`). */
   emailSubject?: string | null;
   emailHtml?: string | null;
   defaultLanguage?: OnboardingLanguage;
@@ -204,6 +218,36 @@ export async function getDealOnboarding(dealId: string): Promise<Onboarding[]> {
 export async function resendOnboarding(id: string): Promise<Onboarding> {
   if (servesDemoData()) throw new Error(DEMO_MESSAGE);
   return authFetchJson<Onboarding>(`/api/onboarding/${id}/resend`, { method: 'POST' });
+}
+
+/** The languages a welcome email can be written in, in the order the settings offer them. */
+export const ONBOARDING_LANGUAGES: readonly OnboardingLanguage[] = ['fr', 'en'];
+
+/** Whether something is written for a welcome email: a subject or HTML. */
+export function emailWritten(email?: { subject?: string | null; html?: string | null } | null): boolean {
+  return Boolean(email?.subject?.trim() || email?.html?.trim());
+}
+
+/**
+ * The workspace's welcome email in each language it is written in: `emails`, or, from a server
+ * that predates languages, its one email as the default language's.
+ */
+export function welcomeEmails(settings: OnboardingSettings | null | undefined): OnboardingEmail[] {
+  if (!settings) return [];
+  const emails = settings.emails
+    ?? [{ language: settings.defaultLanguage, subject: settings.emailSubject, html: settings.emailHtml }];
+  return emails.filter((e) => emailWritten(e));
+}
+
+/**
+ * The welcome email a handoff in `language` gets, as the server picks it: the one written in
+ * that language, else the default language's; null when neither is, and the portal sends its own design.
+ */
+export function welcomeEmailFor(
+  emails: OnboardingEmail[], language: OnboardingLanguage, defaultLanguage: OnboardingLanguage,
+): OnboardingEmail | null {
+  const written = emails.filter((e) => emailWritten(e));
+  return written.find((e) => e.language === language) ?? written.find((e) => e.language === defaultLanguage) ?? null;
 }
 
 /** "Pavillon 46 <hello@pavillon46.ch>", or the name alone when the portal uses its own address. */

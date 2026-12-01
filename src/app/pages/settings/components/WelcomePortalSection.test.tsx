@@ -22,8 +22,11 @@ vi.mock('@/app/hooks/queries/records', () => ({
 }));
 const api = vi.hoisted(() => ({
   emailHtml: null as string | null,
+  /** The welcome email in each language, as a server that knows languages sends it; null: one from before. */
+  emails: null as Array<{ language: string; subject?: string | null; html?: string | null }> | null,
   saved: [] as Array<Record<string, unknown>>,
   tests: [] as Array<Record<string, unknown>>,
+  previews: [] as Array<Record<string, unknown>>,
 }));
 vi.mock('@/app/lib/auth', async (original) => ({
   ...(await original<typeof import('@/app/lib/auth')>()),
@@ -35,6 +38,7 @@ vi.mock('@/app/api/onboarding', async (original) => ({
     webhookUrl: 'https://portal.example.ch/api/integrations/cadence/onboarding', hasSecret: true, secretHint: 'ab12', enabled: true,
     emailSubject: null, emailHtml: api.emailHtml, defaultLanguage: 'fr', addToClubMembers: true, configured: true,
     cadenceFields: ['firstName', 'lastName'], receiverFields: ['setPasswordUrl'],
+    ...(api.emails ? { emails: api.emails } : {}),
   }),
   saveOnboardingSettings: async (request: Record<string, unknown>) => {
     api.saved.push(request);
@@ -42,13 +46,17 @@ vi.mock('@/app/api/onboarding', async (original) => ({
       webhookUrl: request.webhookUrl, hasSecret: true, secretHint: 'ab12', enabled: request.enabled, emailSubject: request.emailSubject,
       emailHtml: request.emailHtml, defaultLanguage: request.defaultLanguage, addToClubMembers: request.addToClubMembers, configured: true,
       cadenceFields: ['firstName', 'lastName'], receiverFields: ['setPasswordUrl'],
+      ...(api.emails ? { emails: (request.emails as typeof api.emails ?? []).filter((e) => e.subject || e.html) } : {}),
     };
   },
   sendOnboardingTestEmail: async (request: Record<string, unknown>) => {
     api.tests.push(request);
     return { to: request.to, status: 'sent' };
   },
-  previewOnboarding: async () => ({ subject: 'Bienvenue', html: '<p>Hi</p>', usesReceiverDesign: true, unknown: [] }),
+  previewOnboarding: async (request: Record<string, unknown>) => {
+    api.previews.push(request);
+    return { subject: 'Bienvenue', html: '<p>Hi</p>', usesReceiverDesign: true, unknown: [] };
+  },
   testOnboardingPortal: async () => ({
     ok: true, statusCode: 200,
     callbackProblem: 'The portal reports back only to an https address on the internet, and this CRM\'s address is http://localhost:5160.',
@@ -60,8 +68,10 @@ const { buildSimpleHtml, simpleDefaults } = await import('@/app/components/onboa
 
 beforeEach(() => {
   api.emailHtml = null;
+  api.emails = null;
   api.saved = [];
   api.tests = [];
+  api.previews = [];
   vi.stubGlobal('confirm', vi.fn(() => true));
 });
 
@@ -191,5 +201,89 @@ describe('Welcome & portal settings', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
     await waitFor(() => expect(api.saved).toHaveLength(2));
     expect(api.saved[1]).toMatchObject({ bookingPageUrl: 'https://pavillon46.ch/rendez-vous' });
+  });
+  describe('in each language', () => {
+    const french = { language: 'fr', subject: 'Bienvenue, {{firstName}}', html: '<p>Bonjour</p>' };
+
+    it('shows which languages are written, and that one with none takes the default language\'s email', async () => {
+      api.emails = [french];
+      render(<MemoryRouter><WelcomePortalSection currentOrg={org({ isOwner: true, role: 0 })} /></MemoryRouter>);
+      const frenchTab = await screen.findByRole('tab', { name: /Français/ });
+      expect(frenchTab).toHaveAttribute('aria-selected', 'true');
+      expect(frenchTab).toHaveTextContent('Default');
+      expect(frenchTab).toHaveTextContent('Written');
+      const englishTab = screen.getByRole('tab', { name: /English/ });
+      expect(englishTab).toHaveTextContent('Uses French');
+
+      fireEvent.click(englishTab);
+      expect(englishTab).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByText(/English-speaking members get the French email/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Subject')).toHaveValue('');
+      // The preview shows what they get: the French email, filled in English.
+      await waitFor(() => expect(api.previews[api.previews.length - 1]).toMatchObject({ language: 'en', emailSubject: french.subject, emailHtml: french.html }));
+    });
+
+    it('keeps each language\'s email apart, and saves them all', async () => {
+      api.emails = [french];
+      render(<MemoryRouter><WelcomePortalSection currentOrg={org({ isOwner: true, role: 0 })} /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('tab', { name: /English/ }));
+      fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Welcome, {{firstName}}' } });
+      expect(screen.getByRole('tab', { name: /English/ })).toHaveTextContent('Written');
+      expect(screen.queryByText(/English-speaking members get the French email/)).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('tab', { name: /Français/ }));
+      expect(screen.getByLabelText('Subject')).toHaveValue('Bienvenue, {{firstName}}');
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(api.saved).toHaveLength(1));
+      expect(api.saved[0]?.emails).toEqual([
+        { language: 'fr', subject: 'Bienvenue, {{firstName}}', html: '<p>Bonjour</p>' },
+        { language: 'en', subject: 'Welcome, {{firstName}}', html: null },
+      ]);
+      // A server from before languages still gets the default language's email.
+      expect(api.saved[0]).toMatchObject({ emailSubject: 'Bienvenue, {{firstName}}', emailHtml: '<p>Bonjour</p>' });
+      expect(await screen.findByText('All changes saved')).toBeInTheDocument();
+    });
+
+    it('starts a language from the default language\'s email, and tests it in that language', async () => {
+      api.emails = [french];
+      render(<MemoryRouter><WelcomePortalSection currentOrg={org({ isOwner: true, role: 0 })} /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('tab', { name: /English/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Start from the French email' }));
+      expect(screen.getByLabelText('Subject')).toHaveValue('Bienvenue, {{firstName}}');
+      expect(screen.getByLabelText('HTML')).toHaveValue('<p>Bonjour</p>');
+      expect(screen.getByRole('tab', { name: /English/ })).toHaveTextContent('Written');
+
+      fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Welcome, {{firstName}}' } });
+      await screen.findByTitle('Email preview');
+      fireEvent.click(screen.getByRole('button', { name: /Send test email/ }));
+      await screen.findByText(/Sent to anna@example\.ch/);
+      expect(api.tests[0]).toMatchObject({ language: 'en', emailSubject: 'Welcome, {{firstName}}', emailHtml: '<p>Bonjour</p>' });
+    });
+
+    it('moves between the languages with the arrow keys', async () => {
+      render(<MemoryRouter><WelcomePortalSection currentOrg={org({ isOwner: true, role: 0 })} /></MemoryRouter>);
+      const frenchTab = await screen.findByRole('tab', { name: /Français/ });
+      // Nothing written anywhere: both languages get the portal's design.
+      expect(frenchTab).toHaveTextContent('Portal design');
+      fireEvent.keyDown(frenchTab, { key: 'ArrowRight' });
+      expect(screen.getByRole('tab', { name: /English/ })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'welcome-language-en');
+    });
+
+    it('lets someone who may not change them look at each language, and nothing more', async () => {
+      api.emails = [french];
+      render(<MemoryRouter><WelcomePortalSection currentOrg={org({ permissions: ['records.edit'] })} /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('tab', { name: /English/ }));
+      expect(screen.getByText(/English-speaking members get the French email/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Subject')).toBeDisabled();
+      await waitFor(() => expect(api.previews[api.previews.length - 1]).toMatchObject({ language: 'en', emailSubject: french.subject }));
+      expect(screen.queryByRole('button', { name: /Start from/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Save$/ })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('tab', { name: /Français/ }));
+      expect(screen.getByLabelText('Subject')).toHaveValue(french.subject);
+    });
   });
 });

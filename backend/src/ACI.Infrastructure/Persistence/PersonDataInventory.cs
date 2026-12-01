@@ -140,6 +140,7 @@ public static class PersonDataInventory
         [typeof(ForecastSnapshot)] = "Forecast totals per assignee (staff) and month.",
         [typeof(AutomationRule)] = "Settings: automation rules.",
         [typeof(OnboardingSettings)] = "Settings: the hand-over to the member portal.",
+        [typeof(OnboardingEmailVersion)] = "Settings: the welcome email in one language, wording with placeholders, about no one in particular.",
         [typeof(LeadNewsletter)] = "A newsletter to leads: its subject, filters and counts, written to everyone in it. Each email is an outbox message, handled with the person's.",
         [typeof(MemberPortalSettings)] = "Settings: whether members can sign in to the member portal.",
         [typeof(EmailImage)] = "Images used in the workspace's emails.",

@@ -1,4 +1,4 @@
-// Settings: the workspace's regional formats and its CSV exports.
+// Settings: the workspace's regional formats, its CSV exports, and the welcome email's languages.
 import type { Message } from '../../format';
 
 export const settings = {
@@ -26,4 +26,17 @@ export const settings = {
   'regional.locale.it-IT': 'Italian (Italy)',
   'regional.locale.en-GB': 'English (United Kingdom)',
   'regional.locale.en-US': 'English (United States)',
+  // Settings › Welcome & portal: the welcome email in each language.
+  'welcome.languages': 'Welcome email language',
+  'welcome.default': 'Default',
+  'welcome.written': 'Written',
+  'welcome.usesFr': 'Uses French',
+  'welcome.usesEn': 'Uses English',
+  'welcome.portalDesign': 'Portal design',
+  'welcome.fallbackFr': 'Nothing is written in English yet, so English-speaking members get the French email, shown here. Write a subject or an email to give them their own.',
+  'welcome.fallbackEn': 'Nothing is written in French yet, so French-speaking members get the English email, shown here. Write a subject or an email to give them their own.',
+  'welcome.startFromFr': 'Start from the French email',
+  'welcome.startFromEn': 'Start from the English email',
+  'welcome.startLanguageFr': 'New members are welcomed in French unless another language is chosen for them. Anyone whose language has no email of its own gets the French one.',
+  'welcome.startLanguageEn': 'New members are welcomed in English unless another language is chosen for them. Anyone whose language has no email of its own gets the English one.',
 } satisfies Record<string, Message>;
