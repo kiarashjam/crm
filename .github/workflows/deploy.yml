@@ -1,9 +1,11 @@
 # Deploy to production on every push to main (and on release / manual run).
 #
 # In order, each step only when the one before it passed:
-#   1. checks   - ci.yml: backend build and tests, frontend typecheck, lint, tests, build
-#   2. backend  - deploy-backend.yml, to the Azure Web App
-#   3. frontend - this file's build_and_deploy, to Azure Static Web Apps
+#   1. checks   - ci.yml: backend build and tests, frontend typecheck, lint, tests, build,
+#                 and the secret scan of the new commits
+#   2. approve  - waits for the production environment's required reviewers
+#   3. backend  - deploy-backend.yml, to the Azure Web App
+#   4. frontend - this file's build_and_deploy, to Azure Static Web Apps
 #
 # Before, this and the backend deploy each ran on the push by themselves, with no
 # test in front of either, and the frontend could go out before the API it calls.
@@ -35,8 +37,21 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
-  backend:
+  # The one gate in front of production: this job belongs to the GitHub environment
+  # "production", so it waits for that environment's required reviewers (Settings ›
+  # Environments › production). Nothing below runs until someone approves; with no
+  # reviewer set, it passes at once. DEPLOY.md, "Approvals".
+  approve:
+    name: Approve the production deploy
     needs: checks
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Approved
+        run: echo "Deploying ${{ github.sha }} to production."
+
+  backend:
+    needs: approve
     uses: ./.github/workflows/deploy-backend.yml
     secrets: inherit
 

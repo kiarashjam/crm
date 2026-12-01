@@ -20,10 +20,36 @@ Thumbs.db
 *.log
 npm-debug.log*
 
-# Env
+# Env and secrets: never in Git (guideline S1). Real values live in GitHub Actions secrets
+# and Azure app settings (DEPLOY.md, "Secrets and variables").
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.env
+secrets.json
+*.pem
+*.key
+*.p12
+*.cer
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+
+# Infrastructure state and database exports (they hold data, and sometimes passwords)
+*.tfstate
+*.tfstate.*
+.terraform/
+*.bacpac
+*.bak
+
+# Agents' worktrees and personal Claude Code settings (the shared ones are .claude/settings.json)
+.claude/worktrees/
+.claude/settings.local.json
+
+# Test output
+coverage/
+TestResults/
 
 # Vite
 website/.vite/

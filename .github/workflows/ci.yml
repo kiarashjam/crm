@@ -109,3 +109,36 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # No secret in a commit (guideline S3): gitleaks reads the commits this run brings in
+  # (a pull request's, or a push's) with its default rules and .gitleaks.toml, and fails
+  # on anything that looks like a key, token or password. The findings are redacted in
+  # the log. The same scan runs before each commit with pre-commit (.pre-commit-config.yaml).
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan the new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            RANGE="$BASE..$HEAD"
+          elif [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            RANGE="$BEFORE..$SHA"
+          else
+            RANGE="-1"
+          fi
+          echo "Scanning $RANGE"
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            git /repo --config /repo/.gitleaks.toml --log-opts="$RANGE" --redact --no-banner --verbose
