@@ -137,7 +137,7 @@ public class PersonDataOnSqlServerTests
                 ("Leads", "Name"), ("Contacts", "Name"), ("ClubMembers", "LastName"), ("ClubMembers", "Email"), ("ClubApplications", "Email"),
                 ("Activities", "Body"), ("OutboundMessages", "Body"), ("OutboundMessages", "[To]"), ("Notifications", "Message"),
                 ("ClubCharges", "MemberName"), ("ClubPayments", "MemberName"), ("ClubVisits", "MemberName"), ("ClubReservations", "MemberName"),
-                ("ClubEventRegistrations", "Name"), ("AuditEvents", "EntityLabel"), ("AuditEvents", "Summary"), ("EmailSuppressions", "Email"),
+                ("ClubEventRegistrations", "Name"), ("AuditEvents", "EntityLabel"), ("AuditEvents", "Summary"), ("AuditEvents", "Changes"), ("EmailSuppressions", "Email"),
                 ("ClubDocuments", "Payload"), ("AutomationRuns", "RecordName"), ("AutomationRuns", "Email"), ("AutomationRunSteps", "Summary"),
                 ("TaskItems", "Title"), ("TaskItems", "Description"),
             })

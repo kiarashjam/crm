@@ -278,7 +278,8 @@ public sealed partial class PersonDataService
             "Kept for the books, its money under their pseudonym; the link to them goes, and their names come out of its title and notes.");
         Add("Places on private events' guest lists", ErasureActions.Delete, d.PrivateEventGuests.Count);
         Add("Older club records kept read-only", ErasureActions.Anonymise, d.Documents.Count);
-        Add("Lines of the audit trail", ErasureActions.Anonymise, d.Audit.Count, "Their name is replaced by the pseudonym; who did what and when stays.");
+        Add("Lines of the audit trail", ErasureActions.Anonymise, d.Audit.Count,
+            "Their name is replaced by the pseudonym, and the values their records' edits kept (an old phone, a past address) are removed; who did what and when stays.");
         Add("Addresses", ErasureActions.Delete, s.Addresses.Count,
             "Put on the suppression list as a fingerprint, so nothing is emailed to them and an import does not bring them back without anyone noticing.");
         return lines;
@@ -754,6 +755,11 @@ public sealed partial class PersonDataService
                 : dealIds.Contains(id) ? $"Deal of {pseudonym}"
                 : Scrub(line.EntityLabel);
             line.Summary = Scrub(line.Summary) ?? "";
+            // The values their own records' edits kept are theirs, and most of them (an old
+            // phone, a past address) are no name a search would find: they go, and the summary
+            // still says which fields changed. Elsewhere (a lead they referred) only the
+            // mention of them is replaced.
+            line.Changes = line.EntityId is Guid own && personRecords.Contains(own) ? null : AuditChanges.Map(line.Changes, Scrub);
         }
 
         // Last, so everything above that pointed at them was let go first.

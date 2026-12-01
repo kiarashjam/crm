@@ -30,6 +30,17 @@ public class AuditEvent : Common.BaseEntity
 
     public string Summary { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The fields an edit changed, each with its value before and after, as JSON written by
+    /// <see cref="AuditChanges"/>. Null for a line that changed no field, and for a record whose
+    /// edits keep no values. A record's page shows them; the summary still reads without them.
+    /// </summary>
+    /// <remarks>
+    /// The values are about a person (an old phone, a past address), so they are taken off when
+    /// that person is erased and when the retention settings remove the names on older lines.
+    /// </remarks>
+    public string? Changes { get; set; }
+
     /// <summary>Null when the change had no signed-in user behind it (a worker, a public form).</summary>
     public Guid? ActorUserId { get; set; }
 
@@ -66,4 +77,64 @@ public static class AuditVocabulary
 
     /// <summary>The actor name for a change with no signed-in user behind it.</summary>
     public const string SystemActor = "System";
+}
+
+/// <summary>One field an edit changed: which one, and its value before and after, as a person reads them.</summary>
+/// <param name="Field">
+/// A stable key the client names in each language: the property in camelCase ("phone"), the
+/// record a link points at ("company", "owner"), or "pipeline.&lt;step&gt;" for a pipeline step.
+/// </param>
+/// <param name="From">Null when the field was empty before.</param>
+/// <param name="To">Null when the edit emptied it.</param>
+public sealed record AuditChange(string Field, string? From, string? To);
+
+/// <summary>Writes and reads <see cref="AuditEvent.Changes"/>.</summary>
+public static class AuditChanges
+{
+    /// <summary>
+    /// How long a value may be. A history line says what changed, not the whole of a long
+    /// description or note: that stays on the record, where its own rules keep it.
+    /// </summary>
+    public const int MaxValueLength = 120;
+
+    // Accented names stay as they are rather than as escape codes: the erasure finds a
+    // person's name in the column by plain text, and a name hidden behind escapes would stay behind.
+    private static readonly System.Text.Json.JsonSerializerOptions Options = new(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary>The changes as JSON, each value clipped; null when there are none.</summary>
+    public static string? Write(IEnumerable<AuditChange> changes)
+    {
+        var list = changes.Select(c => c with { From = Clip(c.From), To = Clip(c.To) }).ToList();
+        return list.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(list, Options);
+    }
+
+    /// <summary>The changes a line holds; none for a line without, or with something unreadable.</summary>
+    public static IReadOnlyList<AuditChange> Read(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return Array.Empty<AuditChange>();
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<AuditChange>>(json, Options)?
+                .Where(c => !string.IsNullOrEmpty(c.Field)).ToList() ?? new List<AuditChange>();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return Array.Empty<AuditChange>();
+        }
+    }
+
+    /// <summary>The same changes with every value passed through <paramref name="value"/>: how an erasure replaces a name.</summary>
+    public static string? Map(string? json, Func<string?, string?> value) =>
+        Write(Read(json).Select(c => c with { From = value(c.From), To = value(c.To) }));
+
+    private static string? Clip(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        var flat = text.ReplaceLineEndings(" ").Trim();
+        return flat.Length <= MaxValueLength ? flat : flat[..(MaxValueLength - 1)] + "…";
+    }
 }

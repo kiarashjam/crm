@@ -12,7 +12,15 @@ public record AuditEventDto(
     string Action,
     string Summary,
     string ActorName,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    IReadOnlyList<AuditChangeDto>? Changes = null);
+
+/// <summary>
+/// One field a line's edit changed, with its value before and after (null when empty). The
+/// field is a stable key the client names in each language: "phone", "owner", "status",
+/// "pipeline.contractStatus"…
+/// </summary>
+public record AuditChangeDto(string Field, string? From, string? To);
 
 /// <summary>
 /// A line the client records itself (the frontend's logAudit). Who and when are

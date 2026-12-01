@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using ACI.Application.Interfaces;
 using ACI.Domain.Entities;
@@ -21,11 +24,17 @@ namespace ACI.Infrastructure.Persistence;
 /// UpdatedAtUtc) never produces a line; otherwise the log would fill with a change
 /// every minute and bury the ones that matter.
 /// </para>
+/// <para>
+/// A lead's edits also keep each field's value before and after (<see cref="AuditEvent.Changes"/>),
+/// so its page can show who changed what from what to what. A field added to the lead's list
+/// below is recorded that way with nothing more to do; the client names it in each language.
+/// </para>
 /// </remarks>
 internal static partial class AuditTrail
 {
     /// <param name="Label">For a record whose name is not one property: a member's two names, a charge's JSON.</param>
-    private sealed record Spec(string EntityType, string Noun, string LabelProperty, string[] Fields, Func<EntityEntry, string?>? Label = null);
+    /// <param name="Values">Whether its edits keep each field's value before and after, not only the field's name.</param>
+    private sealed record Spec(string EntityType, string Noun, string LabelProperty, string[] Fields, Func<EntityEntry, string?>? Label = null, bool Values = false);
 
     private static readonly Dictionary<Type, Spec> Specs = new()
     {
@@ -38,7 +47,7 @@ internal static partial class AuditTrail
             nameof(Lead.Kind), nameof(Lead.EstablishmentType), nameof(Lead.AddressLine), nameof(Lead.PostalCode), nameof(Lead.City),
             nameof(Lead.Website), nameof(Lead.Seats), nameof(Lead.ContactPersonName), nameof(Lead.ContactPersonRole),
             nameof(Lead.ContactPersonEmail), nameof(Lead.ContactPersonPhone),
-        }),
+        }, Values: true),
         [typeof(Deal)] = new("deal", "Deal", nameof(Deal.Name), new[]
         {
             nameof(Deal.Name), nameof(Deal.Value), nameof(Deal.Currency), nameof(Deal.PipelineId), nameof(Deal.CompanyId),
@@ -77,9 +86,30 @@ internal static partial class AuditTrail
         [nameof(Lead.PipelineState)] = "pipeline progress",
         [nameof(Lead.LeadSourceId)] = "source",
         [nameof(Lead.ReferredByContactId)] = "referred by",
+        [nameof(Lead.LeadScore)] = "score",
         [nameof(Contact.DoNotContact)] = "do-not-contact",
         [nameof(Deal.ClosedReasonCategory)] = "close reason",
         [nameof(Deal.ClosedReason)] = "close reason",
+    };
+
+    /// <summary>
+    /// The key a change is kept under, where it is not the property in camelCase: a link is
+    /// named for what it points at, and the source kept twice (its text and its id) is one field.
+    /// </summary>
+    private static readonly Dictionary<string, string> ChangeKeys = new(StringComparer.Ordinal)
+    {
+        [nameof(Lead.CompanyId)] = "company",
+        [nameof(Lead.LeadSourceId)] = "source",
+        [nameof(Lead.QueueId)] = "queue",
+        [nameof(Lead.TerritoryId)] = "territory",
+        [nameof(Lead.ReferredByContactId)] = "referredBy",
+        [nameof(Lead.LeadScore)] = "score",
+    };
+
+    /// <summary>Fields that hold another record's id: a change shows that record's name, not its id.</summary>
+    private static readonly HashSet<string> LinkFields = new(StringComparer.Ordinal)
+    {
+        nameof(Lead.CompanyId), nameof(Lead.LeadSourceId), nameof(Lead.QueueId), nameof(Lead.TerritoryId), nameof(Lead.ReferredByContactId),
     };
 
     /// <summary>Names the summaries need, fetched in one query per kind.</summary>
@@ -91,9 +121,12 @@ internal static partial class AuditTrail
         public HashSet<Guid> ChargeIds { get; } = new();
         public HashSet<Guid> CardIds { get; } = new();
         public HashSet<Guid> TabIds { get; } = new();
+        /// <summary>The records a change's links point at, by the field that holds the link.</summary>
+        public Dictionary<string, HashSet<Guid>> LinkIds { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, string> Users { get; set; } = new();
         public Dictionary<Guid, string> Stages { get; set; } = new();
         public Dictionary<Guid, string> Statuses { get; set; } = new();
+        public Dictionary<Guid, string> LinkNames { get; } = new();
         public Dictionary<Guid, ChargeFacts> Charges { get; } = new();
         public Dictionary<Guid, CardFacts> Cards { get; } = new();
         public Dictionary<Guid, TabFacts> Tabs { get; } = new();
@@ -104,13 +137,18 @@ internal static partial class AuditTrail
         public string? User(Guid? id) => id is { } g && Users.TryGetValue(g, out var n) ? n : null;
         public string? Stage(Guid? id) => id is { } g && Stages.TryGetValue(g, out var n) ? n : null;
         public string? Status(Guid? id) => id is { } g && Statuses.TryGetValue(g, out var n) ? n : null;
+        public string? Link(Guid? id) => id is { } g && LinkNames.TryGetValue(g, out var n) ? n : null;
     }
 
     /// <summary>An event whose summary may need names resolved first.</summary>
     /// <param name="EntityId">The record the line is about, when it is not the row saved: a void's original, an allocation's charge.</param>
     /// <param name="Label">That record's label, when it is not the row saved's.</param>
+    /// <param name="Changes">The fields changed with their values before and after, for a record that keeps them.</param>
     private sealed record Pending(EntityEntry Entry, Spec Spec, string Action, Func<Lookups, string> Summary,
-        Guid? EntityId = null, Func<Lookups, string?>? Label = null);
+        Guid? EntityId = null, Func<Lookups, string?>? Label = null, Func<Lookups, IEnumerable<AuditChange>>? Changes = null);
+
+    /// <summary>A linked record's name, for a change that points at it.</summary>
+    private sealed record NameRow(Guid Id, string Name);
 
     public static async Task<IReadOnlyList<AuditEvent>> CaptureAsync(AppDbContext db, ICurrentUserService? currentUser, CancellationToken ct)
     {
@@ -125,6 +163,9 @@ internal static partial class AuditTrail
         if (lookups.StatusIds.Count > 0)
             lookups.Statuses = await db.LeadStatuses.AsNoTracking().Where(s => lookups.StatusIds.Contains(s.Id))
                 .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+        foreach (var query in LinkNameQueries(db, lookups))
+            foreach (var row in await query.ToListAsync(ct))
+                lookups.LinkNames[row.Id] = row.Name;
         await FillLedgerAsync(db, lookups, ct);
         return Build(pending, lookups, currentUser);
     }
@@ -139,6 +180,9 @@ internal static partial class AuditTrail
             lookups.Stages = db.DealStages.AsNoTracking().Where(s => lookups.StageIds.Contains(s.Id)).ToDictionary(s => s.Id, s => s.Name);
         if (lookups.StatusIds.Count > 0)
             lookups.Statuses = db.LeadStatuses.AsNoTracking().Where(s => lookups.StatusIds.Contains(s.Id)).ToDictionary(s => s.Id, s => s.Name);
+        foreach (var query in LinkNameQueries(db, lookups))
+            foreach (var row in query.ToList())
+                lookups.LinkNames[row.Id] = row.Name;
         FillLedger(db, lookups);
         return Build(pending, lookups, currentUser);
     }
@@ -172,6 +216,7 @@ internal static partial class AuditTrail
 
         if (pending.Count > 0 && currentUser?.UserId is { } actorId && string.IsNullOrWhiteSpace(currentUser.UserName))
             lookups.UserIds.Add(actorId);
+        NameLinksInThisSave(db, lookups);
         return (pending, lookups);
     }
 
@@ -194,13 +239,15 @@ internal static partial class AuditTrail
                 if (changed.Contains(nameof(Lead.Status)))
                 {
                     var (from, to) = (Text(Was(nameof(Lead.Status))), Text(Now(nameof(Lead.Status))));
-                    pending.Add(new(entry, spec, "status_changed", _ => Moved("Status", from, to)));
+                    pending.Add(new(entry, spec, "status_changed", _ => Moved("Status", from, to),
+                        Changes: _ => new[] { new AuditChange("status", from, to) }));
                 }
                 else if (changed.Contains(nameof(Lead.LeadStatusId)))
                 {
                     var (from, to) = (Was(nameof(Lead.LeadStatusId)) as Guid?, Now(nameof(Lead.LeadStatusId)) as Guid?);
                     Track(lookups.StatusIds, from, to);
-                    pending.Add(new(entry, spec, "status_changed", l => Moved("Status", l.Status(from), l.Status(to))));
+                    pending.Add(new(entry, spec, "status_changed", l => Moved("Status", l.Status(from), l.Status(to)),
+                        Changes: l => new[] { new AuditChange("status", l.Status(from), l.Status(to)) }));
                 }
                 AddAssigned(entry, spec, changed, nameof(Lead.AssignedToUserId), pending, lookups);
                 break;
@@ -261,17 +308,142 @@ internal static partial class AuditTrail
                 break;
         }
 
-        var edited = spec.Fields.Where(changed.Contains).Select(FieldName).Distinct().ToList();
+        var fields = spec.Fields.Where(changed.Contains).ToList();
+        // A score a person typed is an edit; the one lead scoring rewrites on its own is bookkeeping.
+        if (entry.Entity is Lead && changed.Contains(nameof(Lead.LeadScore)) && Now(nameof(Lead.ScoreIsManual)) is true)
+            fields.Add(nameof(Lead.LeadScore));
+        var edited = fields.Select(FieldName).Distinct().ToList();
         if (edited.Count > 0)
-            pending.Add(new(entry, spec, "updated", _ => $"Updated {JoinList(edited)}"));
+            pending.Add(new(entry, spec, "updated", _ => $"Updated {JoinList(edited)}",
+                Changes: spec.Values ? FieldChanges(entry, fields, lookups) : null));
+    }
+
+    /// <summary>
+    /// Each field's value before and after, read now (the line is built after the lookups), with
+    /// a link's id as the name of what it points at and a pipeline as the steps that moved.
+    /// </summary>
+    private static Func<Lookups, IEnumerable<AuditChange>> FieldChanges(EntityEntry entry, List<string> fields, Lookups lookups)
+    {
+        var changes = new List<Func<Lookups, IEnumerable<AuditChange>>>();
+        foreach (var field in fields)
+        {
+            // Picking a source sets its text and its id together: one change, in the words shown.
+            if (field == nameof(Lead.LeadSourceId) && fields.Contains(nameof(Lead.Source))) continue;
+            var (was, now) = (entry.Property(field).OriginalValue, entry.Property(field).CurrentValue);
+            var key = ChangeKey(field);
+            if (field == nameof(Lead.PipelineState))
+            {
+                var steps = PipelineSteps(was as string, now as string);
+                changes.Add(_ => steps);
+            }
+            else if (LinkFields.Contains(field))
+            {
+                var (from, to) = (was as Guid?, now as Guid?);
+                if (!lookups.LinkIds.TryGetValue(field, out var ids)) lookups.LinkIds[field] = ids = new HashSet<Guid>();
+                Track(ids, from, to);
+                changes.Add(l => new[] { new AuditChange(key, l.Link(from), l.Link(to)) });
+            }
+            else
+            {
+                var change = new AuditChange(key, Value(was), Value(now));
+                changes.Add(_ => new[] { change });
+            }
+        }
+        return l => changes.SelectMany(c => c(l));
+    }
+
+    private static string ChangeKey(string property) =>
+        ChangeKeys.TryGetValue(property, out var key) ? key : JsonNamingPolicy.CamelCase.ConvertName(property);
+
+    /// <summary>
+    /// The steps of a lead's pipeline that differ, one change each ("pipeline.contractStatus"),
+    /// with the values as stored: codes the client words as the pipeline itself does.
+    /// </summary>
+    private static List<AuditChange> PipelineSteps(string? was, string? now)
+    {
+        var (before, after) = (PipelineFields(was), PipelineFields(now));
+        return after.Keys.Concat(before.Keys).Distinct(StringComparer.Ordinal)
+            .Select(step => (Step: step, From: before.GetValueOrDefault(step), To: after.GetValueOrDefault(step)))
+            .Where(x => x.From != x.To)
+            .Select(x => new AuditChange($"pipeline.{x.Step}", x.From, x.To))
+            .ToList();
+    }
+
+    private static Dictionary<string, string?> PipelineFields(string? json)
+    {
+        var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(json)) return fields;
+        try
+        {
+            // Through UTF-8 with replacement, as LeadStatusDerivation reads it: a JavaScript
+            // string can hold half of a surrogate pair.
+            using var doc = JsonDocument.Parse(Encoding.UTF8.GetBytes(json));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return fields;
+            foreach (var step in doc.RootElement.EnumerateObject())
+                fields[step.Name] = step.Value.ValueKind switch
+                {
+                    JsonValueKind.Null or JsonValueKind.Undefined => null,
+                    JsonValueKind.String => step.Value.GetString() is { Length: > 0 } text ? text : null,
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    _ => step.Value.GetRawText(),
+                };
+        }
+        catch (JsonException)
+        {
+            // Not a pipeline the client could read either; it counts as empty, as it does there.
+        }
+        return fields;
+    }
+
+    /// <summary>A link's record added in this same save (an establishment's own company) is not in the database yet.</summary>
+    private static void NameLinksInThisSave(AppDbContext db, Lookups lookups)
+    {
+        var wanted = lookups.LinkIds.Values.SelectMany(ids => ids).ToHashSet();
+        if (wanted.Count == 0) return;
+        foreach (var entry in db.ChangeTracker.Entries())
+        {
+            if (entry.Metadata.FindProperty("Id") == null || entry.Metadata.FindProperty("Name") == null) continue;
+            if (entry.Property("Id").CurrentValue is Guid id && wanted.Contains(id) && entry.Property("Name").CurrentValue is string { Length: > 0 } name)
+                lookups.LinkNames[id] = name;
+        }
+    }
+
+    /// <summary>
+    /// The names of the records the changes' links point at. The ids are the saved record's own,
+    /// so the workspace filters are not needed to keep them in the workspace, and an archived
+    /// referrer still reads by name.
+    /// </summary>
+    private static List<IQueryable<NameRow>> LinkNameQueries(AppDbContext db, Lookups lookups)
+    {
+        var queries = new List<IQueryable<NameRow>>();
+        foreach (var (field, all) in lookups.LinkIds)
+        {
+            var ids = all.Where(id => !lookups.LinkNames.ContainsKey(id)).ToList();
+            if (ids.Count == 0) continue;
+            IQueryable<NameRow>? query = field switch
+            {
+                nameof(Lead.CompanyId) => db.Companies.IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new NameRow(x.Id, x.Name)),
+                nameof(Lead.LeadSourceId) => db.LeadSources.IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new NameRow(x.Id, x.Name)),
+                nameof(Lead.QueueId) => db.LeadQueues.IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new NameRow(x.Id, x.Name)),
+                nameof(Lead.TerritoryId) => db.LeadTerritories.IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new NameRow(x.Id, x.Name)),
+                nameof(Lead.ReferredByContactId) => db.Contacts.IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new NameRow(x.Id, x.Name)),
+                _ => null,
+            };
+            if (query != null) queries.Add(query);
+        }
+        return queries;
     }
 
     private static void AddAssigned(EntityEntry entry, Spec spec, HashSet<string> changed, string property, List<Pending> pending, Lookups lookups)
     {
         if (!changed.Contains(property)) return;
-        var to = entry.Property(property).CurrentValue as Guid?;
+        var (from, to) = (entry.Property(property).OriginalValue as Guid?, entry.Property(property).CurrentValue as Guid?);
         if (to is { } id) lookups.UserIds.Add(id);
-        pending.Add(new(entry, spec, "assigned", l => to == null ? "Unassigned" : $"Assigned to {l.User(to) ?? "a teammate"}"));
+        if (spec.Values && from is { } before) lookups.UserIds.Add(before);
+        string? Name(Lookups l, Guid? user) => user == null ? null : l.User(user) ?? "a teammate";
+        pending.Add(new(entry, spec, "assigned", l => to == null ? "Unassigned" : $"Assigned to {Name(l, to)}",
+            Changes: spec.Values ? l => new[] { new AuditChange("owner", Name(l, from), Name(l, to)) } : null));
     }
 
     private static List<AuditEvent> Build(List<Pending> pending, Lookups lookups, ICurrentUserService? currentUser)
@@ -297,6 +469,7 @@ internal static partial class AuditTrail
                 : Text(p.Entry.Property(p.Spec.LabelProperty).CurrentValue), 200),
             Action = p.Action,
             Summary = Truncate(p.Summary(lookups), 500) ?? string.Empty,
+            Changes = p.Changes is { } changes ? AuditChanges.Write(changes(lookups)) : null,
             ActorUserId = actorId,
             ActorName = Truncate(actorName, 200) ?? AuditVocabulary.SystemActor,
             CreatedAtUtc = now.AddTicks(i),
@@ -317,6 +490,17 @@ internal static partial class AuditTrail
         if (a is { } x) ids.Add(x);
         if (b is { } y) ids.Add(y);
     }
+
+    /// <summary>A field's value as a change keeps it: text as typed, numbers and dates as the client reads them back.</summary>
+    private static string? Value(object? value) => value switch
+    {
+        null => null,
+        string s => s.Length == 0 ? null : s,
+        bool b => b ? "true" : "false",
+        DateTime d => d.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString(),
+    };
 
     private static string? Text(object? value) => value switch
     {
