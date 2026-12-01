@@ -31,7 +31,7 @@ internal static partial class AuditTrail
     {
         [typeof(Lead)] = new("lead", "Lead", nameof(Lead.Name), new[]
         {
-            nameof(Lead.Name), nameof(Lead.Email), nameof(Lead.Phone), nameof(Lead.CompanyId), nameof(Lead.Source),
+            nameof(Lead.Name), nameof(Lead.Email), nameof(Lead.Phone), nameof(Lead.Language), nameof(Lead.CompanyId), nameof(Lead.Source),
             nameof(Lead.LeadSourceId), nameof(Lead.Description), nameof(Lead.LifecycleStage), nameof(Lead.PipelineState),
             nameof(Lead.JobTitle), nameof(Lead.Country), nameof(Lead.Industry), nameof(Lead.CompanySize),
             nameof(Lead.QueueId), nameof(Lead.TerritoryId), nameof(Lead.ReferredByContactId),
