@@ -36,6 +36,15 @@ public record WebhookLeadRequest
     public string? Phone { get; init; }
 
     /// <summary>
+    /// The language the person signed up in ("language": "fr" or "en"; "de" too), optional:
+    /// what Cadence writes to them in. A value that is not one of Cadence's languages is
+    /// ignored, and the lead follows the workspace's. An open lead with this email takes it
+    /// only when it has none yet: one set by the team stays.
+    /// </summary>
+    [StringLength(8)]
+    public string? Language { get; init; }
+
+    /// <summary>
     /// Company name - will create company if provided (optional).
     /// </summary>
     [StringLength(200, ErrorMessage = "Company name cannot exceed 200 characters")]

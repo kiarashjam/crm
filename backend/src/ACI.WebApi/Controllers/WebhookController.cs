@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using ACI.Application;
 using ACI.Application.Common;
+using ACI.Application.Common.I18n;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
@@ -213,12 +214,17 @@ public class WebhookController : ControllerBase
         var existingId = establishment
             ? await _leadOps.AttachEstablishmentInquiryAsync(organization.Id, organization.OwnerUserId, request.Name.Trim(), request.City, email, source, summary, ct)
             : await _leadOps.AttachInquiryAsync(organization.Id, organization.OwnerUserId, email, source, summary, ct);
-        if (existingId is Guid openLead && referrer is Guid referredBy)
+        // One of Cadence's languages, or nothing: an unknown one leaves the workspace's.
+        var language = AppLanguages.Normalise(request.Language);
+        if (existingId is Guid openLead && (referrer != null || language != null))
         {
-            // An open lead keeps the referrer it has; one with none takes this one.
             var open = await _leadService.GetByIdAsync(openLead, organization.OwnerUserId, organization.Id, ct);
-            if (open.IsSuccess && open.Value.ReferredByContactId == null)
+            // An open lead keeps the referrer it has; one with none takes this one.
+            if (referrer is Guid referredBy && open.IsSuccess && open.Value.ReferredByContactId == null)
                 await _leadService.SetReferralAsync(openLead, organization.OwnerUserId, organization.Id, referredBy, ct);
+            // And the language the team set, or an earlier sign-up gave it; one with none takes this one.
+            if (language != null && open.IsSuccess && open.Value.Language == null)
+                await _leadService.UpdateAsync(openLead, organization.OwnerUserId, organization.Id, new UpdateLeadRequest { Language = language }, ct);
         }
         if (existingId != null)
             return Ok(new { id = existingId, duplicate = true, message = establishment
@@ -242,6 +248,7 @@ public class WebhookController : ControllerBase
             Name = request.Name.Trim(),
             Email = email,
             Phone = request.Phone?.Trim(),
+            Language = language,
             CompanyId = companyId,
             Source = source,
             Status = "New",

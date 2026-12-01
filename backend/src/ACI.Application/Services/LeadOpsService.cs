@@ -364,6 +364,8 @@ public sealed class LeadOpsService : ILeadOpsService
                 ContactPersonEmail = request.Email.Trim(),
                 ContactPersonPhone = request.Phone?.Trim(),
                 ContactPersonRole = string.IsNullOrWhiteSpace(request.JobTitle) ? null : Clip(request.JobTitle.Trim(), 100),
+                // The language the form was filled in, when the page said: what Cadence writes to them in.
+                Language = AppLanguages.Normalise(request.Language),
                 AllowDuplicate = true,
             };
         }
@@ -379,6 +381,7 @@ public sealed class LeadOpsService : ILeadOpsService
                 Name = request.Name.Trim(),
                 Email = request.Email.Trim(),
                 Phone = request.Phone?.Trim(),
+                Language = AppLanguages.Normalise(request.Language),
                 Status = "New",
                 Source = source,
                 JobTitle = request.JobTitle?.Trim(),
