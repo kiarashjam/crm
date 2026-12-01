@@ -4,10 +4,12 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import {
-  CalendarDays, ChevronDown, Inbox, Loader2, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Tag, TriangleAlert,
+  CalendarDays, ChevronDown, Inbox, Languages, Loader2, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles, Tag, TriangleAlert,
   UserMinus, UserRound, UserX, Users,
 } from 'lucide-react';
-import type { NewsletterAudience } from '@/app/api/leadNewsletter';
+import type { NewsletterAudience, NewsletterLanguage } from '@/app/api/leadNewsletter';
+import { useT } from '@/app/i18n';
+import { LANGUAGE_NAMES } from '@/app/i18n/languages';
 import { DateInput } from '@/app/components/DateInput';
 import { Button } from '@/app/components/ui/button';
 import { Label } from '@/app/components/ui/label';
@@ -37,11 +39,16 @@ function toggle(list: string[], item: string): string[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 }
 
+const LETTER_LANGUAGES: NewsletterLanguage[] = ['fr', 'en'];
+
 export function AudienceStep({
-  filters, onChange, statuses, sources, members, currentUserId, audience, counting, error, onRetry,
+  filters, onChange, statuses, sources, members, currentUserId, audience, counting, error, onRetry, language, onLanguage,
 }: {
   filters: AudienceFilters;
   onChange: (next: AudienceFilters) => void;
+  /** The letter's language, which the "only people who read it" choice follows. */
+  language: NewsletterLanguage;
+  onLanguage: (next: NewsletterLanguage) => void;
   statuses: string[];
   sources: string[];
   members: NewsletterMember[];
@@ -60,10 +67,43 @@ export function AudienceStep({
   const extra = moreFilterCount(filters);
   const me = currentUserId ? members.find((m) => m.userId === currentUserId) : undefined;
   const others = members.filter((m) => m.userId !== currentUserId);
+  const { t } = useT();
+  const otherLanguage = audience?.otherLanguage ?? 0;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)]">
       <div className="min-w-0 space-y-5">
+        {/* One letter, one language: the French one to French readers, the English one to the rest. */}
+        <section aria-labelledby={`${ids}-language`} className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 dark:border-sky-500/30 dark:bg-sky-500/10">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <Switch
+                id={`${ids}-same-language`}
+                checked={filters.sameLanguage}
+                onCheckedChange={(sameLanguage) => set({ sameLanguage })}
+                aria-describedby={`${ids}-language-hint`}
+              />
+              <Label id={`${ids}-language`} htmlFor={`${ids}-same-language`} className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">
+                <Languages className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-300" aria-hidden />
+                {t(language === 'fr' ? 'leadLanguage.onlyFr' : 'leadLanguage.onlyEn')}
+              </Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-500 dark:text-slate-400" aria-hidden>{t('leadLanguage.letterIn')}</span>
+              <Segmented
+                label={t('leadLanguage.letterIn')}
+                value={language}
+                options={LETTER_LANGUAGES.map((id) => ({ id, label: LANGUAGE_NAMES[id] }))}
+                onChange={onLanguage}
+              />
+            </div>
+          </div>
+          <p id={`${ids}-language-hint`} className="mt-2 text-xs text-slate-600 dark:text-slate-300">{t('leadLanguage.onlyHint')}</p>
+          {filters.sameLanguage && otherLanguage > 0 && on.length > 0 && (
+            <p className="mt-1.5 text-xs font-medium text-sky-800 dark:text-sky-200">{t('leadLanguage.otherLanguage', { count: otherLanguage })}</p>
+          )}
+        </section>
+
         <FilterGroup
           icon={Tag}
           title="Status"
@@ -259,10 +299,11 @@ export function AudienceStep({
                 <ul aria-label="Why they are left out" className="flex flex-wrap gap-1.5 px-3 py-2.5">
                   {leftOutCounts(audience).map(({ reason, count }) => {
                     const info = reasonInfo(reason);
+                    const label = info.key ? t(info.key) : info.label;
                     return (
                       <li key={reason} className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 dark:bg-white/5 dark:text-slate-200">
                         <info.icon className="h-3.5 w-3.5 text-slate-500" aria-hidden />
-                        {info.label}
+                        {label}
                         <span className="tabular-nums text-slate-500 dark:text-slate-400">{count.toLocaleString()}</span>
                       </li>
                     );

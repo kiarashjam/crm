@@ -101,7 +101,9 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
   const site = siteOf(setup?.bookingPageUrl);
   const letterHtml = useMemo(() => buildLetterHtml(letter, language, site), [letter, language, site]);
   const emailHtml = mode === 'letter' ? letterHtml : ownHtml;
-  const request = useMemo(() => toAudienceRequest(filters, statuses), [filters, statuses]);
+  // Who reads the letter's language, when "only people who read it" is on: switching the letter's
+  // language counts again.
+  const request = useMemo(() => toAudienceRequest(filters, statuses, language), [filters, statuses, language]);
   const requestKey = JSON.stringify(request);
   const noStatus = chosenStatuses(filters, statuses).length === 0;
   const done = phase === 'done';
@@ -350,6 +352,8 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
               counting={counting}
               error={audienceError}
               onRetry={() => setRecount((n) => n + 1)}
+              language={language}
+              onLanguage={(next) => { languageChosen.current = true; switchLanguage(next); }}
             />
           )}
           {step === 1 && (
