@@ -15,5 +15,6 @@ export const leadLanguage = {
   'leadLanguage.letterIn': 'Letter in',
   'leadLanguage.otherLanguage': { one: '{count} lead reads another language', other: '{count} leads read another language' },
   'leadLanguage.welcomeDefault': 'Leads with no communication language of their own are written to in it too.',
+  'leadLanguage.webhookField': 'The language they signed up in: "fr", "en" or "de". Cadence writes to them in it; any other value is ignored.',
   'leadLanguage.reasonOtherLanguage': 'Reads another language',
 } satisfies Record<string, Message>;

@@ -14,5 +14,6 @@ export const leadLanguage: Translation<typeof en> = {
   'leadLanguage.letterIn': 'Brief auf',
   'leadLanguage.otherLanguage': { one: '{count} Lead liest eine andere Sprache', other: '{count} Leads lesen eine andere Sprache' },
   'leadLanguage.welcomeDefault': 'Leads ohne eigene Kommunikationssprache erhalten ihre E-Mails ebenfalls in dieser Sprache.',
+  'leadLanguage.webhookField': 'Die Sprache, in der sich die Person angemeldet hat: «fr», «en» oder «de». Cadence schreibt ihr in dieser Sprache; jeder andere Wert wird ignoriert.',
   'leadLanguage.reasonOtherLanguage': 'Liest eine andere Sprache',
 };
