@@ -82,6 +82,23 @@ describe('the date field', () => {
     expect(onChange).toHaveBeenLastCalledWith('2027-12-31');
   });
 
+  it('offers a calendar in the region’s language, and writes the day picked the Swiss way', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<Field initial="2026-12-31" onChange={onChange} />);
+
+    await user.click(screen.getByRole('button', { name: 'Pick a date' }));
+    // It opens on the saved day's month, weeks starting on Monday, its buttons named in German.
+    expect(await screen.findByText('Dezember 2026')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Zum nächsten Monat' })).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader', { hidden: true })[0]).toHaveTextContent('Mo');
+    expect(screen.getByRole('button', { name: 'Donnerstag, 31. Dezember 2026, ausgewählt' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Dienstag, 15. Dezember 2026' }));
+    expect(onChange).toHaveBeenLastCalledWith('2026-12-15');
+    expect(screen.getByLabelText('Due date')).toHaveValue('15.12.2026');
+  });
+
   it('says so when what was typed is not a day, and keeps it to be corrected', async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
