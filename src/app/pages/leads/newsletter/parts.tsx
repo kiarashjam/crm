@@ -7,6 +7,7 @@ import { InitialsAvatar } from '@/app/components/views';
 import { previewDocument } from '@/app/components/onboarding/EmailPreviewFrame';
 import { cn } from '@/app/components/ui/utils';
 import type { NewsletterPerson } from '@/app/api/leadNewsletter';
+import { useT } from '@/app/i18n';
 import { reasonInfo, statusColors } from './audience';
 
 export interface StepInfo {
@@ -112,7 +113,9 @@ export function ToggleChip({ pressed, onClick, children, dot, icon: Icon, classN
 
 /** One person: their initials, name and email, and their status or why they are left out. */
 export function PersonRow({ person, leftOut = false }: { person: NewsletterPerson; leftOut?: boolean }) {
-  const reason = leftOut ? reasonInfo(person.reason) : null;
+  const { t } = useT();
+  const info = leftOut ? reasonInfo(person.reason) : null;
+  const reason = info ? { ...info, label: info.key ? t(info.key) : info.label } : null;
   const colors = statusColors(person.status);
   return (
     <li className="flex items-center gap-3 px-3 py-2">

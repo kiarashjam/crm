@@ -28,6 +28,21 @@ public sealed class LeadOpsRepository : ILeadOpsRepository
             && (organizationId == null ? l.OrganizationId == null && l.UserId == userId : l.OrganizationId == organizationId), ct);
     }
 
+    public async Task<(Lead? ConvertedLead, ClubMember? Member)> FindKnownByEmailAsync(Guid organizationId, string email, CancellationToken ct = default)
+    {
+        var normalized = email.Trim().ToLowerInvariant();
+        if (normalized.Length == 0) return (null, null);
+        var lead = await _db.Leads
+            .Where(l => l.OrganizationId == organizationId && l.IsConverted && l.Email.ToLower() == normalized)
+            .OrderByDescending(l => l.ConvertedAtUtc ?? l.CreatedAtUtc)
+            .FirstOrDefaultAsync(ct);
+        var member = await _db.ClubMembers
+            .Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null && m.Email.ToLower() == normalized)
+            .OrderByDescending(m => m.JoinedAtUtc)
+            .FirstOrDefaultAsync(ct);
+        return (lead, member);
+    }
+
     public Task<Lead?> FindOpenEstablishmentAsync(Guid userId, Guid? organizationId, string name, string city, Guid? exceptId, CancellationToken ct = default)
     {
         var n = name.Trim().ToLowerInvariant();

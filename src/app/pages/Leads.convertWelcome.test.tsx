@@ -115,6 +115,20 @@ describe('welcoming a lead as they are converted', () => {
     await waitFor(() => expect(onboarding.startOnboarding).toHaveBeenCalledWith('d1', expect.objectContaining({ leadId: 'l1', welcomeMessage: 'Welcome to the club!' })));
   });
 
+  it("is written in the lead's own language, not the workspace's", async () => {
+    // The workspace welcomes in English; Jean reads French.
+    const french: Lead = { ...person, language: 'fr' };
+    api.getLeads.mockResolvedValue([french, noEmail]);
+    api.getLeadsPaged.mockResolvedValue({ items: [french, noEmail], totalCount: 2, page: 1, pageSize: 25 });
+    api.getLeadById.mockImplementation(async (id: string) => (id === 'l2' ? noEmail : french));
+    const welcome = await openConversion();
+    await waitFor(() => expect(welcome).toHaveAttribute('aria-pressed', 'true'));
+
+    fireEvent.click(screen.getByRole('button', { name: /preview welcome & convert/i }));
+    await waitFor(() => expect(onboarding.previewOnboarding).toHaveBeenCalled());
+    expect(onboarding.previewOnboarding.mock.calls[0]?.[0]).toMatchObject({ email: 'jean@example.ch', language: 'fr' });
+  });
+
   it('can be taken off again, leaving the deal', async () => {
     const welcome = await openConversion();
     await waitFor(() => expect(welcome).toHaveAttribute('aria-pressed', 'true'));

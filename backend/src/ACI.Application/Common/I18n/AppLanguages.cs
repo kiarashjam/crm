@@ -50,6 +50,19 @@ public static class AppLanguages
     public static string ForMember(string? preferred) => Normalise(preferred) ?? English;
 
     /// <summary>
+    /// The language Cadence writes to a lead in: the one set on the lead, else the workspace's
+    /// own (the language its welcome starts in, Settings › Welcome & portal), else French.
+    /// </summary>
+    /// <remarks>
+    /// Not the workspace's locale, for the reason given on <see cref="ForMember"/>: most
+    /// workspaces still carry the de-CH they were created with. The welcome's language is the
+    /// one the team chose for the people it signs up, and is French until someone changes it,
+    /// as the welcome and the meeting invitation already are.
+    /// </remarks>
+    public static string ForLead(string? preferred, string? workspaceDefault) =>
+        Normalise(preferred) ?? Normalise(workspaceDefault) ?? French;
+
+    /// <summary>
     /// The culture dates are written in for a language and a workspace: the language with the
     /// workspace's region, so month names are the reader's and the order is the region's
     /// ("fr" in a de-CH workspace writes fr-CH).

@@ -7,6 +7,12 @@ public interface ILeadOpsRepository
     /// <summary>An open lead with this email in the workspace: the organization's, or with none, the user's own.</summary>
     Task<Lead?> FindOpenByEmailAsync(Guid userId, Guid? organizationId, string email, Guid? exceptId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Who the workspace already has with this email, not as an open lead: its club member (the
+    /// latest, whatever their status, not erased), and its latest converted lead. Either may be null.
+    /// </summary>
+    Task<(Lead? ConvertedLead, ClubMember? Member)> FindKnownByEmailAsync(Guid organizationId, string email, CancellationToken ct = default);
+
     /// <summary>An open establishment lead with this name in this city, in the workspace.</summary>
     Task<Lead?> FindOpenEstablishmentAsync(Guid userId, Guid? organizationId, string name, string city, Guid? exceptId, CancellationToken ct = default);
     /// <summary>A company with this domain in the workspace: the organization's, or with none, the user's own.</summary>

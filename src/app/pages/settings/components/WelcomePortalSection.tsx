@@ -27,6 +27,8 @@ import {
 } from '@/app/components/onboarding';
 import { getCurrentUser } from '@/app/lib/auth';
 import { EmailImageTools } from '@/app/components/onboarding/EmailImageTools';
+import { useT } from '@/app/i18n';
+import { forgetWorkspaceLeadLanguage } from '@/app/pages/leads/leadLanguage';
 import { HelpTip, IconTile, SettingsCard, StatusPill, type PillTone } from './SettingsCard';
 
 /** "Anna", "Anna and Ben", "Anna, Ben and Carla", "Anna, Ben and 3 others". */
@@ -93,6 +95,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
   const [bookingPage, setBookingPage] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [language, setLanguage] = useState<OnboardingLanguage>('fr');
+  const { t } = useT();
   const [addToMembers, setAddToMembers] = useState(true);
   const [senderName, setSenderName] = useState('');
   const [senderEmail, setSenderEmail] = useState('');
@@ -181,6 +184,8 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
         // Sent only when changed: left out, the server keeps it as it is (and empty takes it away).
         ...(bookingPage !== (settings?.bookingPageUrl ?? '') ? { bookingPageUrl: bookingPage.trim() } : {}),
       }));
+      // Leads with no language of their own follow the welcome's: read it again where they are shown.
+      forgetWorkspaceLeadLanguage();
       toast.success('Welcome & portal saved');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not save');
@@ -528,7 +533,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                 <Switch checked={addToMembers} onCheckedChange={setAddToMembers} disabled={!canEdit} aria-label="Add to club members" />
               </SettingRow>
             )}
-            <SettingRow title="Language" hint={`The welcome is written in ${languageName}.`}>
+            <SettingRow title="Language" hint={`The welcome is written in ${languageName}. ${t('leadLanguage.welcomeDefault')}`}>
               <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5" role="group" aria-label="Language">
                 {LANGUAGES.map((l) => (
                   <button

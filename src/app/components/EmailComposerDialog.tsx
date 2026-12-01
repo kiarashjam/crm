@@ -65,6 +65,12 @@ export interface EmailComposerDialogProps {
   defaultBody?: string;
   /** Associates the sent message + logged activity with a record. */
   context?: EmailComposerContext;
+  /**
+   * The language the person reads (a lead's communication language): the composer opens in
+   * it, and in it the prepared emails are offered, rather than in the last one written in.
+   * One the prepared emails are not written in (German) is passed over.
+   */
+  language?: string | null;
   /** Extra context for the AI draft (e.g. "Acme Corp · enterprise lead"). */
   aiContext?: string;
   /** Called after a successful send (e.g. to refresh a timeline). */
@@ -99,8 +105,9 @@ function insertAtCursor(id: string, current: string, token: string, set: (next: 
  * bounced, or a placeholder had nothing to fill it.
  */
 export default function EmailComposerDialog({
-  open, onOpenChange, to, recipientName, company, defaultSubject = '', defaultBody = '', context, aiContext, onSent,
+  open, onOpenChange, to, recipientName, company, defaultSubject = '', defaultBody = '', context, aiContext, onSent, language: readerLanguage,
 }: EmailComposerDialogProps) {
+  const reads: EmailLanguage | null = readerLanguage === 'fr' || readerLanguage === 'en' ? readerLanguage : null;
   const org = useOrgOptional()?.currentOrg ?? null;
   const me = getCurrentUser();
   const [toAddr, setToAddr] = useState(to);
@@ -115,7 +122,7 @@ export default function EmailComposerDialog({
   const [listFailed, setListFailed] = useState(false);
   const [sender, setSender] = useState<EmailSending | null>(null);
   const [templateId, setTemplateId] = useState<string | null>(null);
-  const [language, setLanguage] = useState<EmailLanguage>(() => rememberedLanguage() ?? 'en');
+  const [language, setLanguage] = useState<EmailLanguage>(() => reads ?? rememberedLanguage() ?? 'en');
   /** What the chosen prepared email (or the opening text) put in, to tell whether the person has changed it. */
   const [loaded, setLoaded] = useState({ subject: defaultSubject, body: defaultBody });
   /** A change of prepared email or language that would replace what the person wrote, waiting for a yes. */
@@ -140,18 +147,20 @@ export default function EmailComposerDialog({
     setView('write');
     setSearch('');
     setSaveAs(null);
+    // Someone whose language is known is written to in it, whatever was written in last.
+    if (reads) setLanguage(reads);
     let live = true;
     setListFailed(false);
     getEmailTemplates()
       .then((l) => {
         if (!live) return;
         setList(l);
-        if (!languageChosen.current) setLanguage(l.defaultLanguage);
+        if (!languageChosen.current && !reads) setLanguage(l.defaultLanguage);
       })
       .catch(() => { if (live) setListFailed(true); });
     if (org?.id) getEmailSending(org.id).then((s) => { if (live) setSender(s); }).catch(() => { /* the line says the workspace's name */ });
     return () => { live = false; };
-  }, [open, to, defaultSubject, defaultBody, org?.id]);
+  }, [open, to, defaultSubject, defaultBody, org?.id, reads]);
 
   const templates = useMemo(() => list?.templates ?? [], [list]);
   const chosen = templates.find((t) => t.id === templateId) ?? null;

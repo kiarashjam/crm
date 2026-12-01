@@ -15,6 +15,7 @@ import { Checkbox } from '@/app/components/ui/checkbox';
 import { cn } from '@/app/components/ui/utils';
 import { useMotionPreference } from '@/app/hooks/useMotionPreference';
 import { useEmailComposer } from '@/app/components/email/EmailComposerProvider';
+import { leadLanguage, useWorkspaceLeadLanguage } from './leadLanguage';
 import { AssignPopover } from './components/AssignPopover';
 import { DerivedStatusBadge } from './components/DerivedStatusBadge';
 import { InlineSalesEditorPopover } from './components/InlineSalesEditorPopover';
@@ -278,6 +279,7 @@ export function LeadGalleryCard({
 }: LeadGalleryCardProps) {
   const reduce = useMotionPreference();
   const compose = useEmailComposer();
+  const workspaceLanguage = useWorkspaceLeadLanguage();
   const pipeline = parsePipeline(lead.pipelineState);
   const life = describeLifecycle(lead, pipeline);
   const tone = TONES[life.tone];
@@ -535,6 +537,7 @@ export function LeadGalleryCard({
                     recipientName: (place ? lead.contactPersonName : lead.name) || undefined,
                     company: (place ? lead.name : company ?? lead.companyName) || undefined,
                     context: { leadId: lead.id },
+                    language: leadLanguage(lead, workspaceLanguage),
                     aiContext: `${lead.name}${lead.companyName ? ` at ${lead.companyName}` : ''} · ${lead.status} lead`,
                   });
                 }}
