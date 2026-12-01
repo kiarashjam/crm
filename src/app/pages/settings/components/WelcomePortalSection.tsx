@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNod
 import { motion } from 'motion/react';
 import { toast } from 'sonner';
 import {
-  AlertTriangle, ArrowRight, AtSign, CalendarClock, CheckCircle2, Code2, Copy, KeyRound, LayoutTemplate, Link2, Loader2, Lock, Mail, Monitor, PenLine,
-  PlugZap, RotateCcw, Save, Send, Smartphone, Sparkles, Wand2, XCircle, Zap,
+  AlertTriangle, ArrowRight, AtSign, CalendarClock, CheckCircle2, Code2, Copy, CornerDownRight, KeyRound, LayoutTemplate, Link2, Loader2, Lock, Mail,
+  Monitor, PenLine, PlugZap, RotateCcw, Save, Send, Smartphone, Sparkles, Wand2, XCircle, Zap,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { servesDemoData } from '@/app/api/apiClient';
 import { orgCan, PERMISSION, type Organization } from '@/app/api/organizations';
 import {
-  getOnboardingSettings, newOnboardingSecret, previewOnboarding, saveOnboardingSettings, sendOnboardingTestEmail, senderLabel, testOnboardingPortal,
+  ONBOARDING_LANGUAGES, emailWritten, getOnboardingSettings, newOnboardingSecret, previewOnboarding, saveOnboardingSettings, sendOnboardingTestEmail,
+  senderLabel, testOnboardingPortal, welcomeEmails,
   type OnboardingLanguage, type OnboardingPreview, type OnboardingPreviewRequest, type OnboardingSettings,
 } from '@/app/api/onboarding';
 import { Button } from '@/app/components/ui/button';
@@ -27,7 +28,9 @@ import {
 } from '@/app/components/onboarding';
 import { getCurrentUser } from '@/app/lib/auth';
 import { EmailImageTools } from '@/app/components/onboarding/EmailImageTools';
+import { useT } from '@/app/i18n';
 import { HelpTip, IconTile, SettingsCard, StatusPill, type PillTone } from './SettingsCard';
+import { WelcomeLanguageTabs, languageStates } from './WelcomeLanguageTabs';
 
 /** "Anna", "Anna and Ben", "Anna, Ben and Carla", "Anna, Ben and 3 others". */
 function namesList(names: string[]): string {
@@ -65,6 +68,22 @@ const LANGUAGES: { id: OnboardingLanguage; label: string }[] = [
   { id: 'en', label: 'English' },
 ];
 
+/** The welcome email in each language, as typed: empty strings where nothing is written. */
+type EmailsByLanguage = Record<OnboardingLanguage, { subject: string; html: string }>;
+
+/** The welcome email in each language, as saved. */
+function savedEmails(s: OnboardingSettings | null): EmailsByLanguage {
+  const emails = welcomeEmails(s);
+  const of = (language: OnboardingLanguage) => {
+    const e = emails.find((x) => x.language === language);
+    return { subject: e?.subject ?? '', html: e?.html ?? '' };
+  };
+  return { fr: of('fr'), en: of('en') };
+}
+
+const designsOf = (emails: EmailsByLanguage): Record<OnboardingLanguage, EmailDesign> =>
+  ({ fr: designOf(emails.fr.html), en: designOf(emails.en.html) });
+
 /** What a test of the portal found: a headline, the detail, and what to know about the sender. */
 type TestResult = { ok: boolean; title: string; detail: string; note?: string; warning?: string | null };
 
@@ -74,6 +93,7 @@ type TestResult = { ok: boolean; title: string; detail: string; note?: string; w
  * works; Pavillon 46's member area is the first.
  */
 export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization | null }) {
+  const { t } = useT();
   const [settings, setSettings] = useState<OnboardingSettings | null>(null);
   const [loading, setLoading] = useState(!servesDemoData());
   usePageLoading(loading);
@@ -97,17 +117,18 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
   const [senderName, setSenderName] = useState('');
   const [senderEmail, setSenderEmail] = useState('');
   const [replyTo, setReplyTo] = useState('');
-  const [subject, setSubject] = useState('');
-  const [html, setHtml] = useState('');
+  // The welcome email in each language, and the language whose email is being edited.
+  const [emails, setEmails] = useState<EmailsByLanguage>(() => savedEmails(null));
+  const [tab, setTab] = useState<OnboardingLanguage>('fr');
   const [saving, setSaving] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
   const [device, setDevice] = useState<'desktop' | 'phone'>('desktop');
-  const [design, setDesign] = useState<EmailDesign>('portal');
-  // The simple email last left for the HTML editor, to come back to while that HTML is unchanged.
-  const leftSimple = useRef<{ email: SimpleEmail; html: string } | null>(null);
+  const [designs, setDesigns] = useState<Record<OnboardingLanguage, EmailDesign>>({ fr: 'portal', en: 'portal' });
+  // The simple email last left for the HTML editor, in each language, to come back to while that HTML is unchanged.
+  const leftSimple = useRef<Partial<Record<OnboardingLanguage, { email: SimpleEmail; html: string }>>>({});
   // The box a field button adds to: the one last typed in.
   const lastField = useRef<string | null>(null);
   const [testTo, setTestTo] = useState(() => getCurrentUser()?.email ?? '');
@@ -127,37 +148,50 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
     setSenderName(s.senderName ?? '');
     setSenderEmail(s.senderEmail ?? '');
     setReplyTo(s.replyTo ?? '');
-    setSubject(s.emailSubject ?? '');
-    setHtml(s.emailHtml ?? '');
-    setDesign(designOf(s.emailHtml));
+    const saved = savedEmails(s);
+    setEmails(saved);
+    setDesigns(designsOf(saved));
   };
 
   useEffect(() => {
     if (servesDemoData()) return;
     getOnboardingSettings()
-      .then(take)
+      // The editor opens on the default language's email.
+      .then((s) => { take(s); setTab(s.defaultLanguage); })
       .catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Could not read the settings'))
       .finally(() => setLoading(false));
   }, [currentOrg?.id]);
+
+  // The email being edited, and what members in its language get: their own, or, with nothing
+  // written in it, the default language's (as the server picks), whose preview and test are shown.
+  const { subject, html } = emails[tab];
+  const design = designs[tab];
+  const setSubject = (value: string) => setEmails((e) => ({ ...e, [tab]: { ...e[tab], subject: value } }));
+  const setHtml = (value: string) => setEmails((e) => ({ ...e, [tab]: { ...e[tab], html: value } }));
+  const setDesign = (value: EmailDesign) => setDesigns((d) => ({ ...d, [tab]: value }));
+  const states = languageStates(ONBOARDING_LANGUAGES, { fr: emailWritten(emails.fr), en: emailWritten(emails.en) }, language);
+  const shown = states[tab] === 'fallback' ? emails[language] : emails[tab];
 
   // The preview follows the typing, a moment after it stops.
   useEffect(() => {
     if (servesDemoData() || loading) return;
     const seq = ++previewSeq.current;
-    const t = window.setTimeout(() => {
-      previewOnboarding(sampleRequest(language, subject, html))
+    const timer = window.setTimeout(() => {
+      previewOnboarding(sampleRequest(tab, shown.subject, shown.html))
         .then((p) => { if (seq === previewSeq.current) { setPreview(p); setPreviewError(null); } })
         .catch((e: unknown) => { if (seq === previewSeq.current) setPreviewError(e instanceof Error ? e.message : 'No preview'); });
     }, 450);
-    return () => window.clearTimeout(t);
-  }, [html, subject, language, loading]);
+    return () => window.clearTimeout(timer);
+  }, [shown.html, shown.subject, tab, loading]);
 
+  const saved = useMemo(() => savedEmails(settings), [settings]);
   const dirty = useMemo(() => Boolean(settings) && (
     url !== (settings?.webhookUrl ?? '') || enabled !== settings?.enabled || language !== settings?.defaultLanguage
-    || addToMembers !== settings?.addToClubMembers || subject !== (settings?.emailSubject ?? '') || html !== (settings?.emailHtml ?? '')
+    || addToMembers !== settings?.addToClubMembers
+    || ONBOARDING_LANGUAGES.some((l) => emails[l].subject !== saved[l].subject || emails[l].html !== saved[l].html)
     || senderName !== (settings?.senderName ?? '') || senderEmail !== (settings?.senderEmail ?? '') || replyTo !== (settings?.replyTo ?? '')
     || bookingPage !== (settings?.bookingPageUrl ?? '')
-  ), [settings, url, enabled, language, addToMembers, subject, html, senderName, senderEmail, replyTo, bookingPage]);
+  ), [settings, saved, url, enabled, language, addToMembers, emails, senderName, senderEmail, replyTo, bookingPage]);
 
   // Leaving with edits not saved: the browser asks first, rather than dropping them.
   useEffect(() => {
@@ -176,7 +210,9 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
     try {
       take(await saveOnboardingSettings({
         webhookUrl: url.trim() || null, enabled, defaultLanguage: language, addToClubMembers: addToMembers,
-        emailSubject: subject.trim() || null, emailHtml: html.trim() || null,
+        emails: ONBOARDING_LANGUAGES.map((l) => ({ language: l, subject: emails[l].subject.trim() || null, html: emails[l].html.trim() || null })),
+        // A server from before languages reads only these, and would clear the email without them.
+        emailSubject: emails[language].subject.trim() || null, emailHtml: emails[language].html.trim() || null,
         senderName: senderName.trim() || null, senderEmail: senderEmail.trim() || null, replyTo: replyTo.trim() || null,
         // Sent only when changed: left out, the server keeps it as it is (and empty takes it away).
         ...(bookingPage !== (settings?.bookingPageUrl ?? '') ? { bookingPageUrl: bookingPage.trim() } : {}),
@@ -231,8 +267,14 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
     }
   };
 
-  const simple = design === 'simple' ? readSimple(html) ?? simpleDefaults(language) : null;
-  const editSimple = (change: Partial<SimpleEmail>) => setHtml(buildSimpleHtml({ ...(readSimple(html) ?? simpleDefaults(language)), ...change }));
+  const simple = design === 'simple' ? readSimple(html) ?? simpleDefaults(tab) : null;
+  const editSimple = (change: Partial<SimpleEmail>) => setHtml(buildSimpleHtml({ ...(readSimple(html) ?? simpleDefaults(tab)), ...change }));
+
+  // A language with nothing written starts from the default language's email, to translate it.
+  const startFromDefault = () => {
+    setEmails((e) => ({ ...e, [tab]: { ...e[language] } }));
+    setDesign(designs[language]);
+  };
 
   const chooseDesign = (next: EmailDesign) => {
     if (next === design) return;
@@ -240,13 +282,14 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
       if (html.trim() && !window.confirm('Use the portal’s design? The email written here is cleared.')) return;
       setHtml('');
     } else if (next === 'simple') {
-      const back = leftSimple.current && leftSimple.current.html === html ? leftSimple.current.email : null;
+      const left = leftSimple.current[tab];
+      const back = left && left.html === html ? left.email : null;
       if (!back && design === 'html' && html.trim() && !window.confirm('Write it in the simple editor? Your HTML is replaced by a simple email.')) return;
-      setHtml(buildSimpleHtml(back ?? readSimple(html) ?? simpleDefaults(language)));
+      setHtml(buildSimpleHtml(back ?? readSimple(html) ?? simpleDefaults(tab)));
     } else {
-      const from = design === 'simple' ? html : buildSimpleHtml(simpleDefaults(language));
+      const from = design === 'simple' ? html : buildSimpleHtml(simpleDefaults(tab));
       const own = withoutSimpleMark(from);
-      leftSimple.current = design === 'simple' && simple ? { email: simple, html: own } : null;
+      leftSimple.current[tab] = design === 'simple' && simple ? { email: simple, html: own } : undefined;
       setHtml(own);
     }
     setDesign(next);
@@ -273,7 +316,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
     setSendingTest(true);
     setTestEmail(null);
     try {
-      const r = await sendOnboardingTestEmail({ ...sampleRequest(language, subject, html), to: testTo.trim() });
+      const r = await sendOnboardingTestEmail({ ...sampleRequest(tab, shown.subject, shown.html), to: testTo.trim() });
       setTestEmail({ ok: true, text: r.status === 'sent' ? `Sent to ${r.to}. Have a look in that inbox.` : `Queued for ${r.to}: the mail server was busy, it goes in a minute.` });
     } catch (e) {
       setTestEmail({ ok: false, text: e instanceof Error ? e.message : 'The test could not be sent.' });
@@ -305,7 +348,8 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
     : !settings?.webhookUrl
       ? { tone: 'warn', text: 'Address needed' }
       : { tone: 'warn', text: 'Secret needed' };
-  const languageName = LANGUAGES.find((l) => l.id === language)?.label ?? language;
+  const designLabel = (d: EmailDesign) => (d === 'portal' ? 'Portal design' : d === 'simple' ? 'Simple email' : 'Your HTML');
+  const writtenIn = ONBOARDING_LANGUAGES.filter((l) => states[l] === 'written');
 
   return (
     <div className="space-y-5">
@@ -333,7 +377,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
           { icon: Send, title: 'Hand over', text: 'Signed to your portal', target: SECTION.connection, status: connection },
           {
             icon: Mail, title: 'Welcome', text: 'Email to set a password', target: SECTION.email,
-            status: { tone: 'info', text: `${design === 'portal' ? 'Portal design' : design === 'simple' ? 'Simple email' : 'Your HTML'} · ${language.toUpperCase()}` },
+            status: { tone: 'info', text: `${designLabel(designs[language])} · ${(writtenIn.length ? writtenIn : [language]).map((l) => l.toUpperCase()).join(' + ')}` },
           },
         ]}
       />
@@ -528,7 +572,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                 <Switch checked={addToMembers} onCheckedChange={setAddToMembers} disabled={!canEdit} aria-label="Add to club members" />
               </SettingRow>
             )}
-            <SettingRow title="Language" hint={`The welcome is written in ${languageName}.`}>
+            <SettingRow title="Language" hint={t(language === 'fr' ? 'welcome.startLanguageFr' : 'welcome.startLanguageEn')}>
               <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5" role="group" aria-label="Language">
                 {LANGUAGES.map((l) => (
                   <button
@@ -558,7 +602,21 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
         title="Welcome email"
         description={DESIGNS.find((d) => d.id === design)?.hint}
       >
-        <div className="grid gap-6 xl:grid-cols-2">
+        <div className="mb-4 space-y-3">
+          <WelcomeLanguageTabs languages={LANGUAGES} active={tab} onSelect={setTab} states={states} defaultLanguage={language} panelId="welcome-email-panel" />
+          {states[tab] === 'fallback' && (
+            <div className="flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+              <CornerDownRight className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+              <p className="min-w-0 flex-1 basis-56">{t(language === 'fr' ? 'welcome.fallbackFr' : 'welcome.fallbackEn')}</p>
+              {canEdit && (
+                <Button type="button" variant="outline" size="sm" onClick={startFromDefault} className="bg-white">
+                  <Copy className="h-4 w-4" aria-hidden /> {t(language === 'fr' ? 'welcome.startFromFr' : 'welcome.startFromEn')}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="grid gap-6 xl:grid-cols-2" role="tabpanel" id="welcome-email-panel" aria-labelledby={`welcome-language-${tab}`}>
           <div className="min-w-0 space-y-4">
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-white/5" role="radiogroup" aria-label="How the email is made">
               {DESIGNS.map((d) => (
@@ -586,7 +644,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 onFocus={typingIn('welcome-subject')}
-                placeholder={language === 'fr' ? 'Bienvenue au club, {{firstName}}' : 'Welcome to the club, {{firstName}}'}
+                placeholder={tab === 'fr' ? 'Bienvenue au club, {{firstName}}' : 'Welcome to the club, {{firstName}}'}
                 disabled={!canEdit}
                 maxLength={300}
                 className="mt-1"
