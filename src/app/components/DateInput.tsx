@@ -9,7 +9,12 @@
 
 import { useId, useMemo, useState, type InputHTMLAttributes } from 'react';
 import { CalendarDays } from 'lucide-react';
-import { de, enGB, enUS, fr } from 'date-fns/locale';
+// DayPicker's own locales: date-fns's, plus the calendar's button names ("Aller au mois
+// suivant") in the same language. The date-fns ones left those names in English.
+import { de } from 'react-day-picker/locale/de';
+import { enGB } from 'react-day-picker/locale/en-GB';
+import { enUS } from 'react-day-picker/locale/en-US';
+import { fr } from 'react-day-picker/locale/fr';
 import { Calendar } from '@/app/components/ui/calendar';
 import { Input } from '@/app/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/app/components/ui/popover';
