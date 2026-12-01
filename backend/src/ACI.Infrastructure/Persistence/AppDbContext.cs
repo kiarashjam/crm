@@ -87,6 +87,7 @@ public partial class AppDbContext : DbContext
     public DbSet<AutomationRunStep> AutomationRunSteps => Set<AutomationRunStep>();
     public DbSet<ClubMember> ClubMembers => Set<ClubMember>();
     public DbSet<OnboardingSettings> OnboardingSettings => Set<OnboardingSettings>();
+    public DbSet<OnboardingEmailVersion> OnboardingEmailVersions => Set<OnboardingEmailVersion>();
     public DbSet<DealOnboarding> DealOnboardings => Set<DealOnboarding>();
     public DbSet<EmailImage> EmailImages => Set<EmailImage>();
     // Newsletters to chosen leads, and the meetings leads book on the website.

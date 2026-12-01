@@ -28,16 +28,27 @@ public class OnboardingSettings : Common.BaseEntity
     /// <summary>Offered on by default when a lead is converted into a deal.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>The welcome email's subject, with placeholders. Empty leaves it to the receiver.</summary>
-    public string? EmailSubject { get; set; }
+    /// <summary>
+    /// The welcome email in each language it is written in (see <see cref="OnboardingEmailVersion"/>).
+    /// A handoff takes the one in its own language, else the one in <see cref="DefaultLanguage"/>,
+    /// else the receiver's own design.
+    /// </summary>
+    public List<OnboardingEmailVersion> Emails { get; set; } = new();
 
     /// <summary>
-    /// The welcome email as HTML, pasted in by the organization, with placeholders.
-    /// Empty leaves the email to the receiver's own design, with the welcome message in it.
+    /// The welcome email's subject from before it had a version per language: now a copy of
+    /// the default language's, kept so the release before this one still runs on the database
+    /// (rolled back to, or during a deployment). Nothing here reads it; a later release drops it.
     /// </summary>
+    public string? EmailSubject { get; set; }
+
+    /// <summary>The welcome email's HTML from before languages, kept as <see cref="EmailSubject"/> is.</summary>
     public string? EmailHtml { get; set; }
 
-    /// <summary>"fr" or "en": the language a handoff starts in.</summary>
+    /// <summary>
+    /// "fr" or "en": the language a handoff starts in, and the welcome email a handoff in a
+    /// language with none of its own takes.
+    /// </summary>
     public string DefaultLanguage { get; set; } = "fr";
 
     /// <summary>Whether a handoff also adds the person to the club's members here.</summary>
@@ -70,6 +81,28 @@ public class OnboardingSettings : Common.BaseEntity
 
     public DateTime UpdatedAtUtc { get; set; }
     public Guid? UpdatedByUserId { get; set; }
+}
+
+/// <summary>
+/// The welcome email in one language: its subject and HTML, with placeholders. A language
+/// has one only when something is written for it; a handoff in a language without one takes
+/// the default language's, as every handoff did before there were languages.
+/// </summary>
+public class OnboardingEmailVersion : Common.BaseEntity
+{
+    public Guid OnboardingSettingsId { get; set; }
+
+    /// <summary>"fr" or "en", as a handoff's language is.</summary>
+    public string Language { get; set; } = string.Empty;
+
+    /// <summary>The subject. Empty leaves it to the receiver.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>
+    /// The email as HTML, pasted in or made in the simple editor. Empty leaves the email to
+    /// the receiver's own design, with the welcome message in it.
+    /// </summary>
+    public string? Html { get; set; }
 }
 
 /// <summary>

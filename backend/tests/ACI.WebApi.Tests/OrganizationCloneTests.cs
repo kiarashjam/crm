@@ -319,7 +319,16 @@ public class OrganizationCloneTests
             new LeadAssignmentRule { Id = Guid.NewGuid(), OrganizationId = org.Id, Name = "Geneva desk", Kind = "territory", TerritoryId = territory.Id, QueueId = queue.Id, IsActive = true },
             new LeadCaptureForm { Id = Guid.NewGuid(), OrganizationId = org.Id, CreatedByUserId = owner, Name = "Website form", PublicToken = Guid.NewGuid().ToString("N"), IsActive = true, CreatedAtUtc = now },
             new LeadOpsSettings { Id = Guid.NewGuid(), OrganizationId = org.Id, SlaHours = 4 },
-            new OnboardingSettings { Id = Guid.NewGuid(), OrganizationId = org.Id, WebhookUrl = $"https://portal.{name}.ch/onboarding", WebhookSecret = "s3cret", UpdatedAtUtc = now },
+            new OnboardingSettings
+            {
+                Id = Guid.NewGuid(), OrganizationId = org.Id, WebhookUrl = $"https://portal.{name}.ch/onboarding", WebhookSecret = "s3cret", UpdatedAtUtc = now,
+                // The welcome email, in both languages.
+                Emails =
+                [
+                    new OnboardingEmailVersion { Id = Guid.NewGuid(), Language = "fr", Subject = "Bienvenue, {{firstName}}", Html = "<p>Bonjour</p>" },
+                    new OnboardingEmailVersion { Id = Guid.NewGuid(), Language = "en", Subject = "Welcome, {{firstName}}", Html = "<p>Hello</p>" },
+                ],
+            },
             // The member portal: on, at an address of its own, with the member signed in once.
             new MemberPortalSettings { Id = Guid.NewGuid(), OrganizationId = org.Id, Enabled = true, PortalKey = $"key-{name}", MemberCancelHours = 12, UpdatedAtUtc = now },
             new MemberPortalAccount { Id = Guid.NewGuid(), OrganizationId = org.Id, MemberId = member.Id, InvitedAtUtc = now, InvitationsSent = 1, FirstSignInAtUtc = now, CreatedAtUtc = now },
