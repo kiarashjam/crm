@@ -30,6 +30,9 @@ public interface IOnboardingService
     Task<Result<OnboardingTestEmailDto>> SendTestEmailAsync(Guid organizationId, Guid userId, OnboardingTestEmailRequest request, CancellationToken ct = default);
     Task<Result<OnboardingDto>> StartAsync(Guid dealId, Guid organizationId, Guid userId, StartOnboardingRequest request, CancellationToken ct = default);
     Task<Result<IReadOnlyList<OnboardingDto>>> ForDealAsync(Guid dealId, Guid organizationId, Guid userId, CancellationToken ct = default);
+
+    /// <summary>The language a welcome for the deal's person starts in, as a handoff with none chosen would be sent.</summary>
+    Task<Result<OnboardingLanguageDto>> LanguageForDealAsync(Guid dealId, Guid organizationId, Guid userId, CancellationToken ct = default);
     Task<Result<OnboardingDto>> ResendAsync(Guid id, Guid organizationId, Guid userId, CancellationToken ct = default);
 
     /// <summary>A report from the receiving system, which proves itself with the handoff's callback token.</summary>
@@ -451,6 +454,16 @@ public sealed class OnboardingService : IOnboardingService
         var deal = await _deals.GetByIdAsync(dealId, userId, organizationId, ct);
         if (deal.IsFailure) return deal.Error;
         return Result.Success(await ToDtosAsync(await _onboarding.ForDealAsync(dealId, organizationId, ct), ct));
+    }
+
+    public async Task<Result<OnboardingLanguageDto>> LanguageForDealAsync(Guid dealId, Guid organizationId, Guid userId, CancellationToken ct = default)
+    {
+        var deal = await _deals.GetByIdAsync(dealId, userId, organizationId, ct);
+        if (deal.IsFailure) return deal.Error;
+        // As StartAsync reads it: the lead's, when the welcome is written in it, else the workspace's.
+        var fromLead = Language(await _onboarding.LeadLanguageAsync(organizationId, dealId, null, ct));
+        var settings = await _onboarding.GetSettingsAsync(organizationId, ct);
+        return new OnboardingLanguageDto(fromLead ?? settings?.DefaultLanguage ?? "fr", fromLead != null);
     }
 
     // ── Reports from the receiver ─────────────────────────────────────────────

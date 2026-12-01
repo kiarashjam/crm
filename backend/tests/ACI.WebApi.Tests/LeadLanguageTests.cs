@@ -191,6 +191,9 @@ public class LeadLanguageTests
         var emma = await LeadAsync(club, "Emma Stone", "emma@example.com", "en");
         var emmaDeal = (await Json(await club.Owner.PostAsync($"/api/leads/{emma}/convert",
             Body(new { createContact = true, createDeal = true, dealName = "Membership Emma", dealAmount = 4800m })), "convert Emma")).GetProperty("dealId").GetGuid();
+        // The deal page's welcome starts in it too.
+        var offered = await Json(await club.Owner.GetAsync($"/api/deals/{emmaDeal}/onboarding/language"), "the language Emma's welcome starts in");
+        (offered.GetProperty("language").GetString(), offered.GetProperty("fromLead").GetBoolean()).Should().Be(("en", true));
         await Json(await club.Owner.PostAsync($"/api/deals/{emmaDeal}/onboarding", Body(new { startUndetermined = true, addToClubMembers = true })),
             "welcome Emma", HttpStatusCode.Created);
         await app.DispatchOutboxAsync();
@@ -201,6 +204,9 @@ public class LeadLanguageTests
         var max = await LeadAsync(club, "Max Muster", "max@example.ch", "de");
         var maxDeal = (await Json(await club.Owner.PostAsync($"/api/leads/{max}/convert",
             Body(new { createContact = true, createDeal = true, dealName = "Membership Max", dealAmount = 4800m })), "convert Max")).GetProperty("dealId").GetGuid();
+        var forMax = await Json(await club.Owner.GetAsync($"/api/deals/{maxDeal}/onboarding/language"), "the language Max's welcome starts in");
+        (forMax.GetProperty("language").GetString(), forMax.GetProperty("fromLead").GetBoolean())
+            .Should().Be(("fr", false), "the welcome is not written in German: the workspace's");
         await Json(await club.Owner.PostAsync($"/api/deals/{maxDeal}/onboarding", Body(new { leadId = max, startUndetermined = true, language = "fr", addToClubMembers = true })),
             "welcome Max", HttpStatusCode.Created);
         await app.DispatchOutboxAsync();
