@@ -307,7 +307,7 @@ public class OnboardingEmailLanguagesTests
             (await Of(english, "Subject")).Should().Be("Welcome, {{firstName}}");
             (await Of(english, "Html")).Should().Be("<p>Hello</p>");
             (await Of(subjectOnly, "Language")).Should().Be("fr");
-            (await Of(subjectOnly, "Html")).Should().Be(DBNull.Value);
+            (await Of(subjectOnly, "Html")).Should().BeNull("a subject alone carries no HTML (ScalarAsync reads NULL as null)");
             (await Of(none, "Language")).Should().BeNull("nothing was written, so the portal's design goes on");
             (await SqlServerApp.ScalarAsync(database, $"SELECT [EmailHtml] FROM [OnboardingSettings] WHERE [Id] = '{english}'"))
                 .Should().Be("<p>Hello</p>", "the old columns stay for the release before");
