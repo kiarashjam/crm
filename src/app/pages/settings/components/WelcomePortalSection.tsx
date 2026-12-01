@@ -114,7 +114,6 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
   const [bookingPage, setBookingPage] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [language, setLanguage] = useState<OnboardingLanguage>('fr');
-  const { t } = useT();
   const [addToMembers, setAddToMembers] = useState(true);
   const [senderName, setSenderName] = useState('');
   const [senderEmail, setSenderEmail] = useState('');
