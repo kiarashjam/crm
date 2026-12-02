@@ -24,6 +24,18 @@ updates:
     groups:
       nuget-minor-and-patch:
         update-types: [minor, patch]
+    # These follow .NET's own major version: a new major is built for a newer .NET and breaks
+    # at run time on ours (Serilog.AspNetCore 11 brought .NET 10's System.Text.Json into a
+    # .NET 8 app). They move together with the .NET upgrade, not one by one.
+    ignore:
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Serilog.AspNetCore"
+        update-types: ["version-update:semver-major"]
     # The API runs on .NET 8. These packages take a new major version with each .NET release
     # and move together with a framework upgrade, never one by one (a major one alone on
     # .NET 8 broke the build in #128), so only their minor and patch updates are proposed.
