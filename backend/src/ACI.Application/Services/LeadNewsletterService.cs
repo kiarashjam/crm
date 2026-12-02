@@ -262,6 +262,11 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
         if (EmailProblem(request, sending: true) is { } problem) return problem;
         var filters = request.Audience ?? new NewsletterAudienceRequest();
         if (FilterProblem(filters) is { } wrong) return wrong;
+        // A letter goes only to the people who read its language, whatever the audience asked:
+        // someone who chose English never gets the French letter. The other language is a
+        // second newsletter.
+        var language = Language(request.Language);
+        filters.Language = language;
         var booking = await BookingAsync(organizationId, ct);
         if (Refusal(NewsletterTemplate.Unknown(request.Subject, request.Html),
                 NewsletterTemplate.NeedsBookingUrl(request.Subject, request.Html) ? booking.Problem : null) is { } refused)
@@ -275,7 +280,6 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
             return new Error("Newsletter.Changed.Conflict",
                 $"Who it goes to has changed since you confirmed: it would now go to {plan.Recipients.Count:N0} lead{(plan.Recipients.Count == 1 ? "" : "s")}, not {expected:N0}. Check the list and confirm again.");
 
-        var language = Language(request.Language);
         var subjectTemplate = OutboxService.OneLine(request.Subject);
         var now = DateTime.UtcNow;
         var newsletter = new LeadNewsletter

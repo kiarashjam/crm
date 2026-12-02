@@ -171,7 +171,9 @@ public static partial class OnboardingTemplate
     /// <summary>The HTML with a line across its top saying what it is: at the start of its body, or of the fragment.</summary>
     public static string WithBanner(string html, string note)
     {
-        var banner = "<div style=\"background:#fff7ed;border-bottom:1px solid #fed7aa;color:#9a3412;font:13px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:10px 16px;text-align:center\">"
+        // No box around it: the note in orange above the letter, so the letter itself shows as
+        // it will arrive and the note still cannot be missed.
+        var banner = "<div style=\"color:#ea580c;font:600 13px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:12px 16px;text-align:center\">"
             + Html(note) + "</div>";
         var body = BodyOpen().Match(html);
         return body.Success ? html.Insert(body.Index + body.Length, banner) : banner + html;

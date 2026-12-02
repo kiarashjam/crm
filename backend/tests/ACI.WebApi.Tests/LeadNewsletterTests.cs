@@ -285,6 +285,34 @@ public class LeadNewsletterTests
     }
 
     [Fact]
+    public async Task SomeoneWhoChoseEnglish_NeverGetsTheFrenchLetter_WhateverTheAudienceAsks()
+    {
+        await using var app = new App();
+        var club = await ClubAsync(app);
+        await LeadAsync(club, "Léa Favre", "lea@example.ch"); // the workspace's language, French
+        await Json(await club.Owner.PostAsync("/api/leads",
+            Body(new { name = "Grace Hill", email = "grace@example.com", status = "New", language = "en" })), "lead Grace");
+
+        // An audience that names no language, as an older page or another client could send:
+        // the French letter still goes to the French readers alone.
+        var french = await Json(await club.Owner.PostAsync("/api/leads/newsletter/send", Body(Send(Guid.NewGuid(), new { }))), "French letter");
+        french.GetProperty("recipients").GetInt32().Should().Be(1);
+        await app.DispatchOutboxAsync();
+        app.Mail.Sent.SelectMany(m => m.To).Should().BeEquivalentTo(new[] { "lea@example.ch" }, "Grace chose English");
+
+        // The English letter, even with the audience asking for French readers, goes to her alone.
+        var english = new
+        {
+            sendId = Guid.NewGuid(), language = "en", subject = "{{firstName}}, your appointment at the Pavillon", html = Html,
+            audience = new { language = "fr" },
+        };
+        var sent = await Json(await club.Owner.PostAsync("/api/leads/newsletter/send", Body(english)), "English letter");
+        sent.GetProperty("recipients").GetInt32().Should().Be(1);
+        await app.DispatchOutboxAsync();
+        app.Mail.Sent.SelectMany(m => m.To).Should().BeEquivalentTo("lea@example.ch", "grace@example.com");
+    }
+
+    [Fact]
     public async Task AnAddressThatSaysStopAfterTheCount_IsStillNotEmailed()
     {
         await using var app = new App();
