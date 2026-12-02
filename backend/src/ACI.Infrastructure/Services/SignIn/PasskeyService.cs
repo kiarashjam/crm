@@ -1,4 +1,3 @@
-using System.Formats.Cbor;
 using System.Security.Cryptography;
 using System.Text.Json;
 using ACI.Application.Common;
@@ -35,18 +34,21 @@ public class PasskeyChallengeSource
 /// can stand in for the code after the password or single sign-on.
 /// </para>
 /// <para>
-/// The signature counter is checked here rather than by the library, whose check (3.x) lets a
-/// counter fall back to 0 through: a counter that does not rise, when either value is not 0,
-/// means the key may have been copied (WebAuthn §7.2 step 21), and the sign-in is refused.
-/// Passkeys that sync between devices report 0 every time and pass. The new value is saved
-/// with the old one as a concurrency token, so two sign-ins racing with one value cannot
-/// both win.
+/// The signature counter is checked here rather than by the library: a counter that does not
+/// rise, when either value is not 0, means the key may have been copied (WebAuthn §7.2 step
+/// 21), and the sign-in is refused with an error of its own (Passkeys.CounterWentBack).
+/// Fido2NetLib 4 applies the same rule, but would refuse such a sign-in like any other failed
+/// check, so it is handed 0 and leaves the counter to this class. Passkeys that sync between
+/// devices report 0 every time and pass. The new value is saved with the old one as a
+/// concurrency token, so two sign-ins racing with one value cannot both win.
 /// </para>
 /// <para>
-/// Fido2NetLib 3.0.1 rather than 4.x: 4.x needs Microsoft.Extensions.* 9.0, which would mean
-/// raising five package references the whole API shares; 3.0.1 targets .NET 6 and runs on 8
-/// with every existing package as it is. Only ES256 and RS256 keys are asked for, which every
-/// platform authenticator and security key offers; EdDSA would load a native library.
+/// Fido2NetLib 4 needs Microsoft.Extensions.* 9.0, which supports .NET 8 (see
+/// ACI.Infrastructure.csproj). A passkey keeps what 3.0.1 saved for it: the credential id,
+/// the COSE public key (the same bytes either version reads from the authenticator) and the
+/// counter, which is all a sign-in is verified against. Only ES256 and RS256 keys are asked
+/// for, which every platform authenticator and security key offers, so the library's EdDSA
+/// support, which loads a native library (libsodium), is never used.
 /// </para>
 /// </remarks>
 public sealed class PasskeyService : IPasskeys
@@ -134,16 +136,18 @@ public sealed class PasskeyService : IPasskeys
         var existing = await _db.UserPasskeys.Where(k => k.UserId == userId).Select(k => k.CredentialId).ToListAsync(ct);
         if (existing.Count >= MaxPerAccount) return DomainErrors.Passkeys.TooMany;
 
-        var options = new Fido2(_config).RequestNewCredential(
-            new Fido2User { Id = user.Id.ToByteArray(), Name = user.Email, DisplayName = user.Name },
-            existing.Select(id => new PublicKeyCredentialDescriptor(id)).ToList(),
+        var options = new Fido2(_config).RequestNewCredential(new RequestNewCredentialParams
+        {
+            User = new Fido2User { Id = user.Id.ToByteArray(), Name = user.Email, DisplayName = user.Name },
+            ExcludeCredentials = existing.Select(id => new PublicKeyCredentialDescriptor(id)).ToList(),
             // A passkey proper: kept on the authenticator (so it can sign in without a name
-            // typed first) and unlocked by the person's PIN or biometrics.
-            new AuthenticatorSelection { RequireResidentKey = true, UserVerification = UserVerificationRequirement.Required },
-            AttestationConveyancePreference.None,
-            extensions: null);
+            // typed first) and unlocked by the person's PIN or biometrics. Required resident
+            // key also sends requireResidentKey: true, which the app's browser code reads.
+            AuthenticatorSelection = new AuthenticatorSelection { ResidentKey = ResidentKeyRequirement.Required, UserVerification = UserVerificationRequirement.Required },
+            AttestationPreference = AttestationConveyancePreference.None,
+            PubKeyCredParams = [PubKeyCredParam.ES256, PubKeyCredParam.RS256],
+        });
         options.Challenge = _challengeSource.Next();
-        options.PubKeyCredParams = [new PubKeyCredParam(COSE.Algorithm.ES256, PublicKeyCredentialType.PublicKey), new PubKeyCredParam(COSE.Algorithm.RS256, PublicKeyCredentialType.PublicKey)];
 
         return await CeremonyAsync(AuthChallengePurposes.PasskeyRegistration, userId, options.ToJson(), ct);
     }
@@ -157,40 +161,35 @@ public sealed class PasskeyService : IPasskeys
         var answer = Read<AuthenticatorAttestationRawResponse>(request.Credential);
         if (answer?.Response == null) return DomainErrors.Passkeys.RegistrationFailed;
 
-        Fido2.CredentialMakeResult made;
+        // The library throws on every refusal: it hands back a credential only once it verified.
+        RegisteredPublicKeyCredential credential;
         try
         {
-            made = await new Fido2(_config).MakeNewCredentialAsync(
-                answer,
-                CredentialCreateOptions.FromJson(step.Payload),
-                async (args, token) => !await _db.UserPasskeys.AnyAsync(k => k.CredentialId == args.CredentialId, token),
-                requestTokenBindingId: null,
-                ct);
+            credential = await new Fido2(_config).MakeNewCredentialAsync(new MakeNewCredentialParams
+            {
+                AttestationResponse = answer,
+                OriginalOptions = CredentialCreateOptions.FromJson(step.Payload),
+                IsCredentialIdUniqueToUserCallback = async (args, token) => !await _db.UserPasskeys.AnyAsync(k => k.CredentialId == args.CredentialId, token),
+            }, ct);
         }
         catch (Fido2VerificationException ex)
         {
             _logger.LogWarning("A passkey for user {UserId} was refused: {Reason}", userId, ex.Message);
             return DomainErrors.Passkeys.RegistrationFailed;
         }
-        if (made.Result is not { } credential || made.Status != "ok")
-        {
-            _logger.LogWarning("A passkey for user {UserId} was refused: {Reason}", userId, made.ErrorMessage);
-            return DomainErrors.Passkeys.RegistrationFailed;
-        }
 
-        var flags = Flags(AuthenticatorDataOf(answer.Response.AttestationObject));
         var name = (request.Name ?? "").Trim();
         var passkey = new UserPasskey
         {
             Id = Guid.NewGuid(),
             UserId = userId,
-            CredentialId = credential.CredentialId,
+            CredentialId = credential.Id,
             PublicKey = credential.PublicKey,
-            SignCount = credential.Counter,
-            Aaguid = credential.Aaguid,
+            SignCount = credential.SignCount,
+            Aaguid = credential.AaGuid,
             Name = name.Length == 0 ? "Passkey" : name.Length > 60 ? name[..60] : name,
-            IsBackupEligible = (flags & BackupEligible) != 0,
-            IsBackedUp = (flags & BackedUp) != 0,
+            IsBackupEligible = credential.IsBackupEligible,
+            IsBackedUp = credential.IsBackedUp,
             CreatedAtUtc = _clock.GetUtcNow().UtcDateTime,
         };
         _db.UserPasskeys.Add(passkey);
@@ -223,7 +222,7 @@ public sealed class PasskeyService : IPasskeys
         if (_config == null) return DomainErrors.Passkeys.NotConfigured;
         // No list of credentials: the browser offers whichever passkeys it has for this site,
         // so nothing here says whether an address has an account.
-        var options = new Fido2(_config).GetAssertionOptions([], UserVerificationRequirement.Required, extensions: null);
+        var options = new Fido2(_config).GetAssertionOptions(new GetAssertionOptionsParams { UserVerification = UserVerificationRequirement.Required });
         options.Challenge = _challengeSource.Next();
         return await CeremonyAsync(AuthChallengePurposes.PasskeySignIn, null, options.ToJson(), ct);
     }
@@ -267,10 +266,11 @@ public sealed class PasskeyService : IPasskeys
 
         // The person is known from the step token, so only their passkeys are offered; the
         // password or single sign-on was the first factor, so the device need not verify them.
-        var options = new Fido2(_config).GetAssertionOptions(
-            credentials.Select(id => new PublicKeyCredentialDescriptor(id)).ToList(),
-            UserVerificationRequirement.Preferred,
-            extensions: null);
+        var options = new Fido2(_config).GetAssertionOptions(new GetAssertionOptionsParams
+        {
+            AllowedCredentials = credentials.Select(id => new PublicKeyCredentialDescriptor(id)).ToList(),
+            UserVerification = UserVerificationRequirement.Preferred,
+        });
         options.Challenge = _challengeSource.Next();
         return await CeremonyAsync(AuthChallengePurposes.PasskeySecondFactor, userId, options.ToJson(), ct);
     }
@@ -311,33 +311,29 @@ public sealed class PasskeyService : IPasskeys
     /// <summary>Checks a passkey's answer against the options it was asked with, then its counter, and records the use.</summary>
     private async Task<Result> VerifyAsync(AuthenticatorAssertionRawResponse answer, string optionsJson, UserPasskey passkey, CancellationToken ct)
     {
-        AssertionVerificationResult verified;
+        // The library throws on every refusal: it hands back a result only once it verified.
+        VerifyAssertionResult verified;
         try
         {
-            verified = await new Fido2(_config!).MakeAssertionAsync(
-                answer,
-                AssertionOptions.FromJson(optionsJson),
-                passkey.PublicKey,
+            verified = await new Fido2(_config!).MakeAssertionAsync(new MakeAssertionParams
+            {
+                AssertionResponse = answer,
+                OriginalOptions = AssertionOptions.FromJson(optionsJson),
+                StoredPublicKey = passkey.PublicKey,
                 // 0: the counter is checked below, completely (see the remarks on the class).
-                storedSignatureCounter: 0,
-                (args, _) => Task.FromResult(
+                StoredSignatureCounter = 0,
+                IsUserHandleOwnerOfCredentialIdCallback = (args, _) => Task.FromResult(
                     args.UserHandle.AsSpan().SequenceEqual(passkey.UserId.ToByteArray())
                     && args.CredentialId.AsSpan().SequenceEqual(passkey.CredentialId)),
-                requestTokenBindingId: null,
-                ct);
+            }, ct);
         }
         catch (Fido2VerificationException ex)
         {
             _logger.LogWarning("Refused passkey {PasskeyId} of user {UserId}: {Reason}", passkey.Id, passkey.UserId, ex.Message);
             return DomainErrors.Passkeys.NotRecognised;
         }
-        if (verified.Status != "ok")
-        {
-            _logger.LogWarning("Refused passkey {PasskeyId} of user {UserId}: {Reason}", passkey.Id, passkey.UserId, verified.ErrorMessage);
-            return DomainErrors.Passkeys.NotRecognised;
-        }
 
-        long reported = verified.Counter;
+        long reported = verified.SignCount;
         if ((passkey.SignCount > 0 || reported > 0) && reported <= passkey.SignCount)
         {
             _logger.LogWarning(
@@ -348,7 +344,7 @@ public sealed class PasskeyService : IPasskeys
 
         passkey.SignCount = reported;
         passkey.LastUsedAtUtc = _clock.GetUtcNow().UtcDateTime;
-        passkey.IsBackedUp = answer.Response.AuthenticatorData is { Length: > 32 } data && (data[32] & BackedUp) != 0;
+        passkey.IsBackedUp = verified.IsBackedUp;
         try
         {
             await _db.SaveChangesAsync(ct);
@@ -382,36 +378,6 @@ public sealed class PasskeyService : IPasskeys
         }
     }
 
-    // Authenticator data flags (WebAuthn §6.1): backup eligible, backed up.
-    private const byte BackupEligible = 0x08;
-    private const byte BackedUp = 0x10;
-
-    private static byte Flags(byte[]? authenticatorData) =>
-        authenticatorData is { Length: > 32 } ? authenticatorData[32] : (byte)0;
-
-    /// <summary>The authenticator data inside an attestation object (CBOR map, key "authData"), read once the library has verified it.</summary>
-    private static byte[]? AuthenticatorDataOf(byte[]? attestationObject)
-    {
-        if (attestationObject == null) return null;
-        try
-        {
-            var reader = new CborReader(attestationObject);
-            var entries = reader.ReadStartMap();
-            for (var i = 0; entries == null || i < entries; i++)
-            {
-                if (reader.PeekState() == CborReaderState.EndMap) break;
-                var key = reader.ReadTextString();
-                if (key == "authData") return reader.ReadByteString();
-                reader.SkipValue();
-            }
-        }
-        catch (Exception ex) when (ex is CborContentException or InvalidOperationException)
-        {
-            // Only the flags come from here, and the library has already accepted the object.
-        }
-        return null;
-    }
-
     /// <summary>The relying party and origins, from Passkeys or else Email:FrontendBaseUrl; null when they do not fit together.</summary>
     private Fido2Configuration? Configure(PasskeySettings settings, string? frontendBaseUrl)
     {
@@ -440,8 +406,8 @@ public sealed class PasskeyService : IPasskeys
 
         return new Fido2Configuration
         {
-            ServerDomain = rpId,
-            ServerName = string.IsNullOrWhiteSpace(settings.RelyingPartyName) ? "Cadence" : settings.RelyingPartyName.Trim(),
+            RPID = rpId,
+            RPName = string.IsNullOrWhiteSpace(settings.RelyingPartyName) ? "Cadence" : settings.RelyingPartyName.Trim(),
             Origins = origins.Select(o => o!).ToHashSet(StringComparer.Ordinal),
             TimestampDriftTolerance = 300_000,
         };
