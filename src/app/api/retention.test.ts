@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
+import { recordRequests } from '@/test/recordRequests';
 import {
   downloadReferralReportCsv, getMemberRisk, getSponsorStanding, recomputeMemberRisk, saveRetentionSettings, setReferrer, setRenewalStage,
   type RenewalCard,
@@ -23,6 +24,7 @@ vi.mock('@/app/lib/exportCsv', async (importOriginal) => ({
 
 const BASE = 'http://api.test';
 let requests: { method: string; path: string; search: string; body: string }[];
+let stopRecording: () => void = () => {};
 
 beforeEach(() => {
   localStorage.clear();
@@ -32,13 +34,12 @@ beforeEach(() => {
   vi.stubEnv('VITE_API_URL', BASE);
   requests = [];
   saved.files = [];
-  server.events.on('request:start', async ({ request }) => {
-    const url = new URL(request.url);
-    requests.push({ method: request.method, path: url.pathname, search: url.search, body: await request.clone().text() });
-  });
+  // What the app sends, recorded where it calls fetch (MSW 3's events come too late, bodies read).
+  stopRecording = recordRequests((r) => { requests.push({ method: r.method, path: r.path, search: r.search, body: r.body }); });
 });
 afterEach(() => {
   server.events.removeAllListeners();
+  stopRecording();
   vi.unstubAllEnvs();
 });
 

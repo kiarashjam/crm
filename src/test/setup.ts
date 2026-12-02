@@ -11,7 +11,7 @@ import { server } from './mocks/server';
 delete (Element.prototype as { animate?: unknown }).animate;
 
 // Start MSW server before all tests
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 
 // Reset handlers after each test
 afterEach(() => {

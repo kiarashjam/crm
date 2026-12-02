@@ -40,6 +40,8 @@ beforeEach(() => {
   localStorage.setItem('aci_org_id', 'org-a');
   requests = [];
   server.events.on('request:start', ({ request }) => {
+    // The browser's CORS preflight (MSW 3 sends it): not one of the app's requests.
+    if (request.method === 'OPTIONS') return;
     requests.push(`${request.method} ${new URL(request.url).pathname}`);
   });
 });
