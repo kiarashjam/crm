@@ -36,6 +36,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Serilog.AspNetCore"
         update-types: ["version-update:semver-major"]
+      # Application Insights 3 is rebuilt on OpenTelemetry, and Serilog.Sinks.ApplicationInsights
+      # (5.0.1, the latest) still requires Microsoft.ApplicationInsights below 3.0: upgrading would
+      # cut the server's logs and the monitoring alerts off from Azure. Lift this once the sink
+      # supports 3.x, or when logging moves to OpenTelemetry (docs/MONITORING.md).
+      - dependency-name: "Microsoft.ApplicationInsights*"
+        update-types: ["version-update:semver-major"]
     # The API runs on .NET 8. These packages take a new major version with each .NET release
     # and move together with a framework upgrade, never one by one (a major one alone on
     # .NET 8 broke the build in #128), so only their minor and patch updates are proposed.
