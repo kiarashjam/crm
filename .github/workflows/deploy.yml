@@ -31,7 +31,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: '20'
+  # Vitest 5 and MSW 3 need Node 22.12 or later; Node 20 left support in April 2026.
+  NODE_VERSION: '22'
 
 jobs:
   checks:

@@ -77,6 +77,9 @@ describe('Settings › Assistant', () => {
     render(withQueries(<AssistantSection />));
 
     const box = await screen.findByLabelText('Calls a month');
+    // The box is drawn empty, and filled with the limit read just after: typing before then
+    // would be overwritten mid-way.
+    await waitFor(() => expect(box).toHaveValue(300));
     await user.clear(box);
     await user.type(box, '500');
     await user.click(screen.getByRole('button', { name: 'Save limit' }));
@@ -91,6 +94,9 @@ describe('Settings › Assistant', () => {
     render(withQueries(<AssistantSection />));
 
     const box = await screen.findByLabelText('Calls a month');
+    // The box is drawn empty, and filled with the limit read just after: typing before then
+    // would be overwritten mid-way.
+    await waitFor(() => expect(box).toHaveValue(300));
     await user.clear(box);
     await user.type(box, '5000');
     expect(screen.getByRole('button', { name: 'Save limit' })).toBeDisabled();

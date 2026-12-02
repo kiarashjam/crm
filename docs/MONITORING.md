@@ -515,6 +515,24 @@ To collect less: drop the HTTP logs (remove `AppServiceHTTPLogs` from
 Information or above in production, and lower the availability tests' locations or
 frequency.
 
+## Application Insights 3 (not yet)
+
+The API runs Application Insights SDK **2.x** on purpose. SDK 3.x is rebuilt on OpenTelemetry:
+its own initializers and processors are gone, so the three pieces in
+`backend/src/ACI.WebApi/Monitoring/ApplicationInsights.cs` (the "cadence-api" role name, the
+redaction of secret path segments and query strings from request telemetry, and the sampling
+that never drops an exception or a `monitoring.*` event) become OpenTelemetry processors. The
+blocker is `Serilog.Sinks.ApplicationInsights`: its latest version (5.0.1) requires
+Microsoft.ApplicationInsights below 3.0, and it carries every log line, exception and alert to
+Azure. Dependabot holds the major version back (`.github/dependabot.yml`).
+
+The move, when the sink supports 3.x or logging goes to OpenTelemetry directly:
+1. the role name as the OpenTelemetry resource's `service.name`;
+2. the redaction as an Activity processor on `url.path`, `url.query` and the display name,
+   with the tests in `ApplicationInsightsTests` kept;
+3. the sampling as a sampler that keeps exceptions and `monitoring.*` logs;
+4. Serilog to Azure Monitor through OpenTelemetry logging, then remove the Serilog sink.
+
 ## Pavillon 46
 
 - Its web app gets the same setup: the connection string, the health check path, its

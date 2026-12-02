@@ -133,7 +133,7 @@ export async function saveLeadPipeline(args: SavePipelineArgs): Promise<SavePipe
   const merges = !!lead.version || servesDemoData();
   const pipelineState = merges ? JSON.stringify(pipelinePatch(args.base, pipeline)) : serializePipeline(pipeline);
 
-  let updated: Lead | null = null;
+  let updated: Lead | null;
   try {
     updated = await updateLead(lead.id, { pipelineState });
   } catch {

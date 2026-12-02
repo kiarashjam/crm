@@ -263,7 +263,7 @@ export function pipelinePatch(base: LeadPipeline, next: LeadPipeline): PipelineF
  * mode, which keeps leads in this browser and has no server to do it.
  */
 export function applyPipelinePatch(stored: string | null | undefined, patch: string): string {
-  let base: unknown = {};
+  let base: unknown;
   try {
     base = stored ? JSON.parse(stored) : {};
   } catch {

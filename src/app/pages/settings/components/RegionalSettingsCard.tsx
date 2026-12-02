@@ -24,7 +24,7 @@ const LOCALES = ['de-CH', 'fr-CH', 'it-CH', 'en-CH', 'de-DE', 'de-AT', 'fr-FR', 
 
 /** Every IANA zone this browser knows, with the workspace's own first if it is not among them. */
 function timeZones(current: string): string[] {
-  let zones: string[] = [];
+  let zones: string[];
   try {
     const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
     zones = intl.supportedValuesOf?.('timeZone') ?? [];

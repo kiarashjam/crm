@@ -21,7 +21,7 @@ The code is original, not a fork of another CRM. Third-party libraries are liste
 
 ## Prerequisites
 
-- Node.js 20 and npm
+- Node.js 22.12 or later, and npm
 - .NET 8 SDK
 - Docker, for a local SQL Server and the backend API tests
 
