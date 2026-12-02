@@ -241,13 +241,25 @@ export function welcomeEmails(settings: OnboardingSettings | null | undefined): 
 
 /**
  * The welcome email a handoff in `language` gets, as the server picks it: the one written in
- * that language, else the default language's; null when neither is, and the portal sends its own design.
+ * that language. Null when there is none in it: with none in any language the portal sends its
+ * own design; with one in another language only, the handoff is refused (see
+ * welcomeEmailMissing), never sent the other language's letter.
  */
-export function welcomeEmailFor(
+export function welcomeEmailFor(emails: OnboardingEmail[], language: OnboardingLanguage): OnboardingEmail | null {
+  return emails.find((e) => e.language === language && emailWritten(e)) ?? null;
+}
+
+/**
+ * When a welcome in `language` cannot go: the workspace wrote its welcome email in another
+ * language but not in this one. Names a language it can go in instead (the default, if written).
+ */
+export function welcomeEmailMissing(
   emails: OnboardingEmail[], language: OnboardingLanguage, defaultLanguage: OnboardingLanguage,
-): OnboardingEmail | null {
+): { missing: OnboardingLanguage; instead: OnboardingLanguage } | null {
   const written = emails.filter((e) => emailWritten(e));
-  return written.find((e) => e.language === language) ?? written.find((e) => e.language === defaultLanguage) ?? null;
+  if (written.length === 0 || written.some((e) => e.language === language)) return null;
+  const instead = written.find((e) => e.language === defaultLanguage) ?? written[0]!;
+  return { missing: language, instead: instead.language };
 }
 
 /** "Pavillon 46 <hello@pavillon46.ch>", or the name alone when the portal uses its own address. */

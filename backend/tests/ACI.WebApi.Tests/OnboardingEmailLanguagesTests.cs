@@ -17,7 +17,8 @@ namespace ACI.WebApi.Tests;
 
 /// <summary>
 /// The welcome email in each language: kept per language, and a handoff takes the one in its
-/// own language, else the default language's, else the portal's own design.
+/// own language. Never another language's: with none in its language but one in another, the
+/// team is told and chooses; with none in any, the portal sends its own design.
 /// </summary>
 public class OnboardingEmailLanguagesTests
 {
@@ -139,7 +140,7 @@ public class OnboardingEmailLanguagesTests
     }
 
     [Fact]
-    public async Task ALanguageWithNoEmailTakesTheDefaultLanguages_AndWithNeitherThePortalSendsItsOwn()
+    public async Task ALanguageWithNoEmailIsNeverSentAnotherLanguagesLetter_TheTeamIsToldAndChooses()
     {
         await using var app = new App();
         var (owner, _) = await SetUpAsync(app);
@@ -150,33 +151,48 @@ public class OnboardingEmailLanguagesTests
         }))).StatusCode.Should().Be(HttpStatusCode.OK);
         (await JsonAsync(await owner.GetAsync("/api/onboarding/settings"))).GetProperty("emails").GetArrayLength().Should().Be(1);
 
-        var english = await PreviewAsync(owner, "en");
-        english.GetProperty("subject").GetString().Should().Be("Bienvenue, Jean", "an English handoff takes the French email, as every handoff did before languages");
-        english.GetProperty("html").GetString().Should().Contain("Bonjour Jean, début : to be confirmed", "the placeholders are filled in the handoff's language, as before");
-        english.GetProperty("usesReceiverDesign").GetBoolean().Should().BeFalse();
-
-        // A handoff of its own email keeps it, whatever the workspace has.
-        (await owner.PostAsync($"/api/deals/{await DealAsync(owner, "Jean Dupont", "jean@example.ch")}/onboarding", Body(new
+        // Someone who chose English is not sent the French letter: the preview and the handoff
+        // both say there is no English email yet, and what to do.
+        var preview = await owner.PostAsync("/api/onboarding/preview", Body(new
         {
-            language = "en", emailSubject = "Just for Jean", emailHtml = "<p>Only this one, {{firstName}}</p>",
-        }))).StatusCode.Should().Be(HttpStatusCode.Created);
-        await app.DispatchOutboxAsync();
-        Handed(app).Should().Be(("Just for Jean", "<p>Only this one, Jean</p>"));
+            name = "Jean Dupont", email = "jean@example.ch", startUndetermined = true, language = "en",
+        }));
+        preview.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var refused = (await preview.Content.ReadAsStringAsync());
+        refused.Should().Contain("Onboarding.NoWelcomeInLanguage")
+            .And.Contain("There is no English welcome email yet")
+            .And.Contain("send this welcome in French");
+        var deal = await DealAsync(owner, "Jean Dupont", "jean@example.ch");
+        (await owner.PostAsync($"/api/deals/{deal}/onboarding", Body(new { language = "en" })))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        app.Hook.Bodies.Should().BeEmpty("nothing was handed to the portal");
 
-        // English alone, with French as the default: a French handoff gets the portal's design.
-        (await owner.PutAsync("/api/onboarding/settings", Body(new { webhookUrl = Portal, emails = new[] { English } })))
-            .StatusCode.Should().Be(HttpStatusCode.OK);
-        (await PreviewAsync(owner, "fr")).GetProperty("usesReceiverDesign").GetBoolean().Should().BeTrue();
-        (await PreviewAsync(owner, "en")).GetProperty("subject").GetString().Should().Be("Welcome, Jean");
-        (await owner.PostAsync($"/api/deals/{await DealAsync(owner, "Marie Curie", "marie@example.ch")}/onboarding", Body(new { language = "fr" })))
+        // Sent in French, as the team chose, it goes with the French letter.
+        (await owner.PostAsync($"/api/deals/{deal}/onboarding", Body(new { language = "fr" })))
             .StatusCode.Should().Be(HttpStatusCode.Created);
         await app.DispatchOutboxAsync();
-        Handed(app).Should().Be(((string?)null, (string?)null), "no email is handed over: the portal sends its own design");
+        Handed(app).Subject.Should().Be("Bienvenue, Jean");
 
-        // With English the default, French takes the English email.
-        (await owner.PutAsync("/api/onboarding/settings", Body(new { webhookUrl = Portal, defaultLanguage = "en", emails = new[] { English } })))
+        // A handoff of its own email keeps it, whatever the workspace has.
+        (await owner.PostAsync($"/api/deals/{await DealAsync(owner, "Anna Weber", "anna@example.ch")}/onboarding", Body(new
+        {
+            language = "en", emailSubject = "Just for Anna", emailHtml = "<p>Only this one, {{firstName}}</p>",
+        }))).StatusCode.Should().Be(HttpStatusCode.Created);
+        await app.DispatchOutboxAsync();
+        Handed(app).Should().Be(("Just for Anna", "<p>Only this one, Anna</p>"));
+
+        // English alone: a French handoff is refused the same way, the English one goes.
+        (await owner.PutAsync("/api/onboarding/settings", Body(new { webhookUrl = Portal, emails = new[] { English } })))
             .StatusCode.Should().Be(HttpStatusCode.OK);
-        (await PreviewAsync(owner, "fr")).GetProperty("subject").GetString().Should().Be("Welcome, Jean");
+        (await owner.PostAsync("/api/onboarding/preview", Body(new { name = "Jean Dupont", email = "jean@example.ch", startUndetermined = true, language = "fr" })))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await PreviewAsync(owner, "en")).GetProperty("subject").GetString().Should().Be("Welcome, Jean");
+
+        // With none written at all, the portal sends its own design, in any language.
+        (await owner.PutAsync("/api/onboarding/settings", Body(new { webhookUrl = Portal, emails = Array.Empty<object>() })))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await PreviewAsync(owner, "en")).GetProperty("usesReceiverDesign").GetBoolean().Should().BeTrue();
+        (await PreviewAsync(owner, "fr")).GetProperty("usesReceiverDesign").GetBoolean().Should().BeTrue();
     }
 
     [Fact]

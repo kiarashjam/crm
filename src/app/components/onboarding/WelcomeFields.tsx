@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { CalendarClock, CalendarDays, Code2, Crown, HelpCircle, Languages, MessageSquareHeart, Plus, Settings2 } from 'lucide-react';
+import { CalendarClock, CalendarDays, Code2, Crown, HelpCircle, Languages, MessageSquareHeart, Plus, Settings2, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Input } from '@/app/components/ui/input';
 import { DateInput } from '@/app/components/DateInput';
@@ -9,7 +9,7 @@ import { Textarea } from '@/app/components/ui/textarea';
 import { cn } from '@/app/components/ui/utils';
 import { welcomeEmailFor, welcomeEmails, type OnboardingSettings } from '@/app/api/onboarding';
 import { useModules } from '@/app/hooks/useModules';
-import type { WelcomeDraft } from './welcome';
+import { welcomeLanguageProblem, type WelcomeDraft } from './welcome';
 import { EmailImageTools } from './EmailImageTools';
 import { FIELD_LABELS } from './simpleEmail';
 
@@ -83,9 +83,22 @@ export function WelcomeFields({
   const clubOn = useModules().club;
   const configured = Boolean(settings?.configured);
   const open = !showToggle || draft.send;
-  // The workspace's email in the language chosen (else its default language's), as the handoff will take it.
-  const template = settings ? welcomeEmailFor(welcomeEmails(settings), draft.language, settings.defaultLanguage) : null;
+  // The workspace's email in the language chosen, as the handoff will take it: never another language's.
+  const emails = settings ? welcomeEmails(settings) : [];
+  const template = welcomeEmailFor(emails, draft.language);
   const hasTemplate = Boolean(template?.html);
+  // Written in another language but not this one: it cannot go as it is (the server refuses too).
+  const problem = welcomeLanguageProblem(draft, settings);
+  const languageName = (l: 'fr' | 'en') => (l === 'fr' ? 'French' : 'English');
+
+  /** The language changes; an "own email" still as the template was follows it into the new language. */
+  const setLanguage = (language: 'fr' | 'en') => {
+    if (language === draft.language) return;
+    const next = welcomeEmailFor(emails, language);
+    const untouched = draft.customEmail
+      && draft.emailHtml === (template?.html ?? '') && draft.emailSubject === (template?.subject ?? '');
+    set(untouched ? { language, emailSubject: next?.subject ?? '', emailHtml: next?.html ?? '' } : { language });
+  };
 
   return (
     <div className="space-y-3">
@@ -180,7 +193,7 @@ export function WelcomeFields({
                             type="button"
                             role="radio"
                             aria-checked={draft.language === l}
-                            onClick={() => set({ language: l })}
+                            onClick={() => setLanguage(l)}
                             className={cn(
                               'rounded-md px-3 py-1 text-sm font-medium transition',
                               draft.language === l ? 'bg-slate-900 text-white shadow' : 'text-slate-500 hover:text-slate-800',
@@ -190,6 +203,29 @@ export function WelcomeFields({
                           </button>
                         ))}
                       </div>
+                      {problem && (
+                        <div role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+                          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+                          <div className="space-y-2">
+                            <p>
+                              There is no {languageName(problem.missing)} welcome email yet, so this welcome cannot go in {languageName(problem.missing)}.
+                              It is never sent in {languageName(problem.instead)} instead without you choosing it.
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                              <button
+                                type="button"
+                                onClick={() => setLanguage(problem.instead)}
+                                className="font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 dark:text-amber-100"
+                              >
+                                Send it in {languageName(problem.instead)}
+                              </button>
+                              <Link to="/settings?tab=welcome" className="font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700 dark:text-amber-100">
+                                Write the {languageName(problem.missing)} email
+                              </Link>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                     {/* With the club turned off there are no members to add them to (the server adds nobody). */}
                     {clubOn && (
@@ -208,9 +244,11 @@ export function WelcomeFields({
                     <p className="flex-1 text-sm text-slate-700">
                       {draft.customEmail
                         ? 'This email only'
-                        : hasTemplate
-                          ? 'Your welcome template'
-                          : "The portal's own welcome design"}
+                        : problem
+                          ? `No ${languageName(problem.missing)} welcome email yet`
+                          : hasTemplate
+                            ? 'Your welcome template'
+                            : "The portal's own welcome design"}
                     </p>
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-500">
                       Own email

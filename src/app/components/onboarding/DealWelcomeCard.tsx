@@ -14,7 +14,7 @@ import {
 import { OnboardingTimeline, useDealOnboarding } from './OnboardingTimeline';
 import { WelcomeConfirmDialog } from './WelcomeConfirmDialog';
 import { WelcomeFields } from './WelcomeFields';
-import { draftFrom, startLabel, toPreviewRequest, toStartRequest, type WelcomeDraft } from './welcome';
+import { draftFrom, startLabel, toPreviewRequest, toStartRequest, welcomeLanguageProblem, type WelcomeDraft } from './welcome';
 
 const STATUS: Record<string, { label: string; className: string }> = {
   queued: { label: 'Handing over', className: 'bg-orange-100 text-orange-700' },
@@ -143,7 +143,12 @@ export function DealWelcomeCard({ dealId, contactName, dealName, index }: { deal
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setComposing(false)}>Cancel</Button>
-            <Button type="button" onClick={() => setConfirming(true)} className="bg-gradient-to-r from-orange-500 to-pink-500 text-white">
+            <Button
+              type="button"
+              onClick={() => setConfirming(true)}
+              disabled={welcomeLanguageProblem(draft, settings) !== null}
+              className="bg-gradient-to-r from-orange-500 to-pink-500 text-white"
+            >
               Preview &amp; confirm
             </Button>
           </div>

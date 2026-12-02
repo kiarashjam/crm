@@ -2,6 +2,7 @@
 // when they start (or that it is still to be decided), the language, and optionally an
 // email of this deal's own instead of the workspace's template.
 
+import { welcomeEmailMissing, welcomeEmails } from '@/app/api/onboarding';
 import type { OnboardingLanguage, OnboardingPreviewRequest, OnboardingSettings, StartOnboardingRequest } from '@/app/api/onboarding';
 import { currentDateLocale } from '@/app/i18n/current';
 
@@ -84,4 +85,18 @@ export function startLabel(startsOnUtc?: string | null, undetermined?: boolean):
   if (!startsOnUtc || undetermined) return 'To be decided';
   const d = new Date(startsOnUtc.length === 10 ? `${startsOnUtc}T00:00:00` : startsOnUtc);
   return Number.isNaN(d.getTime()) ? 'To be decided' : d.toLocaleDateString(currentDateLocale(), { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/**
+ * Why this welcome cannot go as it stands: the workspace wrote its welcome email in another
+ * language but not in the one chosen, and the welcome has no email of its own. Someone who
+ * chose English is never sent the French letter: the team writes the English one, or sends
+ * this welcome in the other language.
+ */
+export function welcomeLanguageProblem(
+  draft: WelcomeDraft, settings: OnboardingSettings | null | undefined,
+): { missing: OnboardingLanguage; instead: OnboardingLanguage } | null {
+  if (!settings) return null;
+  if (draft.customEmail && draft.emailHtml.trim()) return null;
+  return welcomeEmailMissing(welcomeEmails(settings), draft.language, settings.defaultLanguage);
 }
