@@ -22,11 +22,6 @@ export interface AudienceFilters {
   createdFrom: string;
   createdTo: string;
   includeConverted: boolean;
-  /**
-   * Only people who read the letter's language (their own, else the workspace's). On unless
-   * turned off: the letter is in one language, and goes again in the other for the rest.
-   */
-  sameLanguage: boolean;
 }
 
 export const DEFAULT_FILTERS: AudienceFilters = {
@@ -38,7 +33,6 @@ export const DEFAULT_FILTERS: AudienceFilters = {
   createdFrom: '',
   createdTo: '',
   includeConverted: false,
-  sameLanguage: true,
 };
 
 /** A status meaning the person is out: lost, or said they are not interested. */
@@ -85,7 +79,10 @@ export function toAudienceRequest(
     request.createdFrom = daysAgo(Number(filters.created), today);
   }
   if (filters.includeConverted) request.includeConverted = true;
-  if (filters.sameLanguage && language) request.language = language;
+  // Always only the people who read the letter's language (their own, else the workspace's):
+  // someone who chose English never gets the French letter. The other language goes as a
+  // second newsletter.
+  if (language) request.language = language;
   return request;
 }
 

@@ -168,8 +168,9 @@ describe('inviting leads to a meeting', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Invite to a meeting' });
     await waitFor(() => expect(count()).toHaveTextContent('21 leads will receive it'), { timeout: 3000 });
 
-    const only = within(dialog).getByRole('switch', { name: 'Only people who read French' });
-    expect(only).toHaveAttribute('aria-checked', 'true');
+    // Not a choice: someone who chose English never gets the French letter.
+    expect(within(dialog).getByText('Goes only to people who read French')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('switch', { name: /people who read/ })).not.toBeInTheDocument();
     expect(last(asked.audience)).toMatchObject({ language: 'fr' });
     expect(within(dialog).getByText('6 leads read another language')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: /6 left out/ }));
@@ -179,13 +180,9 @@ describe('inviting leads to a meeting', () => {
     await user.click(within(within(dialog).getByRole('group', { name: 'Letter in' })).getByRole('button', { name: 'English' }));
     await waitFor(() => expect(count()).toHaveTextContent('3 leads will receive it'), { timeout: 3000 });
     expect(last(asked.audience)).toMatchObject({ language: 'en' });
-    expect(within(dialog).getByRole('switch', { name: 'Only people who read English' })).toBeInTheDocument();
-
-    // Turned off: everyone, whatever they read.
-    await user.click(within(dialog).getByRole('switch', { name: 'Only people who read English' }));
-    await waitFor(() => expect(count()).toHaveTextContent('27 leads will receive it'), { timeout: 3000 });
-    expect(last(asked.audience)).not.toHaveProperty('language');
-    expect(within(dialog).queryByText(/read another language/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Goes only to people who read English')).toBeInTheDocument();
+    // Every count asked for the letter's language: never everyone, whatever they read.
+    expect(asked.audience.every((body) => body.language === 'fr' || body.language === 'en')).toBe(true);
   });
 
   it('is offered only to someone who may send it', async () => {

@@ -78,16 +78,11 @@ export function AudienceStep({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             {/* Wide enough for its words: on a phone the letter's language goes below it. */}
             <div className="flex min-w-[15rem] flex-1 items-center gap-3">
-              <Switch
-                id={`${ids}-same-language`}
-                checked={filters.sameLanguage}
-                onCheckedChange={(sameLanguage) => set({ sameLanguage })}
-                aria-describedby={`${ids}-language-hint`}
-              />
-              <Label id={`${ids}-language`} htmlFor={`${ids}-same-language`} className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">
+              {/* Not a choice: a letter only ever goes to the people who read its language. */}
+              <p id={`${ids}-language`} className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">
                 <Languages className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-300" aria-hidden />
                 {t(language === 'fr' ? 'leadLanguage.onlyFr' : 'leadLanguage.onlyEn')}
-              </Label>
+              </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <span className="text-xs text-slate-500 dark:text-slate-400" aria-hidden>{t('leadLanguage.letterIn')}</span>
@@ -100,7 +95,7 @@ export function AudienceStep({
             </div>
           </div>
           <p id={`${ids}-language-hint`} className="mt-2 text-xs text-slate-600 dark:text-slate-300">{t('leadLanguage.onlyHint')}</p>
-          {filters.sameLanguage && otherLanguage > 0 && on.length > 0 && (
+          {otherLanguage > 0 && on.length > 0 && (
             <p className="mt-1.5 text-xs font-medium text-sky-800 dark:text-sky-200">{t('leadLanguage.otherLanguage', { count: otherLanguage })}</p>
           )}
         </section>
