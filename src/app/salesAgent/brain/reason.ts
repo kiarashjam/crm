@@ -28,7 +28,7 @@ function idsFromHref(href: string): { leadId?: string; dealId?: string; contactI
   const match = /^\/(leads|deals|contacts)\/([^/]+)$/.exec(href);
   if (!match) return {};
   const raw = match[2] ?? '';
-  let id = raw;
+  let id: string;
   try {
     id = decodeURIComponent(raw);
   } catch {

@@ -119,7 +119,7 @@ export function readSsoLanding(hash: string): { code: string | null; error: stri
 export async function completeSso(code: string): Promise<{
   response: LoginResponse; returnTo: string | null; kept: KeptWorkspace | null; language: Language | null | undefined;
 }> {
-  let pending: PendingSso | null = null;
+  let pending: PendingSso | null;
   try {
     pending = JSON.parse(sessionStorage.getItem(SSO_KEY) ?? 'null') as PendingSso | null;
   } catch {

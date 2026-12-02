@@ -196,7 +196,7 @@ function applyMockLeadFilters(leads: Lead[], params: LeadListParams): Lead[] {
   };
 
   result.sort((a, b) => {
-    let cmp = 0;
+    let cmp: number;
     switch (sortBy) {
       case 'email':
         cmp = a.email.localeCompare(b.email, undefined, { sensitivity: 'base' });
