@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ACI.Application.Configuration;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
@@ -85,7 +86,11 @@ public class SiteAnalyticsIngestTests
         rows[0].SessionKey.Should().NotBe(SessionId);
 
         // Nothing that names anyone or opens anything; no title, screen, utm_term or utm_content.
-        var stored = JsonSerializer.Serialize(rows);
+        // Read with the hashes and times blanked: their random digits could hold "844" (the
+        // screen's height) by chance, and the test would fail on luck rather than on a leak.
+        var stored = Regex.Replace(JsonSerializer.Serialize(rows), "\"[0-9a-f]{32}\"", "\"<hash>\"");
+        stored = Regex.Replace(stored, @"\d{4}-\d{2}-\d{2}T[0-9:.]+Z?", "<time>");
+        stored = Regex.Replace(stored, "\"Id\":\\d+", "\"Id\":0");
         foreach (var secret in new[] { "198.51.100.23", SessionId, SigningToken, Guid1, "jane", "Jane", "trk=", "utm_source=", "search?q",
                      "Pricing — CadenceE", "Sign your contract", "844", "hero", "\"crm\"" })
             stored.Should().NotContain(secret);
