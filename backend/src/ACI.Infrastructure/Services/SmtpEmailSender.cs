@@ -185,7 +185,8 @@ public sealed class SmtpEmailSender : IEmailSender
         if (!string.IsNullOrEmpty(_options.SmtpUser))
             await client.AuthenticateAsync(_options.SmtpUser, _options.SmtpPassword, ct);
 
-        await client.SendAsync(message, ct);
+        // MailKit 5 sends a request: the message, to the addresses its headers name.
+        await client.SendAsync(new MailKit.SendRequest(message), ct);
         await client.DisconnectAsync(true, ct);
     }
 
