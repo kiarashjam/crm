@@ -79,7 +79,7 @@ import {
 
 // Import extracted components from leads folder
 import { AddLeadDialog } from './leads/AddLeadDialog';
-import { ConvertWelcomeChoice, WelcomeConfirmDialog, WelcomeProgressDialog, draftFrom, toPreviewRequest, toStartRequest, type WelcomeDraft } from '@/app/components/onboarding';
+import { ConvertWelcomeChoice, WelcomeConfirmDialog, WelcomeProgressDialog, draftFrom, toPreviewRequest, toStartRequest, welcomeLanguageProblem, type WelcomeDraft } from '@/app/components/onboarding';
 import { getOnboardingSettings, type OnboardingSettings, type StartOnboardingRequest } from '@/app/api/onboarding';
 import { StatusFilterMultiSelect } from './leads/components/StatusFilterMultiSelect';
 import { BulkActionsBar } from './leads/components/BulkActionsBar';
@@ -2927,7 +2927,7 @@ export default function Leads() {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={converting || !convertChoiceMade}
+                  disabled={converting || !convertChoiceMade || (welcomeGoes && welcomeLanguageProblem(welcome, onboardingSettings) !== null)}
                   className="flex-[2] h-11 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-700 hover:to-teal-600 text-white font-medium shadow-lg shadow-emerald-200/50 transition-all disabled:opacity-50"
                 >
                   {converting ? (

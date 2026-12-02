@@ -298,7 +298,9 @@ public sealed class OnboardingService : IOnboardingService
 
         var values = await ValuesAsync(organizationId, userId, name, email, company, dealName, request.WelcomeMessage,
             request.StartsOnUtc, request.StartUndetermined, language, ct);
-        // Unless it is given an email of its own: the workspace's in this language, else in its default language.
+        // Unless it is given an email of its own: the workspace's in this language. Written in
+        // another language only, it is refused, as the handoff would be.
+        if (MissingLanguageError(settings, language, request.EmailHtml) is { } missing) return missing;
         var template = WelcomeEmailFor(settings, language);
         var subjectTemplate = Blank(request.EmailSubject) ?? template?.Subject;
         var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? template?.Html : request.EmailHtml;
@@ -400,8 +402,10 @@ public sealed class OnboardingService : IOnboardingService
         var values = await ValuesAsync(organizationId, userId, person.Name, person.Email, person.Company, person.Deal.Name,
             request.WelcomeMessage, startsOn, undetermined, language, ct);
 
-        // This handoff's own email, else the workspace's in the handoff's language, else in its
-        // default language, else none and the portal sends its own design.
+        // This handoff's own email, else the workspace's in the handoff's language, else none and
+        // the portal sends its own design. Never the letter of another language: a workspace that
+        // wrote its welcome in French only is told so, and chooses.
+        if (MissingLanguageError(settings, language, request.EmailHtml) is { } missing) return missing;
         var template = WelcomeEmailFor(settings, language);
         var subjectTemplate = Blank(request.EmailSubject) ?? template?.Subject;
         var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? template?.Html : request.EmailHtml;
@@ -994,15 +998,29 @@ public sealed class OnboardingService : IOnboardingService
 
     /// <summary>
     /// The workspace's welcome email for a handoff in <paramref name="language"/>: the one written
-    /// in it, else the default language's (as every handoff had before there were languages);
-    /// null when neither is written, and the receiver sends its own design.
+    /// in it. Null when the workspace has written none at all, and the receiver sends its own
+    /// design. A workspace that wrote one in another language only is never answered with that
+    /// one: someone who chose English does not get the French letter (see <see cref="MissingLanguageError"/>).
     /// </summary>
-    internal static OnboardingEmailVersion? WelcomeEmailFor(OnboardingSettings? settings, string language)
+    internal static OnboardingEmailVersion? WelcomeEmailFor(OnboardingSettings? settings, string language) =>
+        settings?.Emails.FirstOrDefault(v => v.Language == language && Written(v));
+
+    private static bool Written(OnboardingEmailVersion v) => !string.IsNullOrWhiteSpace(v.Subject) || !string.IsNullOrWhiteSpace(v.Html);
+
+    /// <summary>
+    /// Why a welcome in <paramref name="language"/> cannot go: the workspace wrote its welcome email
+    /// in another language but not in this one, and no email of the handoff's own was given. Null
+    /// when it can go: written in this language, written in none (the receiver's design), or given.
+    /// </summary>
+    internal static Error? MissingLanguageError(OnboardingSettings? settings, string language, string? ownHtml)
     {
-        static bool Written(OnboardingEmailVersion v) => !string.IsNullOrWhiteSpace(v.Subject) || !string.IsNullOrWhiteSpace(v.Html);
-        if (settings == null) return null;
-        return settings.Emails.FirstOrDefault(v => v.Language == language && Written(v))
-            ?? settings.Emails.FirstOrDefault(v => v.Language == settings.DefaultLanguage && Written(v));
+        if (!string.IsNullOrWhiteSpace(ownHtml) || settings == null) return null;
+        var written = settings.Emails.Where(Written).Select(v => v.Language).Distinct().ToList();
+        if (written.Count == 0 || written.Contains(language)) return null;
+        var other = written.Contains(settings.DefaultLanguage) ? settings.DefaultLanguage : written[0];
+        return new Error("Onboarding.NoWelcomeInLanguage",
+            $"There is no {LanguageName(language)} welcome email yet, so this welcome cannot go in {LanguageName(language)}. "
+            + $"Write it in Settings › Welcome & portal, or send this welcome in {LanguageName(other)}.");
     }
 
     private static string DefaultSubject(string language, string? workspace) => language == "fr"
