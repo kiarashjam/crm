@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ACI.Application.Interfaces;
 using ACI.Domain.Entities;
 using ACI.WebApi.Services;
@@ -139,7 +140,10 @@ public class MonitoringSignalsTests
         alerts["portal.ping.failed"].Values["Count"].Should().Be(1);
         ((string)alerts["portal.ping.failed"].Values["Detail"]!).Should().Contain(other.ToString());
 
-        var everything = string.Join("\n", w.Log.Entries.Select(e => e.Message));
+        // The ids an alert names are random, and one can hold "550" by chance: they are blanked
+        // before looking for anyone's details.
+        var everything = Regex.Replace(string.Join("\n", w.Log.Entries.Select(e => e.Message)),
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<id>");
         foreach (var personal in new[] { "jean", "Jean", "anna@", "Marie", "private.example", "550" })
             everything.Should().NotContain(personal, "an alert says counts, job names and ids, never anyone's details");
 
