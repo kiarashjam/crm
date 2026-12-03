@@ -21,7 +21,7 @@ export async function loadRenderer() {
       ssrManifest: false,
       copyPublicDir: false,
       minify: false,
-      rollupOptions: { output: { entryFileNames: 'entry-prerender.mjs' } },
+      rolldownOptions: { output: { entryFileNames: 'entry-prerender.mjs' } },
     },
   });
   return import(pathToFileURL(path.join(outDir, 'entry-prerender.mjs')).href);
