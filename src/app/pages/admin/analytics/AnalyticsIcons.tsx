@@ -1,10 +1,12 @@
 // The small pictures the analytics put beside a name: where a visit came from, and the
 // device, browser and system it used. A known source gets its colour and mark; anything
 // else a neutral globe. Every icon is decorative: the name always stands beside it.
+// Brands are drawn as letters or a plain picture, not their logos: lucide 1.0 removed its
+// brand marks, as brands' own rules govern how their logos may be drawn.
 
 import type { ComponentType } from 'react';
 import {
-  Apple, Bot, Chrome, Compass, Facebook, Flame, Globe, Instagram, Laptop, Link2, Linkedin, Mail, Megaphone, Monitor,
+  Aperture, Apple, Bot, Camera, Compass, Flame, Globe, Laptop, Link2, Mail, Megaphone, Monitor,
   Smartphone, Sparkles, Tablet, Terminal,
 } from 'lucide-react';
 import { cn } from '@/app/components/ui/utils';
@@ -22,9 +24,9 @@ const SOURCE_LOOK: Record<string, SourceLook> = {
   google: { letters: 'G', tile: 'bg-white text-[#4285f4] ring-slate-200 dark:bg-slate-900 dark:ring-white/15' },
   bing: { letters: 'b', tile: 'bg-teal-50 text-teal-700 ring-teal-100 dark:bg-teal-500/10 dark:text-teal-300 dark:ring-teal-500/20' },
   duckduckgo: { letters: 'D', tile: 'bg-orange-50 text-[#de5833] ring-orange-100 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20' },
-  linkedin: { icon: Linkedin, tile: 'bg-[#0a66c2] text-white ring-[#0a66c2]/30' },
-  facebook: { icon: Facebook, tile: 'bg-[#1877f2] text-white ring-[#1877f2]/30' },
-  instagram: { icon: Instagram, tile: 'bg-gradient-to-br from-amber-400 via-pink-500 to-violet-600 text-white ring-pink-500/30' },
+  linkedin: { letters: 'in', tile: 'bg-[#0a66c2] text-white ring-[#0a66c2]/30' },
+  facebook: { letters: 'f', tile: 'bg-[#1877f2] text-white ring-[#1877f2]/30' },
+  instagram: { icon: Camera, tile: 'bg-gradient-to-br from-amber-400 via-pink-500 to-violet-600 text-white ring-pink-500/30' },
   x: { letters: '𝕏', tile: 'bg-black text-white ring-black/30 dark:bg-white dark:text-black dark:ring-white/30' },
   ai: { icon: Sparkles, tile: 'bg-violet-50 text-violet-600 ring-violet-100 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/20' },
   email: { icon: Mail, tile: 'bg-sky-50 text-sky-600 ring-sky-100 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/20' },
@@ -90,7 +92,7 @@ export function deviceIcon(device: string): Icon {
 /** The browser, by its family. */
 export function browserIcon(browser: string): Icon {
   const b = (browser ?? '').toLowerCase();
-  if (b.includes('chrome') || b.includes('chromium') || b.includes('edge') || b.includes('brave') || b.includes('opera')) return Chrome;
+  if (b.includes('chrome') || b.includes('chromium') || b.includes('edge') || b.includes('brave') || b.includes('opera')) return Aperture;
   if (b.includes('firefox')) return Flame;
   if (b.includes('safari')) return Compass;
   return Globe;
