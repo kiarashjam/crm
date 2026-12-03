@@ -48,13 +48,11 @@ export default defineConfig(({ mode }) => {
     build: {
       // The prerender (scripts/seo/prerender.mjs) reads which chunks each page needs.
       manifest: true,
-      rollupOptions: {
-        output: {
-          // Icons and helpers shared by two lazy pages otherwise each get a chunk of a few
-          // hundred bytes, and a page waits for dozens of them; small chunks are merged.
-          experimentalMinChunkSize: 10_000,
-        },
-      },
+      // Rollup's experimentalMinChunkSize merged the tiny chunks of icons and helpers that
+      // lazy pages share. Rolldown, which Vite 8 builds with, has no such option, and needs
+      // none: it keeps what the first page needs in two files (Vite 6 made three) and a lazy
+      // page loads a median of two files. Its experimentalInlineCommonChunks was tried and
+      // split the first page into ten.
     },
     server: {
       proxy: {
