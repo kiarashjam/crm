@@ -69,6 +69,7 @@ import { activityTime, isOurResponse, type ActivityFactsPayload } from '@/app/li
 import { ScoreGauge } from './leads/detail/ScoreGauge';
 import { SalesTrackerCard } from './leads/detail/SalesTrackerCard';
 import { ReferralCard } from './leads/detail/ReferralCard';
+import { MeetingRequestsCard } from './leads/detail/MeetingRequestsCard';
 import RelationshipsCard from '@/app/components/RelationshipsCard';
 import { PersonMembershipCard } from '@/app/components/MembershipLinks';
 import AiNextActionCard from '@/app/components/AiNextActionCard';
@@ -1109,6 +1110,9 @@ export default function LeadDetailPage() {
           <div className="grid w-full gap-5 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]">
             {/* Main column */}
             <div className="min-w-0 space-y-4">
+              {/* A meeting asked for on the website waits for an answer, so it comes first.
+                  Approving it moves the lead's stage and writes to its activity: both are read again. */}
+              <MeetingRequestsCard leadId={lead.id} leadName={lead.name} readOnly={isReadOnly} onChanged={refreshLead} />
               <motion.div {...rise(0.14)}>
                 <NextActionsSlot className="mb-4" />
                 {/* Status ↔ pipeline relationship: how the automation is behaving,
