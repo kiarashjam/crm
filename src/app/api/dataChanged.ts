@@ -67,6 +67,8 @@ const NOT_RECORD_WRITES = [
   // The lead newsletter's count, preview and test to oneself are POSTs only because they carry
   // the filters or the email. Announced, each count typed in the dialog would re-read the leads.
   '/api/leads/newsletter/audience', '/api/leads/newsletter/preview', '/api/leads/newsletter/test',
+  // Saving the workspace's invitation keeps a letter, not a lead: no list has to read again.
+  '/api/leads/newsletter/letter',
   // A campaign's count is a POST for its audience's filters, re-asked as they are typed.
   '/api/campaigns/audience',
 ];

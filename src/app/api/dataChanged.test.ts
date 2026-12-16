@@ -50,6 +50,8 @@ describe('which writes count as a record change', () => {
     expect(changesRecords('POST', '/api/leads/newsletter/audience')).toBe(false);
     expect(changesRecords('POST', '/api/leads/newsletter/preview')).toBe(false);
     expect(changesRecords('POST', '/api/leads/newsletter/test')).toBe(false);
+    // The workspace's saved invitation is a letter, not a lead.
+    expect(changesRecords('PUT', '/api/leads/newsletter/letter')).toBe(false);
     expect(changesRecords('POST', '/api/leads/newsletter/send')).toBe(true);
     expect(resourcesChangedBy('POST', '/api/leads/newsletter/send')).toContain('leads');
   });

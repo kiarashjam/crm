@@ -117,7 +117,7 @@ public sealed class LeadNewsletterRepository : ILeadNewsletterRepository
                 if (markedLeads.Contains(lead.Id) || (lead.ConvertedToContactId is Guid contact && markedContacts.Contains(contact)))
                     stopped.Add(lead.Id);
         }
-        // A meeting booked and still to come: they have already answered the invitation.
+        // A meeting asked for or confirmed and still to come: they have already answered the invitation.
         var booked = new HashSet<Guid>();
         var now = DateTime.UtcNow;
         foreach (var slice in leads.Chunk(Slice))
@@ -125,7 +125,7 @@ public sealed class LeadNewsletterRepository : ILeadNewsletterRepository
             var leadIds = slice.Select(l => l.Id).ToList();
             booked.UnionWith(await _db.MeetingBookings.AsNoTracking()
                 .Where(b => b.OrganizationId == organizationId && leadIds.Contains(b.LeadId)
-                    && b.Status == MeetingBookingStatuses.Booked && b.StartsAtUtc >= now)
+                    && (b.Status == MeetingBookingStatuses.Booked || b.Status == MeetingBookingStatuses.Requested) && b.StartsAtUtc >= now)
                 .Select(b => b.LeadId)
                 .Distinct()
                 .ToListAsync(ct));
@@ -170,6 +170,17 @@ public sealed class MeetingBookingRepository : IMeetingBookingRepository
 
     public Task<MeetingBooking?> FindAsync(Guid organizationId, string bookingId, CancellationToken ct = default) =>
         _db.MeetingBookings.FirstOrDefaultAsync(b => b.OrganizationId == organizationId && b.BookingId == bookingId, ct);
+
+    public Task<MeetingBooking?> GetAsync(Guid organizationId, Guid id, CancellationToken ct = default) =>
+        _db.MeetingBookings.FirstOrDefaultAsync(b => b.OrganizationId == organizationId && b.Id == id, ct);
+
+    public async Task<IReadOnlyList<MeetingBooking>> ForLeadAsync(Guid organizationId, Guid leadId, CancellationToken ct = default) =>
+        await _db.MeetingBookings.AsNoTracking()
+            .Where(b => b.OrganizationId == organizationId && b.LeadId == leadId)
+            .OrderByDescending(b => b.CreatedAtUtc).ThenBy(b => b.Id)
+            .ToListAsync(ct);
+
+    public Task RefreshAsync(MeetingBooking booking, CancellationToken ct = default) => _db.Entry(booking).ReloadAsync(ct);
 
     public void Add(MeetingBooking booking) => _db.MeetingBookings.Add(booking);
 

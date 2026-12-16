@@ -11,7 +11,7 @@ public sealed record NewsletterLead(
 /// <summary>Of a newsletter's leads, those email may not go to.</summary>
 /// <param name="DoNotContact">Leads marked do not contact: through their person contact, or a contact with their address.</param>
 /// <param name="Suppressed">Addresses (normalised) the mail service reported: unsubscribed, bounced, invalid, complained, or an erased person's.</param>
-/// <param name="Booked">Leads with a meeting booked and still to come: inviting them to book again would be odd.</param>
+/// <param name="Booked">Leads with a meeting asked for or confirmed and still to come: inviting them to book again would be odd.</param>
 public sealed record NewsletterUnreachable(IReadOnlySet<Guid> DoNotContact, IReadOnlySet<string> Suppressed, IReadOnlySet<Guid> Booked);
 
 /// <summary>Newsletters to leads: who they go to, and each send's record.</summary>
@@ -37,10 +37,20 @@ public interface ILeadNewsletterRepository
     Task SaveAsync(CancellationToken ct = default);
 }
 
-/// <summary>Meetings leads booked on the workspace's website.</summary>
+/// <summary>Meetings leads asked for on the workspace's website.</summary>
 public interface IMeetingBookingRepository
 {
     Task<MeetingBooking?> FindAsync(Guid organizationId, string bookingId, CancellationToken ct = default);
+
+    /// <summary>One of the workspace's meetings by its own id, tracked.</summary>
+    Task<MeetingBooking?> GetAsync(Guid organizationId, Guid id, CancellationToken ct = default);
+
+    /// <summary>A lead's meetings, the latest asked for first. Read only.</summary>
+    Task<IReadOnlyList<MeetingBooking>> ForLeadAsync(Guid organizationId, Guid leadId, CancellationToken ct = default);
+
+    /// <summary>Reads the meeting again as the database has it now: another request may have moved it on meanwhile.</summary>
+    Task RefreshAsync(MeetingBooking booking, CancellationToken ct = default);
+
     void Add(MeetingBooking booking);
     Task SaveAsync(CancellationToken ct = default);
 

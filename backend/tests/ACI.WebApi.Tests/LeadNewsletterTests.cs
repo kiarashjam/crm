@@ -169,7 +169,7 @@ public class LeadNewsletterTests
     }
 
     [Fact]
-    public async Task ALeadWithAMeetingStillToCome_IsLeftOut_ButNotOneWhoCancelledOrHasAlreadyMet()
+    public async Task ALeadWithAMeetingStillToCome_OrAskedFor_IsLeftOut_ButNotOneWhoCancelledWasDeclinedOrHasAlreadyMet()
     {
         await using var app = new App();
         var club = await ClubAsync(app);
@@ -186,9 +186,17 @@ public class LeadNewsletterTests
             db.MeetingBookings.AddRange(
                 Meeting(leads["Léa"], "b-lea", DateTime.UtcNow.AddDays(3), MeetingBookingStatuses.Booked),         // to come: left out
                 Meeting(leads["Marc"], "b-marc", DateTime.UtcNow.AddDays(3), MeetingBookingStatuses.Cancelled),    // cancelled: invited again
-                Meeting(leads["Paul"], "b-paul", DateTime.UtcNow.AddDays(-3), MeetingBookingStatuses.Booked));     // already met: up to the filters
+                Meeting(leads["Marc"], "b-marc-2", DateTime.UtcNow.AddDays(5), MeetingBookingStatuses.Declined),   // asked again, declined: invited again
+                Meeting(leads["Paul"], "b-paul", DateTime.UtcNow.AddDays(-3), MeetingBookingStatuses.Booked),      // already met: up to the filters
+                Meeting(leads["Nina"], "b-nina", DateTime.UtcNow.AddDays(4), MeetingBookingStatuses.Requested));   // asked, waiting for our answer: left out
             await db.SaveChangesAsync();
         }
+
+        // Nina, not interested until she asked for a meeting, is among those the filters choose here.
+        var everyone = await Json(await club.Owner.PostAsync("/api/leads/newsletter/audience", Body(new { excludeStatuses = new[] { "Lost" } })), "all but lost leads");
+        everyone.GetProperty("alreadyBooked").GetInt32().Should().Be(2);
+        everyone.GetProperty("leftOut").EnumerateArray().Single(r => r.GetProperty("name").GetString() == "Nina Roth")
+            .GetProperty("reason").GetString().Should().Be("already_booked");
 
         var audience = await Json(await club.Owner.PostAsync("/api/leads/newsletter/audience", Body(NotLostOrUninterested)), "all but lost");
         audience.GetProperty("alreadyBooked").GetInt32().Should().Be(1);
@@ -433,6 +441,57 @@ public class LeadNewsletterTests
         (sent.GetProperty("recipients").GetInt32(), sent.GetProperty("leftOut").GetInt32()).Should().Be((0, 1));
         await app.DispatchOutboxAsync();
         app.Mail.Attempts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheLetter_IsSavedForTheWorkspace_AsTheBrowserWroteIt_ByThoseWhoMayEdit()
+    {
+        await using var app = new App();
+        var (owner, ownerId) = await SignInAsync(app, "owner@pavillon46.ch");
+        var org = await CreateAsync(app, ownerId, "Pavillon 46");
+        owner.In(org);
+
+        // None saved, and no settings at all yet: the letter as it comes.
+        var none = await Json(await owner.GetAsync("/api/leads/newsletter/letter"), "no letter yet");
+        none.TryGetProperty("letter", out var empty).Should().Be(empty.ValueKind == JsonValueKind.Null);
+
+        const string letter = """{"v":2,"images":{"logo":"https://api.example.com/api/public/email-images/1.png"},"fr":{"subject":"Le Pavillon 46 arrive"},"en":{"subject":"Pavillon 46 is coming"}}""";
+        var saved = await Json(await owner.PutAsync("/api/leads/newsletter/letter", Body(new { letter })), "save");
+        saved.GetProperty("letter").GetString().Should().Be(letter);
+        saved.GetProperty("updatedAtUtc").GetDateTime().Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1));
+
+        // Saved with the workspace, not the person: a colleague's dialog opens with it too.
+        var (colleague, colleagueId) = await SignInAsync(app, "sales@pavillon46.ch");
+        await AddMemberAsync(app, org, colleagueId, ACI.Domain.Enums.OrgMemberRole.Member);
+        colleague.In(org);
+        (await Json(await colleague.GetAsync("/api/leads/newsletter/letter"), "a colleague reads")).GetProperty("letter").GetString().Should().Be(letter);
+
+        // Saving it turned nothing else on: there is still no portal to hand over to.
+        var settings = await Json(await owner.GetAsync("/api/onboarding/settings"), "settings");
+        (settings.TryGetProperty("webhookUrl", out var url) && url.ValueKind == JsonValueKind.String && url.GetString()!.Length > 0).Should().BeFalse();
+
+        // Only a JSON object, of a size a letter has.
+        foreach (var bad in new[] { "not json", "[1,2]", "\"words\"", "{\"a\":\"" + new string('x', 60_000) + "\"}" })
+        {
+            var refused = await owner.PutAsync("/api/leads/newsletter/letter", Body(new { letter = bad }));
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("Newsletter.Letter");
+        }
+        (await Json(await owner.GetAsync("/api/leads/newsletter/letter"), "still the saved one")).GetProperty("letter").GetString().Should().Be(letter);
+
+        // A viewer reads it and may not change it; another workspace has its own (none).
+        var (viewer, viewerId) = await SignInAsync(app, "viewer@pavillon46.ch");
+        await AddMemberAsync(app, org, viewerId, ACI.Domain.Enums.OrgMemberRole.Viewer);
+        viewer.In(org);
+        (await viewer.PutAsync("/api/leads/newsletter/letter", Body(new { letter = "{}" }))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var (other, otherId) = await SignInAsync(app, "owner@elsewhere.example");
+        other.In(await CreateAsync(app, otherId, "Elsewhere"));
+        var theirs = await Json(await other.GetAsync("/api/leads/newsletter/letter"), "another workspace");
+        (theirs.TryGetProperty("letter", out var l) && l.ValueKind == JsonValueKind.String).Should().BeFalse();
+
+        // Forgotten: the letter as it comes again.
+        var cleared = await Json(await owner.PutAsync("/api/leads/newsletter/letter", Body(new { letter = (string?)null })), "forget");
+        (cleared.TryGetProperty("letter", out var gone) && gone.ValueKind == JsonValueKind.String).Should().BeFalse();
     }
 
     [Fact]

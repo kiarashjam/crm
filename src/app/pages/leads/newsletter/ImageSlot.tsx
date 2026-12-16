@@ -1,6 +1,6 @@
-// One of the letter's images (the cover, a photo, the logo): its thumbnail, and a small picker
-// of the workspace's email images (the welcome letter's among them) with an upload of a new
-// one and a way to leave it out.
+// One of the letter's images (the logo, the cover, a photo, the monogram, the QR code): its
+// thumbnail, and a small picker of the workspace's email images (the welcome letter's among
+// them) with an upload of a new one and a way to leave it out.
 
 import { useRef, useState } from 'react';
 import { ImageOff, ImagePlus, Loader2, UploadCloud, X } from 'lucide-react';
@@ -31,7 +31,7 @@ export type EmailImageLibrary = ReturnType<typeof useEmailImageLibrary>;
 /** A PNG is most often a logo, light on a transparent ground: shown on the footer's green. */
 const isPng = (url: string) => /\.png(\?|$)/i.test(url);
 
-export function ImageSlot({ label, value, onChange, library, suggestions = [], wide = false, dark = false }: {
+export function ImageSlot({ label, value, onChange, library, suggestions = [], wide = false, dark = false, light = false }: {
   label: string;
   value: string | null | undefined;
   onChange: (next: string | null) => void;
@@ -40,8 +40,10 @@ export function ImageSlot({ label, value, onChange, library, suggestions = [], w
   suggestions?: string[];
   /** Shown wider than tall (the cover, the logo). */
   wide?: boolean;
-  /** Shown on the footer's green, as a light logo is. */
+  /** Shown whole on the letter's green, as a light monogram is. */
   dark?: boolean;
+  /** Shown whole on the card's cream, as the header's dark logo is: cropped to fill, it would lose its ends. */
+  light?: boolean;
 }) {
   const uploaded = library.images ?? [];
   const known = new Set(uploaded.map((i) => i.url));
@@ -83,13 +85,15 @@ export function ImageSlot({ label, value, onChange, library, suggestions = [], w
               'group relative block w-full overflow-hidden rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400',
               wide ? 'aspect-[16/9]' : 'aspect-[4/3]',
               value
-                ? dark ? 'border-transparent bg-[#2C5545]' : 'border-slate-200 bg-slate-100 dark:border-white/10 dark:bg-white/5'
+                ? dark ? 'border-transparent bg-[#2C5545]'
+                  : light ? 'border-slate-200 bg-[#F5F0EA] dark:border-white/10'
+                    : 'border-slate-200 bg-slate-100 dark:border-white/10 dark:bg-white/5'
                 : 'border-dashed border-slate-300 bg-slate-50 hover:border-orange-300 hover:bg-orange-50/50 dark:border-white/15 dark:bg-white/[0.03]',
             )}
           >
             {value ? (
               <>
-                <img src={value} alt="" className={cn('h-full w-full', dark ? 'object-contain p-2' : 'object-cover')} />
+                <img src={value} alt="" className={cn('h-full w-full', dark || light ? 'object-contain p-2' : 'object-cover')} />
                 <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 to-transparent px-2 pb-1 pt-4 text-left text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
                   Change
                 </span>
@@ -135,10 +139,11 @@ export function ImageSlot({ label, value, onChange, library, suggestions = [], w
                   className={cn(
                     'block aspect-square w-full overflow-hidden rounded-md ring-offset-1 transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400',
                     value === image.url ? 'ring-2 ring-orange-500' : 'ring-1 ring-black/5',
-                    (dark || isPng(image.url)) && 'bg-[#2C5545]',
+                    // On the ground it is chosen for, so a logo that would not show there does not show here.
+                    light ? 'bg-[#F5F0EA]' : (dark || isPng(image.url)) && 'bg-[#2C5545]',
                   )}
                 >
-                  <img src={image.url} alt="" className={cn('h-full w-full', dark || isPng(image.url) ? 'object-contain p-1.5' : 'object-cover')} loading="lazy" />
+                  <img src={image.url} alt="" className={cn('h-full w-full', light || dark || isPng(image.url) ? 'object-contain p-1.5' : 'object-cover')} loading="lazy" />
                 </button>
               </li>
             ))}

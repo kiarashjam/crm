@@ -2,13 +2,17 @@
 // meeting on the workspace's website, each with a link and a code (RDV-XXXX) of their own.
 // Three steps: who, the email, send. The server counts who it goes to, renders the email and
 // sends it; this dialog chooses, shows and confirms.
+//
+// The letter starts from the invitation the workspace saved, if it saved one, and from the
+// built-in one if not. Saving it here is for the next person, and sends nothing.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarHeart, CalendarX2, Loader2, Mail, RefreshCw, Send, Settings2, Users } from 'lucide-react';
 import { ApiError } from '@/app/api/apiClient';
 import {
-  getNewsletterAudience, getNewsletterSetup, previewNewsletter, sendNewsletter,
+  NEWSLETTER_LETTER_MAX, getNewsletterAudience, getNewsletterLetter, getNewsletterSetup, previewNewsletter, saveNewsletterLetter,
+  sendNewsletter,
   type NewsletterAudience, type NewsletterEmailRequest, type NewsletterLanguage, type NewsletterPreview, type NewsletterSendResult,
   type NewsletterSetup,
 } from '@/app/api/leadNewsletter';
@@ -22,8 +26,9 @@ import { EmailStep, type EmailMode } from './EmailStep';
 import { SendStep, type SendPhase } from './SendStep';
 import { DEFAULT_FILTERS, chosenStatuses, leads, toAudienceRequest, type AudienceFilters } from './audience';
 import {
-  NO_IMAGES, buildLetterHtml, imagesFromHtml, inLanguage, isLetterDefault, letterDefaults, siteOf, subjectDefault, type Letter,
-  type LetterImages,
+  NO_IMAGES, buildLetterHtml, defaultWords, hasImages, imagesFromHtml, inLanguage, isLetterDefault, letterDefaults, letterFrom,
+  parseSavedLetter, sameWords, serialiseSavedLetter, siteOf, subjectDefault, wordsOf,
+  type Letter, type LetterImages, type SavedLetter,
 } from './letter';
 import { ProblemNote, StepIndicator, type StepInfo } from './parts';
 
@@ -79,11 +84,21 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
 
   // ── The email ──────────────────────────────────────────────────────────────
   const [language, setLanguage] = useState<NewsletterLanguage>('fr');
+  // The language as it is now, for the answers that come after the render that asked for them
+  // (the setup's, the saved letter's): two of them can arrive between two renders.
+  const languageNow = useRef<NewsletterLanguage>('fr');
   const languageChosen = useRef(false);
   const [subject, setSubject] = useState(() => subjectDefault('fr'));
   const [letter, setLetter] = useState<Letter>(() => letterDefaults('fr'));
   const [mode, setMode] = useState<EmailMode>('letter');
   const [ownHtml, setOwnHtml] = useState('');
+  // The invitation the workspace saved, as last read or last saved here; null: none.
+  const savedLetter = useRef<SavedLetter | null>(null);
+  // Whether the subject, the words or the images were changed here since they came: what was
+  // written is not replaced by a saved letter that arrives late, or is read again at the next open.
+  const edited = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
   // undefined: not chosen yet (the first lead it goes to, once known); null: a sample person.
   const [sampleLeadId, setSampleLeadId] = useState<string | null | undefined>(undefined);
   const [preview, setPreview] = useState<NewsletterPreview | null>(null);
@@ -115,16 +130,27 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
   );
   const emailKey = JSON.stringify(emailRequest);
 
-  /** Change the language; words still as they came are put in the other language too. */
-  const switchLanguage = (next: NewsletterLanguage) => {
-    if (next === language) return;
-    if (isLetterDefault(letter, language)) setLetter(inLanguage(letter, next));
-    if (subject === subjectDefault(language)) setSubject(subjectDefault(next));
+  /**
+   * Change the language; words still as they came are put in the other language too: the
+   * workspace's saved words for it when they came from its saved letter, the built-in ones
+   * when they came from those. Words changed here are kept as written.
+   */
+  const switchLanguage = useCallback((next: NewsletterLanguage) => {
+    const from = languageNow.current;
+    if (next === from) return;
+    languageNow.current = next;
+    const saved = savedLetter.current;
+    setLetter((now) => {
+      if (saved && sameWords(now, saved[from])) return letterFrom(saved, next, now.images);
+      return isLetterDefault(now, from) ? inLanguage(now, next) : now;
+    });
+    setSubject((now) => {
+      if (saved && now === saved[from].subject) return saved[next].subject;
+      return now === subjectDefault(from) ? subjectDefault(next) : now;
+    });
     setLanguage(next);
-  };
-  // For the setup's answer, which comes after the render that asked for it.
-  const switchLanguageNow = useRef(switchLanguage);
-  switchLanguageNow.current = switchLanguage;
+    setSaveNote(null);
+  }, []);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   // The setup, read each time the dialog opens.
@@ -139,15 +165,33 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
         // The workspace's language, unless one was chosen here already.
         if (workspaceLanguage && !languageChosen.current) {
           languageChosen.current = true;
-          switchLanguageNow.current(workspaceLanguage);
+          switchLanguage(workspaceLanguage);
         }
       })
       .catch((e: unknown) => { if (!controller.signal.aborted) setSetupError(message(e)); });
     return () => controller.abort();
-  }, [open, setupTry]);
+  }, [open, setupTry, switchLanguage]);
 
-  // The welcome letter's photos and logo, so the invitation is dressed as members' letters are.
-  // Read once; a workspace without them (or a person who may not read its settings) gets none.
+  // The invitation the workspace saved, read each time the dialog opens: someone else may have
+  // saved theirs since. None, or a server that does not keep one yet, leaves the built-in letter.
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    getNewsletterLetter({ signal: controller.signal })
+      .then((answer) => {
+        const saved = parseSavedLetter(answer?.letter);
+        savedLetter.current = saved;
+        if (!saved || edited.current) return;
+        setLetter(letterFrom(saved, languageNow.current));
+        setSubject(saved[languageNow.current].subject);
+      })
+      .catch(() => { /* None to start from: the built-in letter stands. */ });
+    return () => controller.abort();
+  }, [open]);
+
+  // The welcome letter's photos and logo, for a workspace that has not saved its invitation yet
+  // (so its first one is not bare) and as suggestions in each image's picker. Read once; a
+  // workspace without them (or a person who may not read its settings) gets none.
   const imagesAsked = useRef(false);
   const [welcomeImages, setWelcomeImages] = useState<LetterImages>(NO_IMAGES);
   useEffect(() => {
@@ -156,9 +200,11 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
     getOnboardingSettings()
       .then((s) => {
         const found = imagesFromHtml(s.emailHtml);
-        if (!found.cover && !found.logo && !found.photos.length) return;
+        if (!hasImages(found)) return;
         setWelcomeImages(found);
-        setLetter((now) => (now.images.cover || now.images.logo || now.images.photos.length ? now : { ...now, images: found }));
+        // A saved invitation's images are the workspace's choice, none at all included.
+        if (savedLetter.current) return;
+        setLetter((now) => (hasImages(now.images) ? now : { ...now, images: found }));
       })
       .catch(() => { /* No images: the letter stands without them. */ });
   }, [open]);
@@ -242,6 +288,54 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
     setMode(next);
   };
 
+  const editLetter = (next: Letter) => { edited.current = true; setSaveNote(null); setLetter(next); };
+  const editSubject = (next: string) => { edited.current = true; setSaveNote(null); setSubject(next); };
+
+  /**
+   * Keep the letter as the workspace's own: the language on screen as it is written here, the
+   * other as it was last saved (or as it comes), and the images. Nothing is sent by it.
+   */
+  const saveLetter = async () => {
+    const other: NewsletterLanguage = language === 'fr' ? 'en' : 'fr';
+    const kept = savedLetter.current;
+    const shown = wordsOf(letter, subject);
+    const rest = kept?.[other] ?? defaultWords(other);
+    const next: SavedLetter = { images: letter.images, fr: language === 'fr' ? shown : rest, en: language === 'en' ? shown : rest };
+    const text = serialiseSavedLetter(next);
+    if (text.length > NEWSLETTER_LETTER_MAX) {
+      setSaveNote({ ok: false, text: 'That is too long to save. Shorten the words and try again.' });
+      return;
+    }
+    setSaving(true);
+    setSaveNote(null);
+    try {
+      const answer = await saveNewsletterLetter(text);
+      savedLetter.current = parseSavedLetter(answer?.letter) ?? next;
+      // What is on screen is the saved letter again: the next open may bring a newer one.
+      edited.current = false;
+      setSaveNote({ ok: true, text: 'Saved' });
+    } catch (e) {
+      // A 404 that says nothing is a server from before letters were kept: said as that, not as "Not Found".
+      const noSuchRoute = e instanceof ApiError && e.status === 404 && !e.hasBody;
+      setSaveNote({
+        ok: false,
+        text: noSuchRoute ? 'This server cannot keep your invitation yet. The letter still sends as it is written here.' : message(e),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** This language's subject and words as they first came. The images stay, and nothing is saved by it. */
+  const backToOriginal = () => {
+    if (!window.confirm('Back to the original words? What is written here is replaced. Your saved invitation stays as it is until you save again.')) return;
+    edited.current = true;
+    setSaveNote(null);
+    setLetter((now) => letterDefaults(language, now.images));
+    setSubject(subjectDefault(language));
+  };
+  const original = isLetterDefault(letter, language) && subject === subjectDefault(language);
+
   const send = async () => {
     if (!audience || sendBlocked) return;
     setPhase('sending');
@@ -267,15 +361,21 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
     }
   };
 
-  /** After a send, the next newsletter starts afresh: nobody chosen twice by a forgotten filter. */
+  /**
+   * After a send, the next newsletter starts afresh: nobody chosen twice by a forgotten filter,
+   * and the letter as the workspace saved it (the built-in one, if it saved none).
+   */
   const reset = () => {
+    const saved = savedLetter.current;
     sendId.current = newSendId();
     setStep(0);
     setFilters(DEFAULT_FILTERS);
     setAudience(null);
     setAudienceError(null);
-    setLetter((now) => letterDefaults(language, now.images));
-    setSubject(subjectDefault(language));
+    setLetter((now) => (saved ? letterFrom(saved, language) : letterDefaults(language, now.images)));
+    setSubject(saved ? saved[language].subject : subjectDefault(language));
+    edited.current = false;
+    setSaveNote(null);
     setMode('letter');
     setOwnHtml('');
     setSampleLeadId(undefined);
@@ -362,11 +462,11 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
               language={language}
               onLanguage={(next) => { languageChosen.current = true; switchLanguage(next); }}
               subject={subject}
-              onSubject={setSubject}
+              onSubject={editSubject}
               mode={mode}
               onMode={chooseMode}
               letter={letter}
-              onLetter={setLetter}
+              onLetter={editLetter}
               welcomeImages={welcomeImages}
               html={ownHtml}
               onHtml={setOwnHtml}
@@ -379,6 +479,11 @@ export function LeadNewsletterDialog({ open, onOpenChange, statuses, sources, me
               request={emailRequest}
               testBlocked={testBlocked}
               testTo={currentUser?.email ?? null}
+              onSave={() => void saveLetter()}
+              saving={saving}
+              saveNote={saveNote}
+              onOriginal={backToOriginal}
+              original={original}
             />
           )}
           {step === 2 && (

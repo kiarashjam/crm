@@ -152,6 +152,21 @@ export interface NewsletterTestResult {
   status: 'sent' | 'queued' | (string & {});
 }
 
+/**
+ * The workspace's own invitation: what the dialog starts from, for whoever opens it next.
+ * `letter` is text this page writes and reads back (the words in each language and the
+ * images, as JSON); the server only keeps it, and refuses what is not a JSON object or is
+ * longer than {@link NEWSLETTER_LETTER_MAX}. Null: none saved.
+ */
+export interface NewsletterLetter {
+  letter: string | null;
+  /** When it was last saved; null when none is. */
+  updatedAtUtc: string | null;
+}
+
+/** The most characters the server keeps of a saved letter. */
+export const NEWSLETTER_LETTER_MAX = 60_000;
+
 /** Thrown in demo mode, where there is no server to count, render or send anything. */
 export class NewsletterNeedsServerError extends Error {
   constructor() {
@@ -199,4 +214,16 @@ export async function sendNewsletterTest(request: NewsletterTestRequest): Promis
 export async function sendNewsletter(request: NewsletterSendRequest): Promise<NewsletterSendResult> {
   requireApi();
   return authFetchJson<NewsletterSendResult>(`${BASE}/send`, { method: 'POST', body: JSON.stringify(request) });
+}
+
+/** The invitation this workspace saved, or `letter: null` when it saved none. */
+export async function getNewsletterLetter(options: RequestOptions = {}): Promise<NewsletterLetter> {
+  requireApi();
+  return authFetchJson<NewsletterLetter>(`${BASE}/letter`, { signal: options.signal });
+}
+
+/** Saves the workspace's invitation for the next person to start from; null forgets it. Answers with what is kept. */
+export async function saveNewsletterLetter(letter: string | null, options: RequestOptions = {}): Promise<NewsletterLetter> {
+  requireApi();
+  return authFetchJson<NewsletterLetter>(`${BASE}/letter`, { method: 'PUT', body: JSON.stringify({ letter }), signal: options.signal });
 }

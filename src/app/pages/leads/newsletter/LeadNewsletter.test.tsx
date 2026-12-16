@@ -1,6 +1,7 @@
 // Leads › Invite to a meeting: a newsletter inviting the leads chosen to book a meeting, each
 // with a link and a code of their own. The server counts who it goes to, renders the email
 // and sends it; the dialog chooses, shows and confirms. Only someone who may send it sees it.
+// The letter is the club's Invitation, or the one the workspace saved of it.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -19,6 +20,7 @@ vi.mock('@/app/contexts/OrgContext', () => ({
 }));
 
 const { LeadNewsletterButton } = await import('./LeadNewsletterButton');
+const { defaultWords, serialiseSavedLetter } = await import('./letter');
 
 const BASE = 'http://api.test';
 const API = `${BASE}/api/leads/newsletter`;
@@ -71,12 +73,46 @@ const asked = vi.hoisted(() => ({
   preview: [] as Record<string, unknown>[],
   test: [] as Record<string, unknown>[],
   send: [] as NewsletterSendRequest[],
+  /** Each letter saved, as the server was given it. */
+  letter: [] as { letter: string | null }[],
 }));
 
-/** The server: the count follows the statuses chosen, everything else answers as given. */
-function serve({ setupOver = {}, send }: { setupOver?: Partial<NewsletterSetup>; send?: () => Response } = {}) {
+/** The images of an invitation a workspace saved: its logo, a cover and a QR code, no photos and no monogram. */
+const SAVED_IMAGES = {
+  logo: 'https://img.example/saved-logo.png', cover: 'https://img.example/saved-cover.jpg', photos: [], monogram: null,
+  qr: 'https://img.example/saved-qr.png',
+};
+
+/** An invitation a workspace saved: its own words in each language, and its images. */
+const SAVED = serialiseSavedLetter({
+  images: SAVED_IMAGES,
+  fr: { ...defaultWords('fr'), subject: 'Votre invitation au {{workspace}}', title: 'Bienvenue au {{workspace}}', button: 'Réserver une visite' },
+  en: { ...defaultWords('en'), subject: 'Your invitation to {{workspace}}', button: 'Reserve a visit' },
+});
+
+/**
+ * The server: the count follows the statuses chosen, everything else answers as given.
+ * `letter` is the invitation it keeps for the workspace: none unless given, and "missing"
+ * for a server that does not keep one yet.
+ */
+function serve({ setupOver = {}, send, letter = null }: {
+  setupOver?: Partial<NewsletterSetup>;
+  send?: () => Response;
+  letter?: string | null | 'missing';
+} = {}) {
+  let kept = letter === 'missing' ? null : letter;
   server.use(
-    // The welcome letter, whose photos and logo the invitation wears too.
+    http.get(`${API}/letter`, () => (letter === 'missing'
+      ? new HttpResponse(null, { status: 404 })
+      : HttpResponse.json({ letter: kept, updatedAtUtc: kept ? '2026-12-01T09:00:00Z' : null }))),
+    http.put(`${API}/letter`, async ({ request }) => {
+      if (letter === 'missing') return new HttpResponse(null, { status: 404 });
+      const body = (await request.json()) as { letter: string | null };
+      asked.letter.push(body);
+      kept = body.letter;
+      return HttpResponse.json({ letter: kept, updatedAtUtc: '2026-12-16T10:00:00Z' });
+    }),
+    // The welcome letter, whose photos and logo dress an invitation nobody has saved yet.
     http.get(`${BASE}/api/onboarding/settings`, () => HttpResponse.json({
       hasSecret: true, enabled: true, defaultLanguage: 'fr', addToClubMembers: true, configured: true, cadenceFields: [], receiverFields: [],
       emailHtml: '<img src="https://img.example/hero.jpg" width="600"><p>Bonjour</p><img src="https://img.example/pool.jpg">'
@@ -118,6 +154,7 @@ beforeEach(() => {
   asked.preview = [];
   asked.test = [];
   asked.send = [];
+  asked.letter = [];
 });
 
 function renderButton() {
@@ -282,19 +319,26 @@ describe('inviting leads to a meeting', () => {
     expect(frame.getAttribute('srcdoc')).toContain('Bonjour Léa,');
     expect(screen.getByText('Léa, prenons rendez-vous')).toBeInTheDocument();
     expect(screen.getByText('RDV-7K2Q')).toBeInTheDocument();
-    // The letter, in French (the workspace's language), with the lead's link and code for the server to fill in.
+    // The Invitation, in French (the workspace's language), with the lead's link for the server to fill in.
     const sent = asked.preview[0]!;
-    expect(sent).toMatchObject({ language: 'fr', subject: '{{firstName}}, venez découvrir {{workspace}}', sampleLeadId: LEA });
+    expect(sent).toMatchObject({ language: 'fr', subject: 'Le {{workspace}} arrive.', sampleLeadId: LEA });
+    expect(String(sent.html)).toContain('<html lang="fr"');
     expect(String(sent.html)).toContain('href="{{bookingUrl}}"');
-    expect(String(sent.html)).toContain('{{bookingCode}}');
-    expect(String(sent.html)).toContain('Votre code');
-    // Dressed as the welcome letter: its cover, its two photos and its logo.
+    expect(String(sent.html)).toContain('Le {{workspace}} <em style="font-style:italic;color:#E8846A;">arrive.</em>');
+    expect(String(sent.html)).toContain('>Prendre rendez-vous</a>');
+    // Nobody saved an invitation yet: dressed as the welcome letter, with its cover, its two
+    // photos, and its light logo on the green footer. The header's logo and the QR code are not its to give.
     await waitFor(() => expect(String(last(asked.preview)?.html)).toContain('src="https://img.example/hero.jpg"'), { timeout: 3000 });
     const dressed = String(last(asked.preview)?.html);
     expect(dressed).toContain('src="https://img.example/pool.jpg"');
     expect(dressed).toContain('src="https://img.example/salon.jpg"');
-    expect(dressed).toContain('src="https://img.example/logo.png"');
+    expect(dressed).toContain('<img src="https://img.example/logo.png" width="62"');
+    expect(dressed).not.toContain('class="qr-col"');
+    expect(screen.getByRole('radio', { name: /Invitation/ })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('button', { name: 'Cover: change the image' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Monogram: change the image' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Logo: choose an image' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'QR code: choose an image' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Mobile' }));
     expect(screen.getByRole('button', { name: 'Mobile' })).toHaveAttribute('aria-pressed', 'true');
@@ -302,10 +346,177 @@ describe('inviting leads to a meeting', () => {
 
     // In English, the words that came with it are in English too.
     await user.click(screen.getByRole('button', { name: 'EN' }));
-    await waitFor(() => expect(last(asked.preview)).toMatchObject({ language: 'en', subject: '{{firstName}}, come and discover {{workspace}}' }), { timeout: 3000 });
-    expect(String(last(asked.preview)?.html)).toContain('Your code');
+    await waitFor(() => expect(last(asked.preview)).toMatchObject({ language: 'en', subject: '{{workspace}} is coming.' }), { timeout: 3000 });
+    expect(String(last(asked.preview)?.html)).toContain('The founding circle is <em style="font-style:italic;color:#9C8EB9;">almost complete.</em>');
     expect(String(last(asked.preview)?.html)).toContain('src="https://img.example/hero.jpg"');
-    expect(screen.getByLabelText('Button')).toHaveValue('Book my meeting');
+    expect(screen.getByLabelText('Button')).toHaveValue('Book a meeting');
+  });
+
+  it('writes the Invitation’s words in its boxes, and leaves out what is emptied', async () => {
+    serve();
+    const user = userEvent.setup();
+    await open(user);
+    await toEmail(user);
+
+    // Every word of the letter has its box, in the designer's words to start with.
+    expect(screen.getByLabelText('Preview line')).toHaveValue('À La Croix-sur-Lutry, un nouveau club privé prend forme. Le cercle des membres fondateurs est presque complet.');
+    expect(screen.getByLabelText('Small heading')).toHaveValue('Club privé');
+    expect(screen.getByLabelText('Title')).toHaveValue('Le {{workspace}}');
+    expect(screen.getByLabelText('Then, in coral')).toHaveValue('arrive.');
+    expect(screen.getByLabelText('Badge')).toHaveValue('Avant le nouvel an');
+    expect(screen.getByLabelText('Small heading of the block')).toHaveValue('Devenir membre fondateur');
+    expect(screen.getByLabelText('Then, in lavender')).toHaveValue('est presque complet.');
+    expect(screen.getByLabelText('Three points')).toHaveValue('Places limitées\nTarifs fondateurs\nAvantages exclusifs');
+    expect(screen.getByLabelText('Under the QR code')).toHaveValue('Scannez pour\nréserver');
+    expect(screen.getByLabelText('Signature')).toHaveValue('— L’équipe {{workspace}}');
+    expect(screen.getByLabelText('Footer lines')).toHaveValue('{{workspace}} · La Croix-sur-Lutry · Vaud, Suisse\nExploité par BonApp Group SA');
+    // What the old letter had and this one does not is gone.
+    expect(screen.queryByLabelText('Greeting')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Show how it works' })).not.toBeInTheDocument();
+
+    // Typed, a word is in the letter the server is asked to render; emptied, its part is left out.
+    const badge = screen.getByLabelText('Badge');
+    await user.clear(badge);
+    await waitFor(() => expect(String(last(asked.preview)?.html)).not.toContain('BADGE'), { timeout: 3000 });
+    await user.type(badge, 'Dernières places');
+    await waitFor(() => expect(String(last(asked.preview)?.html)).toContain('>Dernières places</span>'), { timeout: 3000 });
+  });
+
+  it('starts from the invitation the workspace saved, in either language, and can go back to the original words', async () => {
+    serve({ letter: SAVED });
+    const user = userEvent.setup();
+    await open(user);
+    await toEmail(user);
+
+    // Its subject, its words and its images: not the built-in ones, and not the welcome letter's.
+    await waitFor(() => expect(last(asked.preview)).toMatchObject({ language: 'fr', subject: 'Votre invitation au {{workspace}}' }), { timeout: 3000 });
+    const french = String(last(asked.preview)?.html);
+    expect(french).toContain('Bienvenue au {{workspace}} <em');
+    expect(french).toContain('>Réserver une visite</a>');
+    expect(french).toContain('<img src="https://img.example/saved-logo.png" width="304"');
+    expect(french).toContain('src="https://img.example/saved-cover.jpg"');
+    expect(french).toContain('src="https://img.example/saved-qr.png"');
+    // It saved no photos and no monogram: the welcome letter's do not come back in their place.
+    expect(french).not.toContain('https://img.example/hero.jpg');
+    expect(french).not.toContain('https://img.example/pool.jpg');
+    expect(french).not.toContain('https://img.example/logo.png');
+    expect(screen.getByRole('button', { name: 'Monogram: choose an image' })).toBeInTheDocument();
+    // The logo is shown whole, on the card's cream: filling its box as a photo does, a wide logo would lose its ends.
+    expect(screen.getByRole('button', { name: 'Logo: change the image' }).querySelector('img')).toHaveClass('object-contain');
+    expect(screen.getByRole('button', { name: 'Cover: change the image' }).querySelector('img')).toHaveClass('object-cover');
+    expect(screen.getByLabelText('Subject')).toHaveValue('Votre invitation au {{workspace}}');
+    expect(screen.getByLabelText('Title')).toHaveValue('Bienvenue au {{workspace}}');
+
+    // In English, the words it saved for English.
+    await user.click(screen.getByRole('button', { name: 'EN' }));
+    await waitFor(() => expect(last(asked.preview)).toMatchObject({ language: 'en', subject: 'Your invitation to {{workspace}}' }), { timeout: 3000 });
+    expect(String(last(asked.preview)?.html)).toContain('>Reserve a visit</a>');
+    expect(String(last(asked.preview)?.html)).toContain('src="https://img.example/saved-cover.jpg"');
+    expect(screen.getByLabelText('Button')).toHaveValue('Reserve a visit');
+
+    // Back to the designer's words, for this language: asked first, the images kept, nothing saved.
+    // The test DOM has no confirm of its own.
+    const confirm = vi.fn(() => false);
+    Object.defineProperty(window, 'confirm', { value: confirm, configurable: true, writable: true });
+    await user.click(screen.getByRole('button', { name: /Back to the original words/ }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Button')).toHaveValue('Reserve a visit');
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole('button', { name: /Back to the original words/ }));
+    expect(screen.getByLabelText('Button')).toHaveValue('Book a meeting');
+    expect(screen.getByLabelText('Subject')).toHaveValue('{{workspace}} is coming.');
+    expect(screen.getByRole('button', { name: /Back to the original words/ })).toBeDisabled();
+    await waitFor(() => expect(last(asked.preview)).toMatchObject({ language: 'en', subject: '{{workspace}} is coming.' }), { timeout: 3000 });
+    expect(String(last(asked.preview)?.html)).toContain('src="https://img.example/saved-cover.jpg"');
+    expect(asked.letter).toHaveLength(0);
+  });
+
+  it('saves the letter as the workspace’s own: the language on screen as written, the other as it was, and the images', async () => {
+    serve({ letter: SAVED });
+    const user = userEvent.setup();
+    await open(user);
+    await toEmail(user);
+    await waitFor(() => expect(screen.getByLabelText('Button')).toHaveValue('Réserver une visite'), { timeout: 3000 });
+
+    const button = screen.getByLabelText('Button');
+    await user.clear(button);
+    await user.type(button, 'Venir nous voir');
+    const subject = screen.getByLabelText('Subject');
+    await user.clear(subject);
+    await user.type(subject, 'Une invitation');
+    expect(asked.letter).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: /Save as our invitation/ }));
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    expect(screen.getByText('Saved')).toHaveAttribute('aria-live', 'polite');
+    expect(asked.letter).toHaveLength(1);
+    const written = JSON.parse(asked.letter[0]!.letter!) as Record<string, Record<string, unknown>>;
+    expect(written.v).toBe(2);
+    // French, on screen, as it is written now.
+    expect(written.fr).toEqual({
+      ...defaultWords('fr'), subject: 'Une invitation', title: 'Bienvenue au {{workspace}}', button: 'Venir nous voir',
+    });
+    // English, not on screen, as it was last saved.
+    expect(written.en).toEqual({ ...defaultWords('en'), subject: 'Your invitation to {{workspace}}', button: 'Reserve a visit' });
+    expect(written.images).toEqual(SAVED_IMAGES);
+    // Nothing was sent by it.
+    expect(asked.send).toHaveLength(0);
+    expect(asked.test).toHaveLength(0);
+
+    // Changed again, it is no longer what was saved.
+    await user.type(screen.getByLabelText('Button'), ' !');
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+  });
+
+  it('saves a first invitation from the built-in one, and says why when the server refuses it', async () => {
+    serve();
+    const user = userEvent.setup();
+    await open(user);
+    await toEmail(user);
+    await waitFor(() => expect(String(last(asked.preview)?.html)).toContain('src="https://img.example/hero.jpg"'), { timeout: 3000 });
+
+    await user.click(screen.getByRole('button', { name: /Save as our invitation/ }));
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    const written = JSON.parse(asked.letter[0]!.letter!) as Record<string, unknown>;
+    // Both languages as they come, and the welcome letter's images the first invitation wore.
+    expect(written).toEqual({
+      v: 2,
+      images: {
+        logo: null, cover: 'https://img.example/hero.jpg', photos: ['https://img.example/pool.jpg', 'https://img.example/salon.jpg'],
+        monogram: 'https://img.example/logo.png', qr: null,
+      },
+      fr: defaultWords('fr'),
+      en: defaultWords('en'),
+    });
+
+    server.use(http.put(`${API}/letter`, () => HttpResponse.json(
+      { title: 'Bad Request', status: 400, detail: 'The letter is too long to keep.', errorCode: 'Newsletter.Letter' },
+      { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+    )));
+    await user.type(screen.getByLabelText('Title'), ' !');
+    await user.click(screen.getByRole('button', { name: /Save as our invitation/ }));
+    expect(await screen.findByText('The letter is too long to keep.')).toHaveAttribute('aria-live', 'polite');
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+  });
+
+  it('works as before with a server that keeps no letter yet', async () => {
+    serve({ letter: 'missing' });
+    const user = userEvent.setup();
+    await open(user);
+    const frame = await toEmail(user);
+
+    // The built-in Invitation, dressed as the welcome letter, previewed and ready to test.
+    expect(frame.getAttribute('srcdoc')).toContain('Bonjour Léa,');
+    expect(asked.preview[0]).toMatchObject({ language: 'fr', subject: 'Le {{workspace}} arrive.' });
+    await waitFor(() => expect(String(last(asked.preview)?.html)).toContain('src="https://img.example/hero.jpg"'), { timeout: 3000 });
+    expect(screen.getByLabelText('Button')).toHaveValue('Prendre rendez-vous');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Next: review/ })).toBeEnabled();
+
+    // Saving is what it cannot do yet, and it says so without breaking anything.
+    await user.click(screen.getByRole('button', { name: /Save as our invitation/ }));
+    expect(await screen.findByText('This server cannot keep your invitation yet. The letter still sends as it is written here.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Next: review/ })).toBeEnabled();
   });
 
   it('sends a test to the person asking, or to anyone typed, and says where it went', async () => {
@@ -348,12 +559,43 @@ describe('inviting leads to a meeting', () => {
     expect(asked.send).toHaveLength(1);
     expect(asked.send[0]).toMatchObject({
       language: 'fr',
-      subject: '{{firstName}}, venez découvrir {{workspace}}',
+      subject: 'Le {{workspace}} arrive.',
       expectedRecipients: 23,
       audience: { includeStatuses: ['New', 'Contacted', 'Connected'], excludeStatuses: ['Lost / Not Interested'] },
     });
     expect(asked.send[0]?.sendId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(asked.send[0]?.html).toContain('{{bookingUrl}}');
+  });
+
+  it('starts the next newsletter from the saved invitation again, not from what was changed for the last', async () => {
+    serve({ letter: SAVED });
+    const user = userEvent.setup();
+    await open(user);
+    await toEmail(user);
+    await waitFor(() => expect(screen.getByLabelText('Subject')).toHaveValue('Votre invitation au {{workspace}}'), { timeout: 3000 });
+
+    // Changed for this send only: not saved.
+    const subject = screen.getByLabelText('Subject');
+    await user.clear(subject);
+    await user.type(subject, 'Pour cette fois');
+    await waitFor(() => expect(last(asked.preview)).toMatchObject({ subject: 'Pour cette fois' }), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Next: review/ })).toBeEnabled(), { timeout: 3000 });
+    await user.click(screen.getByRole('button', { name: /Next: review/ }));
+    await user.click(await screen.findByRole('button', { name: 'Send to 23 leads' }));
+    await user.click(screen.getByRole('button', { name: /Yes, send/ }));
+    expect(await screen.findByText('On its way')).toBeInTheDocument();
+    expect(asked.send[0]).toMatchObject({ subject: 'Pour cette fois' });
+    expect(asked.send[0]?.html).toContain('>Réserver une visite</a>');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Invite to a meeting' }));
+    await screen.findByRole('dialog', { name: 'Invite to a meeting' });
+    await waitFor(() => expect(count()).toHaveTextContent('23 leads will receive it'), { timeout: 3000 });
+    await toEmail(user);
+    expect(screen.getByLabelText('Subject')).toHaveValue('Votre invitation au {{workspace}}');
+    expect(screen.getByLabelText('Button')).toHaveValue('Réserver une visite');
+    expect(asked.letter).toHaveLength(0);
   });
 
   it('says "already sent", not an error, when the server had sent it before', async () => {

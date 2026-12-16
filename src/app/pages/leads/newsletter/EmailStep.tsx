@@ -1,11 +1,12 @@
 // Step two: the email. The words on the left (or its HTML), and on the right the email as the
 // server renders it for one of the leads, at a desktop's or a phone's width, with a test sent
-// to oneself.
+// to oneself. The words and images can be saved as the workspace's own invitation, which the
+// next person to open the dialog starts from.
 
 import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  CalendarCheck, CheckCircle2, Code2, Feather, Heading1, Images, KeyRound, Languages, Loader2, Mail, Monitor, PenLine, Send,
-  Signature, Smartphone, TriangleAlert,
+  Award, CheckCircle2, Code2, Feather, Heading1, Images, KeyRound, Languages, Loader2, Mail, Monitor, PanelBottom, PenLine, RotateCcw,
+  Save, Send, Signature, Smartphone, TriangleAlert,
 } from 'lucide-react';
 import {
   sendNewsletterTest, type NewsletterEmailRequest, type NewsletterLanguage, type NewsletterPerson, type NewsletterPreview,
@@ -16,11 +17,10 @@ import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
 import { Label } from '@/app/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/app/components/ui/select';
-import { Switch } from '@/app/components/ui/switch';
 import { Textarea } from '@/app/components/ui/textarea';
 import { cn } from '@/app/components/ui/utils';
 import { ImageSlot, useEmailImageLibrary } from './ImageSlot';
-import type { Letter, LetterImages } from './letter';
+import { LETTER_WORDS, type Letter, type LetterImages, type LetterWords } from './letter';
 import { PreviewFrame, ProblemNote, Segmented } from './parts';
 
 export type EmailMode = 'letter' | 'html';
@@ -31,19 +31,22 @@ const LANGUAGES: { id: NewsletterLanguage; label: string }[] = [
 ];
 
 const MODES: { id: EmailMode; label: string; hint: string; icon: typeof PenLine }[] = [
-  { id: 'letter', label: "Founders' Letter", hint: 'The welcome letter’s design', icon: Feather },
+  { id: 'letter', label: 'Invitation', hint: 'The club’s invitation design', icon: Feather },
   { id: 'html', label: 'Your own HTML', hint: 'Start from the letter, edit the code', icon: Code2 },
 ];
 
 /** The letter's words, each in its own box. */
-type TextKey = 'kicker' | 'title' | 'accent' | 'heading' | 'message' | 'quote' | 'button' | 'duration' | 'place' | 'signoff' | 'signature';
-const TEXT_KEYS: TextKey[] = ['kicker', 'title', 'accent', 'heading', 'message', 'quote', 'button', 'duration', 'place', 'signoff', 'signature'];
+type TextKey = keyof LetterWords;
+
+/** Small capitals in the letter: typed in ordinary case, and shown here as the letter sets them. */
+const CAPITALS = 'uppercase tracking-[0.14em] text-xs';
 
 const SAMPLE = '__sample__';
 
 export function EmailStep({
   setup, language, onLanguage, subject, onSubject, mode, onMode, letter, onLetter, welcomeImages, html, onHtml,
   recipients, sampleLeadId, onSample, preview, previewError, previewing, request, testBlocked, testTo,
+  onSave, saving, saveNote, onOriginal, original,
 }: {
   setup: NewsletterSetup | null;
   language: NewsletterLanguage;
@@ -72,6 +75,15 @@ export function EmailStep({
   testBlocked: string | null;
   /** The signed-in person's address: where the test goes unless another is typed. */
   testTo: string | null;
+  /** Keeps the letter (both languages and the images) as the workspace's own invitation. */
+  onSave: () => void;
+  saving: boolean;
+  /** What the last save came to, until the letter changes. */
+  saveNote: { ok: boolean; text: string } | null;
+  /** Puts this language's words back as they first came. Nothing is saved by it. */
+  onOriginal: () => void;
+  /** The words are already as they first came. */
+  original: boolean;
 }) {
   const ids = useId();
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -95,12 +107,12 @@ export function EmailStep({
     editImages({ photos: photos.filter((p): p is string => Boolean(p)) });
   };
   const library = useEmailImageLibrary();
-  const suggestions = [welcomeImages?.cover, ...(welcomeImages?.photos ?? []), welcomeImages?.logo].filter((u): u is string => Boolean(u));
+  const suggestions = [welcomeImages?.cover, ...(welcomeImages?.photos ?? []), welcomeImages?.monogram].filter((u): u is string => Boolean(u));
   const boxes: Record<string, { value: string; set: (value: string) => void }> = {
     [`${ids}-subject`]: { value: subject, set: onSubject },
     [`${ids}-html`]: { value: html, set: onHtml },
   };
-  for (const key of TEXT_KEYS) boxes[`${ids}-${key}`] = { value: letter[key], set: (value) => edit({ [key]: value }) };
+  for (const key of LETTER_WORDS) boxes[`${ids}-${key}`] = { value: letter[key], set: (value) => edit({ [key]: value }) };
 
   /** One of the letter's words: its label and its box, which field buttons add to. */
   const text = (key: TextKey, label: string, o: { rows?: number; max?: number; className?: string; hint?: string } = {}) => {
@@ -189,46 +201,77 @@ export function EmailStep({
         {mode === 'letter' ? (
           <div className="space-y-3">
             <Section title="Heading" icon={Heading1}>
-              {text('kicker', 'Small heading', { max: 60, className: 'uppercase tracking-[0.18em] text-xs text-orange-700 dark:text-orange-300' })}
+              {text('preheader', 'Preview line', { max: 180, hint: 'What an inbox shows after the subject. It is not in the letter itself.' })}
+              {text('kicker', 'Small heading', { max: 60, className: cn(CAPITALS, 'text-orange-700 dark:text-orange-300') })}
               <div className="grid gap-3 sm:grid-cols-2">
                 {text('title', 'Title', { max: 80, className: 'font-serif text-base' })}
                 {text('accent', 'Then, in coral', { max: 80, className: 'font-serif text-base italic text-orange-700 dark:text-orange-300' })}
               </div>
             </Section>
 
-            <Section title="Letter" icon={Feather} hint="**bold** · blank line: new paragraph">
-              {text('heading', 'Greeting', { className: 'font-serif text-base italic' })}
-              {text('message', 'Message', { rows: 6, className: 'min-h-[8rem]' })}
-              {text('quote', 'Highlighted line', { rows: 2, className: 'font-serif italic', hint: 'Set between two lavender lines; a second line is in lavender. Empty: left out.' })}
+            <Section title="Introduction" icon={Feather} hint="**bold** · blank line: new paragraph">
+              {text('message', 'Message', { rows: 4 })}
             </Section>
 
-            <Section title="Booking box" icon={CalendarCheck} hint="With their code, RDV-XXXX">
-              {text('button', 'Button', { max: 80 })}
+            <Section title="Founding block" icon={Award} hint="On green, with the button">
+              {text('badge', 'Badge', { max: 40, className: CAPITALS, hint: 'Across the block’s top edge. Empty: none.' })}
+              {text('boxKicker', 'Small heading of the block', { max: 60, className: CAPITALS })}
               <div className="grid gap-3 sm:grid-cols-2">
-                {text('duration', 'Duration', { max: 60 })}
-                {text('place', 'Place', { max: 120 })}
+                {text('boxTitle', 'Title of the block', { rows: 2, className: 'font-serif text-base', hint: 'End it with a new line to set the lavender words on a line of their own.' })}
+                {text('boxAccent', 'Then, in lavender', { max: 80, className: 'font-serif text-base italic text-violet-700 dark:text-violet-300' })}
+              </div>
+              {text('boxText', 'Text', { rows: 3 })}
+              {text('points', 'Three points', { rows: 3, className: 'font-serif italic', hint: 'One per line, up to three.' })}
+              {text('meet', 'Sentence above the button', { rows: 2 })}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {text('button', 'Button', { max: 40, className: CAPITALS, hint: 'Short: it is set on one line.' })}
+                {text('qrCaption', 'Under the QR code', { rows: 2, className: CAPITALS })}
               </div>
             </Section>
 
             <Section title="Sign-off" icon={Signature}>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {text('signoff', 'Sign-off', { className: 'font-serif italic' })}
-                {text('signature', 'Signature', { className: 'font-serif text-base italic' })}
-              </div>
+              {text('closing', 'Closing words', { rows: 2 })}
+              {text('signature', 'Signature', { className: 'font-serif text-base italic' })}
             </Section>
 
-            <Section title="Images" icon={Images} hint="From your welcome letter">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <ImageSlot label="Cover" wide value={letter.images.cover} onChange={(cover) => editImages({ cover })} library={library} suggestions={suggestions} />
-                <ImageSlot label="Photo 1" value={letter.images.photos[0]} onChange={(src) => setPhoto(0, src)} library={library} suggestions={suggestions} />
-                <ImageSlot label="Photo 2" value={letter.images.photos[1]} onChange={(src) => setPhoto(1, src)} library={library} suggestions={suggestions} />
-                <ImageSlot label="Logo" wide dark value={letter.images.logo} onChange={(logo) => editImages({ logo })} library={library} suggestions={suggestions} />
-              </div>
-              <label className="flex items-center gap-2.5 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:bg-white/5 dark:text-slate-200">
-                <Switch checked={letter.steps} onCheckedChange={(steps) => edit({ steps })} aria-label="Show how it works" />
-                <span>Show <em>how it works</em>: choose a day, then a time, we welcome you</span>
-              </label>
+            <Section title="Footer" icon={PanelBottom} hint="Your site’s link follows the last line">
+              {text('footer', 'Footer lines', { rows: 2, hint: 'One per line.' })}
+              {text('footerNote', 'Why they receive it', { rows: 2 })}
             </Section>
+
+            <Section title="Images" icon={Images} hint="Logo: dark, on cream · Monogram: light, on green">
+              <div className="grid grid-cols-3 gap-2.5">
+                <ImageSlot label="Logo" wide light value={letter.images.logo} onChange={(logo) => editImages({ logo })} library={library} suggestions={suggestions} />
+                <ImageSlot label="Cover" wide value={letter.images.cover} onChange={(cover) => editImages({ cover })} library={library} suggestions={suggestions} />
+                <ImageSlot label="Photo 1" wide value={letter.images.photos[0]} onChange={(src) => setPhoto(0, src)} library={library} suggestions={suggestions} />
+                <ImageSlot label="Photo 2" wide value={letter.images.photos[1]} onChange={(src) => setPhoto(1, src)} library={library} suggestions={suggestions} />
+                <ImageSlot label="Monogram" wide dark value={letter.images.monogram} onChange={(monogram) => editImages({ monogram })} library={library} suggestions={suggestions} />
+                <ImageSlot label="QR code" wide dark value={letter.images.qr} onChange={(qr) => editImages({ qr })} library={library} suggestions={suggestions} />
+              </div>
+              <p className="text-[11px] text-slate-400">
+                The QR code is a picture, the same for everyone: make it from your booking page’s address. Without one, the button stands alone.
+              </p>
+            </Section>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={onSave} disabled={saving} className="bg-white dark:bg-white/5">
+                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Save className="h-3.5 w-3.5" aria-hidden />} Save as our invitation
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={onOriginal} disabled={original || saving} className="text-slate-600 dark:text-slate-300">
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Back to the original words
+                </Button>
+              </div>
+              <p
+                aria-live="polite"
+                className={cn(
+                  'mt-1.5 text-xs',
+                  saving || !saveNote ? 'text-slate-500 dark:text-slate-400' : saveNote.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300',
+                )}
+              >
+                {saving ? 'Saving…' : saveNote?.text ?? 'What you save is what the next person who opens this starts from, in French and in English, images included.'}
+              </p>
+            </div>
           </div>
         ) : (
           <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950 shadow-sm">

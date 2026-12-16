@@ -103,6 +103,8 @@ internal sealed class MeetingBookingConfiguration : IEntityTypeConfiguration<Mee
         builder.Property(e => e.BookingId).HasMaxLength(100).IsRequired();
         builder.Property(e => e.Code).HasMaxLength(16);
         builder.Property(e => e.Status).HasMaxLength(16).IsRequired();
+        builder.Property(e => e.MeetingType).HasMaxLength(16);
+        builder.Property(e => e.Place).HasMaxLength(300);
         // One row per booking the website names: its retry finds the row and changes nothing.
         builder.HasIndex(e => new { e.OrganizationId, e.BookingId }).IsUnique().HasDatabaseName("UX_MeetingBookings_OrganizationId_BookingId");
         builder.HasIndex(e => e.LeadId).HasDatabaseName("IX_MeetingBookings_LeadId");
