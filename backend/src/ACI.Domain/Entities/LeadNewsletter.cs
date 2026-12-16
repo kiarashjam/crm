@@ -41,13 +41,21 @@ public static class LeadNewsletterStatuses
 }
 
 /// <summary>
-/// A meeting a lead booked on the workspace's website, as the website reported it to
-/// /api/public/meetings: which lead it is on, when it is, and the timeline entry it made.
+/// A meeting a lead asked for on the workspace's website, as the website reported it to
+/// /api/public/meetings: which lead it is on, when and how it is, where it stands, and the
+/// timeline entry it made.
 /// </summary>
 /// <remarks>
+/// <para>
 /// One row per booking the website names (<see cref="BookingId"/>, unique in the workspace),
-/// so a report sent again (the website's own retry) changes nothing, and a cancellation finds
-/// the meeting it cancels.
+/// so a report sent again (the website's own retry) changes nothing, and a later report (the
+/// request approved, declined, the meeting cancelled) finds the meeting it is about.
+/// </para>
+/// <para>
+/// A meeting starts as a request: the team approves or declines it on the lead, the website
+/// is told (it holds the slot and writes to the person), and the row follows. A website from
+/// before requests reports its bookings as booked at once, which still works.
+/// </para>
 /// </remarks>
 public class MeetingBooking : Common.BaseEntity
 {
@@ -67,8 +75,24 @@ public class MeetingBooking : Common.BaseEntity
 
     public int? DurationMinutes { get; set; }
 
-    /// <summary>"booked" or "cancelled".</summary>
+    /// <summary>
+    /// How the person asked to meet, in the website's word for it: "video", "address" (one of
+    /// their choosing), "hotel", "in_person" (at the club) or "phone". Null on rows from before
+    /// it was kept; the timeline entry says it in words either way.
+    /// </summary>
+    public string? MeetingType { get; set; }
+
+    /// <summary>The address or the hotel the person named, for a meeting at a place of their choosing.</summary>
+    public string? Place { get; set; }
+
+    /// <summary>"requested", "booked" (approved: the meeting is confirmed), "declined" or "cancelled".</summary>
     public string Status { get; set; } = MeetingBookingStatuses.Booked;
+
+    /// <summary>When the request was approved or declined, as far as this CRM knows.</summary>
+    public DateTime? DecidedAtUtc { get; set; }
+
+    /// <summary>Who answered it here. Null: not answered yet, or answered on the website's own console.</summary>
+    public Guid? DecidedByUserId { get; set; }
 
     /// <summary>The meeting on the lead's timeline.</summary>
     public Guid? ActivityId { get; set; }
@@ -79,6 +103,18 @@ public class MeetingBooking : Common.BaseEntity
 
 public static class MeetingBookingStatuses
 {
+    /// <summary>Asked for on the website, and waiting for the team's answer. The website holds its slot meanwhile.</summary>
+    public const string Requested = "requested";
+
+    /// <summary>Approved: the meeting is confirmed, and the website has told the person so.</summary>
     public const string Booked = "booked";
+
+    /// <summary>The team said no to the request.</summary>
+    public const string Declined = "declined";
+
+    /// <summary>A confirmed meeting called off.</summary>
     public const string Cancelled = "cancelled";
+
+    /// <summary>Requested or confirmed: a meeting that may still happen.</summary>
+    public static bool IsOpen(string status) => status is Requested or Booked;
 }

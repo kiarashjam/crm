@@ -17,6 +17,15 @@ public interface ILeadNewsletterService
     /// <summary>Whether a newsletter can give each lead a booking link here, who it goes out as, and its placeholders.</summary>
     Task<Result<NewsletterSetupDto>> SetupAsync(Guid organizationId, Guid userId, CancellationToken ct = default);
 
+    /// <summary>The invitation letter saved for the workspace, as the browser wrote it; none saved: null.</summary>
+    Task<Result<NewsletterLetterDto>> LetterAsync(Guid organizationId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Keeps the letter for the workspace, so its pictures and words are set once and the
+    /// dialog opens with them for everyone. Null or empty forgets it.
+    /// </summary>
+    Task<Result<NewsletterLetterDto>> SaveLetterAsync(Guid organizationId, Guid userId, NewsletterLetterRequest request, CancellationToken ct = default);
+
     /// <summary>Who a newsletter with these filters would reach now, and who is left out and why.</summary>
     Task<Result<NewsletterAudienceDto>> AudienceAsync(Guid organizationId, NewsletterAudienceRequest filters, CancellationToken ct = default);
 
@@ -64,6 +73,9 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
     internal const int MaxSubject = 300;
     internal const int MaxHtml = 200_000;
 
+    /// <summary>A saved letter is words and picture addresses in two languages: a few kilobytes. This is plenty.</summary>
+    internal const int MaxLetter = 60_000;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>Someone to show the email for when no lead is chosen.</summary>
@@ -108,6 +120,52 @@ public sealed class LeadNewsletterService : ILeadNewsletterService
             booking.Problem == null, booking.Problem, booking.Page, NewsletterTemplate.Fields, sender.WorkspaceName,
             booking.Language, sender.WorkspaceName, sender.ReplyTo, MaxRecipients);
     }
+
+    // ── The letter it opens with ──────────────────────────────────────────────
+
+    public async Task<Result<NewsletterLetterDto>> LetterAsync(Guid organizationId, CancellationToken ct = default)
+    {
+        var settings = await _onboarding.GetSettingsAsync(organizationId, ct);
+        return new NewsletterLetterDto(settings?.NewsletterLetterJson, Utc(settings?.NewsletterLetterUpdatedAtUtc));
+    }
+
+    public async Task<Result<NewsletterLetterDto>> SaveLetterAsync(Guid organizationId, Guid userId, NewsletterLetterRequest request, CancellationToken ct = default)
+    {
+        var letter = string.IsNullOrWhiteSpace(request.Letter) ? null : request.Letter.Trim();
+        if (letter != null)
+        {
+            if (letter.Length > MaxLetter)
+                return new Error("Newsletter.Letter", $"The letter can be at most {MaxLetter / 1000} KB.");
+            // The browser's own format, which only it reads; here it has to be one JSON object,
+            // so what is handed back later is at least something a browser can open.
+            try
+            {
+                using var parsed = JsonDocument.Parse(letter);
+                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                    return new Error("Newsletter.Letter", "The letter must be a JSON object.");
+            }
+            catch (JsonException)
+            {
+                return new Error("Newsletter.Letter", "The letter must be a JSON object.");
+            }
+        }
+
+        var settings = await _onboarding.GetSettingsAsync(organizationId, ct);
+        if (settings == null)
+        {
+            if (letter == null) return new NewsletterLetterDto(null, null);
+            // The row Welcome & portal keeps its settings in, made as saving those makes it:
+            // without an address or a secret it hands nothing over.
+            settings = new OnboardingSettings { Id = Guid.NewGuid(), OrganizationId = organizationId, UpdatedAtUtc = DateTime.UtcNow, UpdatedByUserId = userId };
+            _onboarding.AddSettings(settings);
+        }
+        settings.NewsletterLetterJson = letter;
+        settings.NewsletterLetterUpdatedAtUtc = letter == null ? null : DateTime.UtcNow;
+        await _onboarding.SaveAsync(ct);
+        return new NewsletterLetterDto(settings.NewsletterLetterJson, Utc(settings.NewsletterLetterUpdatedAtUtc));
+    }
+
+    private static DateTime? Utc(DateTime? value) => value is DateTime at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null;
 
     // ── Who it goes to ────────────────────────────────────────────────────────
 

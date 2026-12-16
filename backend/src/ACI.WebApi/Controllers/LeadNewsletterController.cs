@@ -39,6 +39,24 @@ public class LeadNewsletterController : ControllerBase
         return (await _newsletters.SetupAsync(org, userId, ct)).ToActionResult();
     }
 
+    /// <summary>The invitation letter the workspace saved (its pictures and words), for the dialog to open with; none: null.</summary>
+    [HttpGet("letter")]
+    public async Task<ActionResult<NewsletterLetterDto>> Letter(CancellationToken ct)
+    {
+        if (_currentUser.UserId is null || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();
+        return (await _newsletters.LetterAsync(org, ct)).ToActionResult();
+    }
+
+    /// <summary>Saves the letter for the workspace, so everyone's dialog opens with it. A null letter forgets it.</summary>
+    [HttpPut("letter")]
+    [Requires(MemberPermissions.EditRecords)]
+    [RequestSizeLimit(256 * 1024)]
+    public async Task<ActionResult<NewsletterLetterDto>> SaveLetter([FromBody] NewsletterLetterRequest request, CancellationToken ct)
+    {
+        if (_currentUser.UserId is not { } userId || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();
+        return (await _newsletters.SaveLetterAsync(org, userId, request, ct)).ToActionResult();
+    }
+
     /// <summary>Who a newsletter with these filters would reach now, and who is left out and why: the counts the send keeps to.</summary>
     [HttpPost("audience")]
     [RequestSizeLimit(64 * 1024)]
@@ -84,9 +102,57 @@ public class LeadNewsletterController : ControllerBase
 }
 
 /// <summary>
-/// Where the workspace's website reports a meeting a lead booked or cancelled: anonymous, and
-/// proven by its signature with the workspace's onboarding secret (X-Cadence-Timestamp and
-/// X-Cadence-Signature-256, as the CRM signs its own handoffs).
+/// The meetings a lead asked for on the workspace's website, on the lead's page: what was
+/// asked for, and the team's answer to a request, which the website is told (it confirms the
+/// meeting to the person, or asks them to choose another time).
+/// </summary>
+[ApiController]
+[Route("api/leads")]
+[Authorize]
+[WorkspaceRequired]
+[Produces("application/json")]
+[InModule(WorkspaceModules.Sales)]
+public class LeadMeetingsController : ControllerBase
+{
+    private readonly IMeetingBookingService _meetings;
+    private readonly ICurrentUserService _currentUser;
+
+    public LeadMeetingsController(IMeetingBookingService meetings, ICurrentUserService currentUser)
+    {
+        _meetings = meetings;
+        _currentUser = currentUser;
+    }
+
+    /// <summary>The lead's meetings from the website, the latest asked for first.</summary>
+    [HttpGet("{leadId:guid}/meetings")]
+    public async Task<ActionResult<IReadOnlyList<LeadMeetingDto>>> ForLead(Guid leadId, CancellationToken ct)
+    {
+        if (_currentUser.UserId is not { } userId || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();
+        return (await _meetings.ForLeadAsync(org, userId, leadId, ct)).ToActionResult();
+    }
+
+    /// <summary>Approves a request: the website confirms the meeting to the person by email.</summary>
+    [HttpPost("meetings/{id:guid}/approve")]
+    [Requires(MemberPermissions.EditRecords)]
+    public Task<ActionResult<MeetingDecisionDto>> Approve(Guid id, CancellationToken ct) => Decide(id, approve: true, ct);
+
+    /// <summary>Declines a request: the website frees the time and asks the person to choose another.</summary>
+    [HttpPost("meetings/{id:guid}/decline")]
+    [Requires(MemberPermissions.EditRecords)]
+    public Task<ActionResult<MeetingDecisionDto>> Decline(Guid id, CancellationToken ct) => Decide(id, approve: false, ct);
+
+    private async Task<ActionResult<MeetingDecisionDto>> Decide(Guid id, bool approve, CancellationToken ct)
+    {
+        if (_currentUser.UserId is not { } userId || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();
+        return (await _meetings.DecideAsync(org, userId, id, approve, ct)).ToActionResult();
+    }
+}
+
+/// <summary>
+/// Where the workspace's website reports a meeting a lead asked for, the team's answer to it
+/// when given on the website, or its cancellation: anonymous, and proven by its signature
+/// with the workspace's onboarding secret (X-Cadence-Timestamp and X-Cadence-Signature-256,
+/// as the CRM signs its own handoffs).
 /// </summary>
 [ApiController]
 [AllowAnonymous]

@@ -115,8 +115,43 @@ public sealed record NewsletterSendDto(Guid Id, string Status, int Recipients, i
 public sealed record NewsletterTestDto(string To, string Status);
 
 /// <summary>
-/// A meeting booked, or cancelled, on the workspace's website, as the website posts it to
-/// /api/public/meetings, signed with the workspace's onboarding secret.
+/// The invitation letter the newsletter dialog opens with, as the browser saved it for the
+/// workspace: a JSON object the server keeps and hands back without reading it.
+/// </summary>
+/// <param name="Letter">The saved letter, or null: none saved, so the letter as it comes.</param>
+public sealed record NewsletterLetterDto(string? Letter, DateTime? UpdatedAtUtc);
+
+public sealed class NewsletterLetterRequest
+{
+    /// <summary>The letter as a JSON object, at most 60,000 characters. Null or empty forgets the saved one.</summary>
+    public string? Letter { get; set; }
+}
+
+/// <summary>A meeting a lead asked for on the website, as the lead's page shows it.</summary>
+/// <param name="OffsetMinutes">The offset the website gave the time in, to say it as the lead read it.</param>
+/// <param name="MeetingType">"video", "address", "hotel", "in_person" or "phone"; null when the website did not say.</param>
+/// <param name="Place">The address or hotel the person named.</param>
+/// <param name="Status">"requested" (to approve or decline), "booked" (confirmed), "declined" or "cancelled".</param>
+public sealed record LeadMeetingDto(
+    Guid Id,
+    Guid LeadId,
+    string? Code,
+    DateTime StartsAtUtc,
+    int OffsetMinutes,
+    int? DurationMinutes,
+    string? MeetingType,
+    string? Place,
+    string Status,
+    DateTime CreatedAtUtc,
+    DateTime? DecidedAtUtc);
+
+/// <summary>A request approved or declined here.</summary>
+/// <param name="Emailed">Whether the website wrote to the person: the confirmation, or that the time could not be taken.</param>
+public sealed record MeetingDecisionDto(LeadMeetingDto Meeting, bool Emailed);
+
+/// <summary>
+/// A meeting asked for, approved, declined or cancelled on the workspace's website, as the
+/// website posts it to /api/public/meetings, signed with the workspace's onboarding secret.
 /// </summary>
 public sealed class MeetingReportRequest
 {
@@ -136,16 +171,27 @@ public sealed class MeetingReportRequest
     public string? Language { get; set; }
 
     /// <summary>
-    /// How the person chose to meet: "in_person" (at the club), "video" (a video call) or "phone"
-    /// (a phone call). Left out: in person, as every booking was before the website offered a choice.
+    /// How the person chose to meet: "video" (a video call), "address" (an address of their
+    /// choosing), "hotel", "in_person" (at the club) or "phone" (a phone call). Left out: in
+    /// person, as every booking was before the website offered a choice.
     /// </summary>
     public string? MeetingType { get; set; }
 
-    /// <summary>"booked" or "cancelled".</summary>
+    /// <summary>The address or the hotel the person named, for "address" and "hotel".</summary>
+    public string? Place { get; set; }
+
+    /// <summary>
+    /// "requested" (asked for, waiting for the team's answer), "booked" (approved: confirmed),
+    /// "declined" or "cancelled". A website from before requests sends "booked" at once.
+    /// </summary>
     public string? Status { get; set; }
 }
 
 /// <summary>What the CRM did with a report.</summary>
-/// <param name="Result">"recorded", "cancelled", "unchanged" (a repeat), or "test" (a test email's invitation, recorded nowhere).</param>
+/// <param name="Result">
+/// "requested" (a request recorded), "recorded" (a confirmed meeting recorded, or a request
+/// now confirmed), "declined", "cancelled", "unchanged" (a repeat), or "test" (a test
+/// email's invitation, recorded nowhere).
+/// </param>
 /// <param name="LeadCreated">No lead had the id or the email, so one was made.</param>
 public sealed record MeetingReportReceipt(string Result, Guid? LeadId, Guid? ActivityId, bool LeadCreated = false);

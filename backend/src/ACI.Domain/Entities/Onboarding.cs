@@ -79,6 +79,17 @@ public class OnboardingSettings : Common.BaseEntity
     /// </summary>
     public string? BookingPageUrl { get; set; }
 
+    /// <summary>
+    /// The invitation letter the Leads page's newsletter opens with, as the browser keeps it:
+    /// a JSON object with its pictures and its words in each language. Saved once, so the
+    /// pictures are uploaded and the words set a single time, not at every send. The server
+    /// stores it and hands it back; it reads nothing in it. Null: the letter as it comes.
+    /// </summary>
+    public string? NewsletterLetterJson { get; set; }
+
+    /// <summary>When that letter was last saved.</summary>
+    public DateTime? NewsletterLetterUpdatedAtUtc { get; set; }
+
     public DateTime UpdatedAtUtc { get; set; }
     public Guid? UpdatedByUserId { get; set; }
 }
