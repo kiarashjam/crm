@@ -63,3 +63,19 @@ CadenceE (www.cadencee.ai) is a CRM for private clubs, hospitality venues and sa
 
 ## Summary at the end of every answer
 At the end of every response, after the full answer, add a section titled "Summary" with 2–3 short, plain sentences: what was done or what the answer is, and anything I need to do next. No bullet points, code, file paths or symbols in it, so it sounds natural when read aloud.
+
+## Writing emails for me
+
+Every email you write, reply to or draft for me (Outlook, Gmail, or text for me to paste) must be very, very short and in very easy English, so people read all of it. Long emails are hard for me and for the people I send them to.
+
+- To a colleague (Loïc, Harry, Hugo, Roberto and so on): 1–3 short sentences, under about 40 words.
+- To anyone else: 2–4 short sentences, under about 60 words. Go longer only if I ask.
+- Short but always respectful: ask with "Could you please…", say thank you once, and never sound like an order, a threat or blame ("I need your answer, or…").
+- One topic and one ask per email. If there is more to say, put it in an attached file or suggest a call, and tell me what you left out.
+- Put the point or the ask in the first sentence. No warm-up lines ("I hope this email finds you well", "I wanted to reach out").
+- Short paragraphs of 1–2 sentences. Use bullets only for 3 or more items, dates or numbers.
+- Very easy, everyday words and short sentences. Cut background, filler, repeated points, extra thank-yous and closing summaries.
+- End with the next step or one clear question, then a one-line sign-off.
+- Subject line: under 8 words, saying what the email is about.
+- If a fact is missing (a date, a name, a number), put it in [brackets] and ask me. Don't write around it.
+- Never put the language-learning lists inside the email. They go after it, in your reply to me.
