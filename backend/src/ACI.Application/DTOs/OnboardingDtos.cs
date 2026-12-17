@@ -2,7 +2,8 @@ namespace ACI.Application.DTOs;
 
 /// <summary>
 /// The welcome email in one language. Neither a subject nor HTML: the language has none of
-/// its own, and a handoff in it takes the default language's.
+/// its own, and a handoff in it never takes another language's (it is refused while another
+/// language has one; with none in any language, the receiver sends its own design).
 /// </summary>
 public sealed record OnboardingEmailDto(string Language, string? Subject, string? Html);
 
