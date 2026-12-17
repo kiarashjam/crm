@@ -1,26 +1,29 @@
 // The welcome email's languages, as tabs over its editor: each says whether its email is
-// written, or which one members in that language get instead, so nobody has to open a
-// tab to find out that English-speaking members are getting the French letter.
+// written, so nobody has to open a tab to find out that a welcome in English cannot go yet.
+// A language with no email is never sent another language's.
 
 import { useRef, type KeyboardEvent } from 'react';
-import { Check, CornerDownRight, LayoutTemplate } from 'lucide-react';
+import { AlertTriangle, Check, LayoutTemplate } from 'lucide-react';
 import type { OnboardingLanguage } from '@/app/api/onboarding';
 import { cn } from '@/app/components/ui/utils';
-import { useT, type MessageKey } from '@/app/i18n';
+import { useT } from '@/app/i18n';
 
-/** What members in a language get: its own email, the default language's, or the portal's design. */
-export type WelcomeLanguageState = 'written' | 'fallback' | 'portal';
+/**
+ * What a welcome in a language gets: its own email; none yet, while another language has one,
+ * so a welcome in it cannot go until it is written; or, with none written in any language, the
+ * portal's design.
+ */
+export type WelcomeLanguageState = 'written' | 'missing' | 'portal';
 
-/** The state of each language, from which are written and the default language. */
+/** The state of each language, from which are written (as the server tells them apart: see welcomeEmailMissing). */
 export function languageStates(
-  languages: readonly OnboardingLanguage[], written: Record<OnboardingLanguage, boolean>, defaultLanguage: OnboardingLanguage,
+  languages: readonly OnboardingLanguage[], written: Record<OnboardingLanguage, boolean>,
 ): Record<OnboardingLanguage, WelcomeLanguageState> {
+  const anyWritten = languages.some((l) => written[l]);
   const states = {} as Record<OnboardingLanguage, WelcomeLanguageState>;
-  for (const l of languages) states[l] = written[l] ? 'written' : l !== defaultLanguage && written[defaultLanguage] ? 'fallback' : 'portal';
+  for (const l of languages) states[l] = written[l] ? 'written' : anyWritten ? 'missing' : 'portal';
   return states;
 }
-
-const USES: Record<OnboardingLanguage, MessageKey> = { fr: 'welcome.usesFr', en: 'welcome.usesEn' };
 
 export function WelcomeLanguageTabs({
   languages, active, onSelect, states, defaultLanguage, panelId,
@@ -52,7 +55,6 @@ export function WelcomeLanguageTabs({
       {languages.map((l, i) => {
         const state = states[l.id];
         const selected = active === l.id;
-        const fallback = languages.find((x) => x.id === defaultLanguage);
         return (
           <button
             key={l.id}
@@ -81,14 +83,14 @@ export function WelcomeLanguageTabs({
             <span
               className={cn(
                 'inline-flex max-w-full items-start gap-1 text-xs',
-                state === 'written' ? 'text-emerald-700 dark:text-emerald-300' : state === 'fallback' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500',
+                state === 'written' ? 'text-emerald-700 dark:text-emerald-300' : state === 'missing' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500',
               )}
             >
               {state === 'written' ? <Check className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-                : state === 'fallback' ? <CornerDownRight className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                : state === 'missing' ? <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
                   : <LayoutTemplate className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />}
               <span>
-                {state === 'written' ? t('welcome.written') : state === 'fallback' && fallback ? t(USES[fallback.id]) : t('welcome.portalDesign')}
+                {state === 'written' ? t('welcome.written') : state === 'missing' ? t('welcome.noEmailYet') : t('welcome.portalDesign')}
               </span>
             </span>
           </button>

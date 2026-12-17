@@ -10,7 +10,7 @@ import { authFetchJson, servesDemoData } from './apiClient';
 
 export type OnboardingLanguage = 'fr' | 'en';
 
-/** The welcome email in one language. Neither a subject nor HTML: none of its own, and the default language's is used. */
+/** The welcome email in one language. Neither a subject nor HTML: the language has none, and is never sent another language's (see welcomeEmailMissing). */
 export interface OnboardingEmail {
   language: OnboardingLanguage;
   subject?: string | null;
@@ -27,7 +27,7 @@ export interface OnboardingSettings {
   emailHtml?: string | null;
   /** The welcome email in each language it is written in. Absent from a server that predates languages. */
   emails?: OnboardingEmail[];
-  /** The language a handoff starts in, and whose email a language without one of its own takes. */
+  /** The language a handoff starts in, when none is chosen for the person. */
   defaultLanguage: OnboardingLanguage;
   addToClubMembers: boolean;
   /** An address and a secret: handoffs can go. */

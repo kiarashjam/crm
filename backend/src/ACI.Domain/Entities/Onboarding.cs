@@ -96,8 +96,9 @@ public class OnboardingSettings : Common.BaseEntity
 
 /// <summary>
 /// The welcome email in one language: its subject and HTML, with placeholders. A language
-/// has one only when something is written for it; a handoff in a language without one takes
-/// the default language's, as every handoff did before there were languages.
+/// has one only when something is written for it; a handoff in a language without one never
+/// takes another language's: it is refused while another language has one, and with none in
+/// any language the receiver sends its own design.
 /// </summary>
 public class OnboardingEmailVersion : Common.BaseEntity
 {

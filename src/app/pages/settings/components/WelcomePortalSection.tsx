@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNod
 import { motion } from 'motion/react';
 import { toast } from 'sonner';
 import {
-  AlertTriangle, ArrowRight, AtSign, CalendarClock, CheckCircle2, Code2, Copy, CornerDownRight, KeyRound, LayoutTemplate, Link2, Loader2, Lock, Mail,
+  AlertTriangle, ArrowRight, AtSign, CalendarClock, CheckCircle2, Code2, Copy, KeyRound, LayoutTemplate, Link2, Loader2, Lock, Mail, MailX,
   Monitor, PenLine, PlugZap, RotateCcw, Save, Send, Smartphone, Sparkles, Wand2, XCircle, Zap,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -10,7 +10,7 @@ import { servesDemoData } from '@/app/api/apiClient';
 import { orgCan, PERMISSION, type Organization } from '@/app/api/organizations';
 import {
   ONBOARDING_LANGUAGES, emailWritten, getOnboardingSettings, newOnboardingSecret, previewOnboarding, saveOnboardingSettings, sendOnboardingTestEmail,
-  senderLabel, testOnboardingPortal, welcomeEmails,
+  senderLabel, testOnboardingPortal, welcomeEmailMissing, welcomeEmails,
   type OnboardingLanguage, type OnboardingPreview, type OnboardingPreviewRequest, type OnboardingSettings,
 } from '@/app/api/onboarding';
 import { Button } from '@/app/components/ui/button';
@@ -163,27 +163,41 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
       .finally(() => setLoading(false));
   }, [currentOrg?.id]);
 
-  // The email being edited, and what members in its language get: their own, or, with nothing
-  // written in it, the default language's (as the server picks), whose preview and test are shown.
+  // The email being edited, and what a welcome in its language gets: this email, or, with none
+  // written in any language, the portal's design. With one written in another language only,
+  // this language has none, and a welcome in it cannot go: never the other language's email.
   const { subject, html } = emails[tab];
   const design = designs[tab];
   const setSubject = (value: string) => setEmails((e) => ({ ...e, [tab]: { ...e[tab], subject: value } }));
   const setHtml = (value: string) => setEmails((e) => ({ ...e, [tab]: { ...e[tab], html: value } }));
   const setDesign = (value: EmailDesign) => setDesigns((d) => ({ ...d, [tab]: value }));
-  const states = languageStates(ONBOARDING_LANGUAGES, { fr: emailWritten(emails.fr), en: emailWritten(emails.en) }, language);
-  const shown = states[tab] === 'fallback' ? emails[language] : emails[tab];
+  const states = languageStates(ONBOARDING_LANGUAGES, { fr: emailWritten(emails.fr), en: emailWritten(emails.en) });
+  const missing = states[tab] === 'missing';
+  // The language that has its email while this one has none: the one to start this one from.
+  const writtenOther = missing ? ONBOARDING_LANGUAGES.find((l) => states[l] === 'written') : undefined;
+  // Why there is no preview, and no test: nothing is written in this language ('missing'), or
+  // what is typed has to be saved first ('unsaved'). The server previews and tests by the emails
+  // saved: with none saved in this language and one in another, it refuses both, as it would the
+  // handoff, unless it is given HTML. So a subject alone can be shown only once it is saved.
+  const savedMissing = Boolean(settings && welcomeEmailMissing(welcomeEmails(settings), tab, settings.defaultLanguage));
+  const noPreview = missing ? 'missing' : savedMissing && !html.trim() ? 'unsaved' : null;
 
   // The preview follows the typing, a moment after it stops.
   useEffect(() => {
     if (servesDemoData() || loading) return;
     const seq = ++previewSeq.current;
+    if (noPreview) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
     const timer = window.setTimeout(() => {
-      previewOnboarding(sampleRequest(tab, shown.subject, shown.html))
+      previewOnboarding(sampleRequest(tab, subject, html))
         .then((p) => { if (seq === previewSeq.current) { setPreview(p); setPreviewError(null); } })
         .catch((e: unknown) => { if (seq === previewSeq.current) setPreviewError(e instanceof Error ? e.message : 'No preview'); });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [shown.html, shown.subject, tab, loading]);
+  }, [html, subject, tab, loading, noPreview]);
 
   const saved = useMemo(() => savedEmails(settings), [settings]);
   const dirty = useMemo(() => Boolean(settings) && (
@@ -273,10 +287,11 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
   const simple = design === 'simple' ? readSimple(html) ?? simpleDefaults(tab) : null;
   const editSimple = (change: Partial<SimpleEmail>) => setHtml(buildSimpleHtml({ ...(readSimple(html) ?? simpleDefaults(tab)), ...change }));
 
-  // A language with nothing written starts from the default language's email, to translate it.
-  const startFromDefault = () => {
-    setEmails((e) => ({ ...e, [tab]: { ...e[language] } }));
-    setDesign(designs[language]);
+  // A language with no email yet starts from the one that is written, to translate it.
+  const startFromWritten = () => {
+    if (!writtenOther) return;
+    setEmails((e) => ({ ...e, [tab]: { ...e[writtenOther] } }));
+    setDesign(designs[writtenOther]);
   };
 
   const chooseDesign = (next: EmailDesign) => {
@@ -316,10 +331,12 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
   const typingIn = (id: string) => () => { lastField.current = id; };
 
   const sendTestEmail = async () => {
+    // Nothing to test (its button is off too): the server would refuse it.
+    if (noPreview) return;
     setSendingTest(true);
     setTestEmail(null);
     try {
-      const r = await sendOnboardingTestEmail({ ...sampleRequest(tab, shown.subject, shown.html), to: testTo.trim() });
+      const r = await sendOnboardingTestEmail({ ...sampleRequest(tab, subject, html), to: testTo.trim() });
       setTestEmail({ ok: true, text: r.status === 'sent' ? `Sent to ${r.to}. Have a look in that inbox.` : `Queued for ${r.to}: the mail server was busy, it goes in a minute.` });
     } catch (e) {
       setTestEmail({ ok: false, text: e instanceof Error ? e.message : 'The test could not be sent.' });
@@ -353,6 +370,8 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
       : { tone: 'warn', text: 'Secret needed' };
   const designLabel = (d: EmailDesign) => (d === 'portal' ? 'Portal design' : d === 'simple' ? 'Simple email' : 'Your HTML');
   const writtenIn = ONBOARDING_LANGUAGES.filter((l) => states[l] === 'written');
+  // The design the overview names: the default language's, or, when that one has no email yet, the written one's.
+  const overviewLanguage = states[language] === 'missing' ? writtenIn[0] ?? language : language;
 
   return (
     <div className="space-y-5">
@@ -380,7 +399,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
           { icon: Send, title: 'Hand over', text: 'Signed to your portal', target: SECTION.connection, status: connection },
           {
             icon: Mail, title: 'Welcome', text: 'Email to set a password', target: SECTION.email,
-            status: { tone: 'info', text: `${designLabel(designs[language])} · ${(writtenIn.length ? writtenIn : [language]).map((l) => l.toUpperCase()).join(' + ')}` },
+            status: { tone: 'info', text: `${designLabel(designs[overviewLanguage])} · ${(writtenIn.length ? writtenIn : [language]).map((l) => l.toUpperCase()).join(' + ')}` },
           },
         ]}
       />
@@ -575,7 +594,10 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                 <Switch checked={addToMembers} onCheckedChange={setAddToMembers} disabled={!canEdit} aria-label="Add to club members" />
               </SettingRow>
             )}
-            <SettingRow title="Language" hint={`${t(language === 'fr' ? 'welcome.startLanguageFr' : 'welcome.startLanguageEn')} ${t('leadLanguage.welcomeDefault')}`}>
+            <SettingRow
+              title="Language"
+              hint={`${t(language === 'fr' ? 'welcome.startLanguageFr' : 'welcome.startLanguageEn')} ${t('leadLanguage.welcomeDefault')} ${t('welcome.ownLanguageOnly')}`}
+            >
               <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5" role="group" aria-label="Language">
                 {LANGUAGES.map((l) => (
                   <button
@@ -603,17 +625,17 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
         icon={Mail}
         tone="orange"
         title="Welcome email"
-        description={states[tab] === 'fallback' ? undefined : DESIGNS.find((d) => d.id === design)?.hint}
+        description={missing ? undefined : DESIGNS.find((d) => d.id === design)?.hint}
       >
         <div className="mb-4 space-y-3">
           <WelcomeLanguageTabs languages={LANGUAGES} active={tab} onSelect={setTab} states={states} defaultLanguage={language} panelId="welcome-email-panel" />
-          {states[tab] === 'fallback' && (
+          {missing && (
             <div className="flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
-              <CornerDownRight className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
-              <p className="min-w-0 flex-1 basis-56">{t(language === 'fr' ? 'welcome.fallbackFr' : 'welcome.fallbackEn')}</p>
-              {canEdit && (
-                <Button type="button" variant="outline" size="sm" onClick={startFromDefault} className="bg-white">
-                  <Copy className="h-4 w-4" aria-hidden /> {t(language === 'fr' ? 'welcome.startFromFr' : 'welcome.startFromEn')}
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+              <p className="min-w-0 flex-1 basis-56">{t(tab === 'fr' ? 'welcome.missingFr' : 'welcome.missingEn')}</p>
+              {canEdit && writtenOther && (
+                <Button type="button" variant="outline" size="sm" onClick={startFromWritten} className="bg-white">
+                  <Copy className="h-4 w-4" aria-hidden /> {t(writtenOther === 'fr' ? 'welcome.startFromFr' : 'welcome.startFromEn')}
                 </Button>
               )}
             </div>
@@ -627,14 +649,14 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                   key={d.id}
                   type="button"
                   role="radio"
-                  // With nothing written in this language, its members get the default language's
-                  // email (said above it), so none of the three is this language's yet.
-                  aria-checked={design === d.id && states[tab] !== 'fallback'}
+                  // With no email in this language while another has one, a welcome in it cannot
+                  // go (said above it), so none of the three is this language's yet.
+                  aria-checked={design === d.id && !missing}
                   disabled={!canEdit}
                   onClick={() => chooseDesign(d.id)}
                   className={cn(
                     'inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm font-medium transition',
-                    design === d.id && states[tab] !== 'fallback' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-800',
+                    design === d.id && !missing ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white' : 'text-slate-500 hover:text-slate-800',
                   )}
                 >
                   <d.icon className="h-4 w-4 shrink-0" aria-hidden /> <span className="truncate">{d.label}</span>
@@ -656,7 +678,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
               />
             </div>
 
-            {design === 'portal' && states[tab] !== 'fallback' && (
+            {design === 'portal' && !missing && (
               <div className="flex items-start gap-3 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
                 <LayoutTemplate className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
                 <p>
@@ -838,7 +860,13 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                 ))}
               </div>
             </div>
-            {previewError ? (
+            {noPreview ? (
+              // Not the other language's email, as if it would be sent: there is nothing to show.
+              <div className="flex items-start gap-3 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
+                <MailX className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                <p>{t(noPreview === 'missing' ? 'welcome.nothingToPreview' : 'welcome.previewAfterSave')}</p>
+              </div>
+            ) : previewError ? (
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{previewError}</p>
             ) : preview ? (
               <>
@@ -867,7 +895,7 @@ export function WelcomePortalSection({ currentOrg }: { currentOrg: Organization 
                   placeholder="name@example.com"
                   className="min-w-0 bg-white"
                 />
-                <Button type="submit" disabled={sendingTest || !looksLikeEmail(testTo) || Boolean(preview?.unknown.length)} className="shrink-0">
+                <Button type="submit" disabled={sendingTest || !looksLikeEmail(testTo) || Boolean(preview?.unknown.length) || noPreview !== null} className="shrink-0">
                   {sendingTest ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send test email
                 </Button>
               </form>
