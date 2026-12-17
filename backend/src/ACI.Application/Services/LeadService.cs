@@ -361,6 +361,12 @@ public class LeadService : ILeadService
 
         if (existing.IsConverted)
         {
+            // The phases stay open on a converted lead: a signature or a deposit is often
+            // recorded after the conversion, and a date typed wrong has to be put right.
+            // Everything else about the person now lives on the contact and the deal.
+            if (request.ChangesOnlyThePipeline())
+                return await UpdateConvertedPipelineAsync(existing, userId, organizationId, request, ct);
+
             _logger.LogWarning(
                 "Lead update failed: Lead {LeadId} is already converted",
                 id);
@@ -464,17 +470,9 @@ public class LeadService : ILeadService
         else if (request.Clears(nameof(request.LifecycleStage))) existing.LifecycleStage = null;
         if (request.PipelineState != null)
         {
-            // The steps this edit changed, merged into the pipeline as it is now, so a step
-            // someone else recorded meanwhile (an e-signed contract, a colleague) is kept.
-            // An empty one clears the whole pipeline, as it always did.
-            if (string.IsNullOrWhiteSpace(request.PipelineState))
-                existing.PipelineState = null;
-            else
-            {
-                var merged = PipelineStatePatch.Apply(existing.PipelineState, request.PipelineState);
-                if (merged.IsFailure) return merged.Error;
-                existing.PipelineState = merged.Value;
-            }
+            var merged = MergedPipeline(existing.PipelineState, request.PipelineState);
+            if (merged.IsFailure) return merged.Error;
+            existing.PipelineState = merged.Value;
         }
         if (request.JobTitle != null) existing.JobTitle = request.JobTitle.Trim();
         else if (request.Clears(nameof(request.JobTitle))) existing.JobTitle = null;
@@ -544,6 +542,51 @@ public class LeadService : ILeadService
             "Lead {LeadId} updated successfully",
             id);
 
+        return Map(updated);
+    }
+
+    /// <summary>
+    /// The pipeline after an edit: the steps the edit changed, merged into the pipeline as it
+    /// is now, so a step someone else recorded meanwhile (an e-signed contract, a colleague)
+    /// is kept. An empty edit clears the whole pipeline, as it always did.
+    /// </summary>
+    private static Result<string?> MergedPipeline(string? stored, string sent)
+    {
+        if (string.IsNullOrWhiteSpace(sent)) return Result.Success<string?>(null);
+        var merged = PipelineStatePatch.Apply(stored, sent);
+        return merged.IsFailure ? merged.Error : Result.Success<string?>(merged.Value);
+    }
+
+    /// <summary>
+    /// Saves the phases of a converted lead, and nothing else of it. Its status is not
+    /// settled (a converted lead's status is left alone, see <see cref="LeadStatusDerivation"/>),
+    /// its score is not counted again, and its person contact is not looked for: that would
+    /// point the lead back at the contact made from it, away from the one it was converted to.
+    /// </summary>
+    private async Task<Result<LeadDto>> UpdateConvertedPipelineAsync(
+        Lead lead, Guid userId, Guid? organizationId, UpdateLeadRequest request, CancellationToken ct)
+    {
+        if (request.Version is Guid readVersion && readVersion != lead.Version)
+            return DomainErrors.Lead.Changed;
+
+        var merged = MergedPipeline(lead.PipelineState, request.PipelineState!);
+        if (merged.IsFailure) return merged.Error;
+        lead.PipelineState = merged.Value;
+        lead.UpdatedAtUtc = DateTime.UtcNow;
+        lead.UpdatedByUserId = userId;
+
+        Lead? updated;
+        try
+        {
+            updated = await _repository.UpdateAsync(lead, userId, organizationId, ct);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            return DomainErrors.Lead.Changed;
+        }
+        if (updated == null) return DomainErrors.Lead.NotFound;
+
+        _logger.LogInformation("Phases of converted lead {LeadId} updated", lead.Id);
         return Map(updated);
     }
 
@@ -730,6 +773,18 @@ public class LeadService : ILeadService
                 "Lead conversion failed: Lead {LeadId} is already converted",
                 leadId);
             return DomainErrors.Lead.AlreadyConverted;
+        }
+
+        // A workspace that makes a customer only of someone who has signed and paid
+        // (Organization.ConvertNeedsDeposit). Asked here, where every conversion ends, so the
+        // list, the lead page and the API answer alike; and before anything is created, so a
+        // refusal leaves no contact or deal behind.
+        if (await ConvertNeedsDepositAsync(organizationId, ct) && !LeadPhases.ReadyToConvert(lead.PipelineState))
+        {
+            _logger.LogWarning(
+                "Lead conversion failed: Lead {LeadId} has no signature and deposit recorded yet",
+                leadId);
+            return DomainErrors.Lead.NotReadyToConvert;
         }
 
         if (!request.CreateContact && !request.CreateDeal && request.ExistingDealId == null)
@@ -960,14 +1015,17 @@ public class LeadService : ILeadService
             lead.UpdatedAtUtc = DateTime.UtcNow;
             lead.UpdatedByUserId = userId;
 
-            if (contactId.HasValue && request.CreateContact)
+            // The contact and the deal it became, made here or chosen from those the
+            // workspace has. Only the ones made here used to be kept, so a lead converted
+            // into an existing deal showed no deal: no way to open it, no welcome letter.
+            if (contactId.HasValue && (request.CreateContact || request.ExistingContactId.HasValue))
             {
                 lead.ConvertedToContactId = contactId;
                 // Asked for in so many words, so a contact deleted earlier no longer stands
                 // in the way of the lead having one.
                 lead.PersonContactRemovedAtUtc = null;
             }
-            if (dealId.HasValue && request.CreateDeal) lead.ConvertedToDealId = dealId;
+            if (dealId.HasValue) lead.ConvertedToDealId = dealId;
             if (newCompanyId.HasValue) lead.ConvertedToCompanyId = newCompanyId;
 
             try
@@ -990,6 +1048,54 @@ public class LeadService : ILeadService
             leadId, companyId, contactId, dealId);
 
         return new ConvertLeadResult(companyId, contactId, dealId);
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<LeadDto>> UnconvertAsync(Guid leadId, Guid userId, Guid? organizationId, CancellationToken ct = default)
+    {
+        _logger.LogInformation("Undoing the conversion of lead {LeadId} for user {UserId}", leadId, userId);
+
+        var lead = await _repository.GetByIdAsync(leadId, userId, organizationId, ct);
+        if (lead == null) return DomainErrors.Lead.NotFound;
+        if (!lead.IsConverted) return DomainErrors.Lead.NotConverted;
+
+        // A lead saved by someone else meanwhile is undone on its newer copy, as a
+        // conversion marks it (see ConvertAsync).
+        for (var attempt = 1; ; attempt++)
+        {
+            lead.IsConverted = false;
+            lead.ConvertedAtUtc = null;
+            // The deal and the company it became stay in the workspace; the lead only stops
+            // pointing at them, so converting it again starts from a clean lead. Its contact
+            // link is kept: an open lead has a person contact too, and this is theirs.
+            lead.ConvertedToDealId = null;
+            lead.ConvertedToCompanyId = null;
+            lead.UpdatedAtUtc = DateTime.UtcNow;
+            lead.UpdatedByUserId = userId;
+
+            try
+            {
+                // Through the status rule: it left the lead alone while it was converted, and
+                // phases recorded since then may put it somewhere else.
+                if (await _statusSync.SaveAsync(lead, userId, organizationId, userId, ct) == null)
+                    return DomainErrors.Lead.NotFound;
+                break;
+            }
+            catch (ConcurrencyConflictException) when (attempt < 3)
+            {
+                var fresh = await _repository.GetByIdAsync(leadId, userId, organizationId, ct);
+                if (fresh == null) return DomainErrors.Lead.NotFound;
+                // Undone by another request in that moment, such as a second click.
+                if (!fresh.IsConverted) return DomainErrors.Lead.NotConverted;
+                lead = fresh;
+            }
+        }
+
+        _logger.LogInformation("Conversion of lead {LeadId} undone", leadId);
+
+        // Read again for the names (company, owner) the page shows beside it.
+        var undone = await _repository.GetByIdAsync(leadId, userId, organizationId, ct);
+        return undone == null ? DomainErrors.Lead.NotFound : Map(undone);
     }
 
     /// <summary>
@@ -1092,6 +1198,14 @@ public class LeadService : ILeadService
             : stages.FirstOrDefault(st => string.Equals(st.Name.Trim(), stageName.Trim(), StringComparison.OrdinalIgnoreCase));
         return (named ?? stages.FirstOrDefault(st => !st.IsWon && !st.IsLost) ?? stages[0]).Id;
     }
+
+    /// <summary>
+    /// Whether the workspace converts a lead only once its signature and its deposit are
+    /// recorded (Organization.ConvertNeedsDeposit). Never for a personal workspace, which has no such setting.
+    /// </summary>
+    private async Task<bool> ConvertNeedsDepositAsync(Guid? organizationId, CancellationToken ct) =>
+        organizationId is Guid org && _organizations != null
+        && (await _organizations.GetByIdAsync(org, ct))?.ConvertNeedsDeposit == true;
 
     /// <summary>What the workspace's leads may be (Organization.LeadKinds); null for a personal workspace, which takes both.</summary>
     private async Task<string?> WorkspaceLeadKindsAsync(Guid? organizationId, CancellationToken ct) =>

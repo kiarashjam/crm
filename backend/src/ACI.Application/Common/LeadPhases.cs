@@ -32,6 +32,18 @@ public static class LeadPhases
         return first < 0 ? Count : first + 1;
     }
 
+    /// <summary>
+    /// Whether the signature and the deposit are both recorded, each with its date (phases 4 and 5).
+    /// What a workspace that converts only signed and paid leads asks of a conversion; the same
+    /// rule as <c>isReadyToConvert</c> in <c>src/app/pages/leads/leadPipeline.ts</c>. The first
+    /// three phases are not asked for: a member who signs and pays at the first visit is a customer.
+    /// </summary>
+    public static bool ReadyToConvert(string? json)
+    {
+        var done = Completion(json);
+        return done[3] && done[4];
+    }
+
     /// <summary>Whether each phase is done (index 0 is the first), as the tracker ticks them.</summary>
     public static bool[] Completion(string? json)
     {

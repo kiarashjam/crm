@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRightCircle, GitMerge, Loader2, Mail, Pencil, Plus, RefreshCw, Trash2, UserPlus } from 'lucide-react';
+import { ArrowRightCircle, GitMerge, Loader2, Mail, Pencil, Plus, RefreshCw, Trash2, Undo2, UserPlus } from 'lucide-react';
 import { getAuditLog, type AuditAction, type AuditChange, type AuditEvent } from '@/app/api/audit';
 import { RetryButton } from '@/app/components/LoadFailed';
 import { cn } from '@/app/components/ui/utils';
@@ -31,6 +31,7 @@ const ACTION_ICON: Partial<Record<AuditAction, ActionIcon>> = {
   email_sent: { icon: Mail, tone: 'bg-indigo-100 text-indigo-600' },
   merged: { icon: GitMerge, tone: 'bg-teal-100 text-teal-700' },
   converted: { icon: ArrowRightCircle, tone: 'bg-cyan-100 text-cyan-600' },
+  unconverted: { icon: Undo2, tone: 'bg-amber-100 text-amber-700' },
 };
 
 /** A pipeline step's stored codes, in the words the pipeline tracker on the same page uses. */
@@ -121,6 +122,7 @@ function ChangeLine({ change, t, formats }: { change: AuditChange; t: T; formats
 function titleOf(t: T, event: AuditEvent): string {
   if (event.action === 'created') return t('leadHistory.created');
   if (event.action === 'converted') return t('leadHistory.converted');
+  if (event.action === 'unconverted') return t('leadHistory.unconverted');
   return event.summary;
 }
 

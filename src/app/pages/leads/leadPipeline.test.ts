@@ -18,6 +18,7 @@ import {
   parsePipeline,
   pipelinePatch,
   applyPipelinePatch,
+  isReadyToConvert,
   DROPOUT_REASONS,
   DROPOUT_REASON_LABELS,
   REJECTION_REASONS,
@@ -619,5 +620,38 @@ describe('applyPipelinePatch — demo mode merges as the server does', () => {
     const next: LeadPipeline = { outreachStatus: 'contacted', contactOutcome: 'meeting_scheduled', meetingAttended: true };
 
     expect(parsePipeline(applyPipelinePatch(JSON.stringify(base), JSON.stringify(pipelinePatch(base, next))))).toEqual(next);
+  });
+});
+
+// A workspace can ask that a lead be signed and paid before it is converted. The rule is
+// the same on the server (LeadPhases.ReadyToConvert), which is the one that refuses.
+describe('isReadyToConvert — the signature and the deposit, each with its date', () => {
+  const SIGNED_AND_PAID: LeadPipeline = {
+    contractSigned: 'yes', signatureDate: '2026-08-25', depositStatus: 'paid', paymentDate: '2026-08-28',
+  };
+
+  it('is ready once both are recorded, whatever the first three phases say', () => {
+    expect(isReadyToConvert(SIGNED_AND_PAID)).toBe(true);
+    expect(isReadyToConvert(COMPLETE)).toBe(true);
+  });
+
+  it.each([
+    ['nothing recorded', {}],
+    ['signed, not paid', { contractSigned: 'yes', signatureDate: '2026-08-25' }],
+    ['paid, not signed', { depositStatus: 'paid', paymentDate: '2026-08-28' }],
+    ['no signature date', { ...SIGNED_AND_PAID, signatureDate: undefined }],
+    ['no payment date', { ...SIGNED_AND_PAID, paymentDate: undefined }],
+    ['signature pending', { ...SIGNED_AND_PAID, contractSigned: 'pending' }],
+    ['deposit pending', { ...SIGNED_AND_PAID, depositStatus: 'pending' }],
+    ['contract declined', { ...SIGNED_AND_PAID, contractSigned: 'no' }],
+    ['deposit never paid', { ...SIGNED_AND_PAID, depositStatus: 'not_paid' }],
+  ] as [string, LeadPipeline][])('is not ready: %s', (_name, pipeline) => {
+    expect(isReadyToConvert(pipeline)).toBe(false);
+  });
+
+  it('reads what a lead stores', () => {
+    expect(isReadyToConvert(parsePipeline(JSON.stringify(SIGNED_AND_PAID)))).toBe(true);
+    expect(isReadyToConvert(parsePipeline(null))).toBe(false);
+    expect(isReadyToConvert(parsePipeline('not json'))).toBe(false);
   });
 });

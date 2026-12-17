@@ -66,6 +66,14 @@ public class Organization : Common.BaseEntity
     public string LeadKinds { get; set; } = Entities.LeadKinds.Person;
 
     /// <summary>
+    /// Whether a lead here can be converted only once its signature and its deposit are
+    /// recorded, each with its date (phases 4 and 5 of the lead pipeline). A club turns it
+    /// on so that nobody becomes a customer before they have signed and paid; a sales team
+    /// that converts on a handshake leaves it off, the default, and converts as it always has.
+    /// </summary>
+    public bool ConvertNeedsDeposit { get; set; }
+
+    /// <summary>
     /// Whether the Sales module is turned off (see <see cref="Common.WorkspaceModules"/>):
     /// its pages leave the menu and its endpoints refuse. Kept as "off" rather than "on" so
     /// the column's plain default, false, leaves every workspace that existed before the

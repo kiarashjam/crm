@@ -21,6 +21,8 @@ export type AuditEntity =
 export type AuditAction =
   | 'created' | 'updated' | 'deleted' | 'status_changed'
   | 'assigned' | 'email_sent' | 'merged' | 'converted' | 'voided'
+  // A lead's conversion undone: it is an open lead again.
+  | 'unconverted'
   | 'exported' | 'erased' | 'purged';
 
 /**

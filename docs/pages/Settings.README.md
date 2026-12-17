@@ -16,7 +16,7 @@ Comprehensive user settings management with tabbed interface for profile, brand,
 2. **Brand & AI** - Brand tone (Professional/Friendly/Persuasive), email signature, subject prefix
 3. **Appearance** - Theme (Light/Dark/System), data density, sidebar collapse, welcome banner
 4. **Notifications** - Email notifications (new lead, deal update, task due, team mention), digest frequency, in-app sounds, browser notifications
-5. **Team** - Organization switching, invites, join requests, member management (for owners)
+5. **Team** - Organization switching, invites, join requests, member management (for owners), and when a lead may be converted ("Converting a lead": only after the signature and the deposit, off by default; needs the Manage settings permission)
 6. **Pipelines** - Pipeline and stage CRUD (for owners)
 7. **Security** - Two-factor authentication setup/disable
 8. **Account** - Default currency, follow-up days, privacy toggles, data export, reset settings, logout, delete account

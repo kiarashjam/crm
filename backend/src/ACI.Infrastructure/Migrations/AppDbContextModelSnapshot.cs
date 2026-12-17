@@ -7606,6 +7606,9 @@ namespace ACI.Infrastructure.Migrations
                     b.Property<bool>("ClubModuleOff")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("ConvertNeedsDeposit")
+                        .HasColumnType("bit");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 

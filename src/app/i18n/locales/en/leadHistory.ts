@@ -16,6 +16,7 @@ export const leadHistory = {
   'leadHistory.showMore': 'Show more',
   'leadHistory.created': 'Lead created',
   'leadHistory.converted': 'Converted',
+  'leadHistory.unconverted': 'Conversion undone',
   'leadHistory.system': 'Automatic',
   'leadHistory.fieldColon': '{field}:',
   'leadHistory.emptyValue': 'empty',

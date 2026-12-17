@@ -122,6 +122,8 @@ import { usePageLoading } from '@/app/components/LoadingOverlay';
 import { useMoney } from '@/app/hooks/useMoney';
 import { AMOUNT_HINT, currencyOptions, parseMoneyInput } from '@/app/lib/money';
 import { currentDateLocale, currentNumberLocale } from '@/app/i18n/current';
+import { useT } from '@/app/i18n';
+import { isReadyToConvert, parsePipeline } from './leads/leadPipeline';
 
 const LEAD_CREATED_AT_STORAGE_KEY = 'crm.leadCreatedAt.v1';
 /** Session-scoped scroll position so returning from a lead detail restores it. */
@@ -184,6 +186,7 @@ export default function Leads() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentOrg, isReadOnly: viewOnly } = useOrg();
+  const { t } = useT();
   const csvSeparator = useCsvSeparator();
   // What the member's role lets them do here: work leads, delete them, export them.
   const isReadOnly = viewOnly || !orgCan(currentOrg, PERMISSION.EditRecords);
@@ -971,6 +974,14 @@ export default function Leads() {
   };
 
   const openConvert = (lead: Lead) => {
+    // A workspace that converts only signed and paid leads (Settings › Team). The server
+    // refuses the conversion anyway; said here, before a dialog is filled in for nothing.
+    if (currentOrg?.convertNeedsDeposit === true && !isReadyToConvert(parsePipeline(lead.pipelineState))) {
+      toast.error(t('leadConversion.notReady'), {
+        action: { label: t('leadConversion.openLead'), onClick: () => navigate(`/leads/${lead.id}`) },
+      });
+      return;
+    }
     void ensureCompaniesAndContacts();
     setConvertDialogLead(lead);
     setConvertOptionsLoading(true);
@@ -1131,6 +1142,13 @@ export default function Leads() {
         toast.error(messages.errors.generic);
       }
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'Lead.NotReadyToConvert') {
+        // The rule was turned on, or the lead's phases changed, while the dialog was open.
+        toast.error(t('leadConversion.notReady'));
+        setWelcomeConfirm(false);
+        setConvertDialogLead(null);
+        return;
+      }
       // The server says why ("A currency is a three-letter ISO code"); "Something went
       // wrong" left people guessing which field it was.
       toast.error(err instanceof Error && err.message ? err.message : messages.errors.generic);
@@ -1525,6 +1543,13 @@ export default function Leads() {
     thisWeek: 0,
     hotLeads: 0,
   };
+
+  // An empty list that something narrows is "nothing matches", not a workspace without
+  // leads. The list opens on Active, which hides converted leads: someone who searched
+  // for a customer they had just converted was shown "Add your first lead".
+  const listNarrowed = debouncedSearch.trim() !== ''
+    || activeFilterCount > (filterConverted === 'active' ? 1 : 0)
+    || (filterConverted === 'active' && stats.converted > 0);
 
   const conversionRate = Math.max(0, Math.min(100, stats.conversionRate));
   /** A figure's share of every lead, for the bar along its tile. */
@@ -2246,6 +2271,28 @@ export default function Leads() {
           <LeadsListSkeleton />
         ) : listQuery.isError && listQuery.data === undefined ? (
           <LoadFailed what="Leads" error={listQuery.error} onRetry={() => { void fetchLeads(); }} retrying={listQuery.isFetching} />
+        ) : totalCount === 0 && listNarrowed ? (
+          <div role="status" className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
+              <Search className="h-5 w-5 text-slate-500" aria-hidden />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-800">{t('leadConversion.list.noMatch')}</p>
+              {filterConverted === 'active' && (
+                <p className="mt-0.5 text-xs text-slate-500">{t('leadConversion.list.hiddenConverted')}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              {filterConverted === 'active' && (
+                <Button size="sm" onClick={() => setFilterConverted('all')}>
+                  {t('leadConversion.list.searchAll')}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={clearFilters} className="border-slate-200 text-slate-700 hover:bg-white">
+                {t('leadConversion.list.clear')}
+              </Button>
+            </div>
+          </div>
         ) : totalCount === 0 ? (
           <div className="w-full">
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

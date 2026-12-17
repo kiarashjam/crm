@@ -10,6 +10,7 @@ export const leadHistory: Translation<typeof en> = {
   'leadHistory.showMore': 'Afficher plus',
   'leadHistory.created': 'Lead créé',
   'leadHistory.converted': 'Converti',
+  'leadHistory.unconverted': 'Conversion annulée',
   'leadHistory.system': 'Automatique',
   'leadHistory.fieldColon': '{field} :',
   'leadHistory.emptyValue': 'vide',

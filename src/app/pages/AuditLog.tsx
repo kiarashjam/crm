@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   History, Loader2, Plus, Pencil, Trash2, ArrowRightCircle, Mail, GitMerge, UserPlus, RefreshCw,
   Clock, CalendarDays, Ban, Download, UserX, Eraser,
+  Undo2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import AppHeader from '@/app/components/AppHeader';
@@ -23,6 +24,7 @@ const ACTION_META: Record<AuditAction, { icon: React.ElementType; tone: string }
   email_sent: { icon: Mail, tone: 'bg-indigo-100 text-indigo-600' },
   merged: { icon: GitMerge, tone: 'bg-teal-100 text-teal-700' },
   converted: { icon: ArrowRightCircle, tone: 'bg-cyan-100 text-cyan-600' },
+  unconverted: { icon: Undo2, tone: 'bg-amber-100 text-amber-700' },
   voided: { icon: Ban, tone: 'bg-rose-100 text-rose-700' },
   exported: { icon: Download, tone: 'bg-sky-100 text-sky-700' },
   erased: { icon: UserX, tone: 'bg-slate-200 text-slate-700' },

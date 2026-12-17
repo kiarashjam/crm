@@ -300,6 +300,18 @@ export function isPipelineComplete(p: LeadPipeline): boolean {
 }
 
 /**
+ * Whether the signature and the deposit are both recorded, each with its date (phases 4
+ * and 5). What a workspace that converts only signed and paid leads asks of a conversion;
+ * the same rule as `LeadPhases.ReadyToConvert` on the server, which is the one that
+ * refuses. The first three phases are not asked for: someone who signs and pays at the
+ * first visit is a customer.
+ */
+export function isReadyToConvert(p: LeadPipeline): boolean {
+  const [, , , signed, paid] = phaseCompletion(p);
+  return signed === true && paid === true;
+}
+
+/**
  * Drop-out rules in precedence order, with the phase that RECORDED each one.
  *
  * A single table so `lostReason` and `lostPhase` can never disagree about which
