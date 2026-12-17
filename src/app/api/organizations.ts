@@ -35,6 +35,11 @@ export interface Organization {
    * (businesses such as restaurants) or "both". Older servers send none: people.
    */
   leadKinds?: 'person' | 'establishment' | 'both';
+  /**
+   * Whether a lead here can be converted only once its signature and its deposit are
+   * recorded, each with its date. Older servers send none: a lead converts at any time.
+   */
+  convertNeedsDeposit?: boolean;
 }
 
 /**
@@ -272,6 +277,7 @@ export async function updateOrganizationSettings(
     staleDealDays?: number;
     csvSemicolon?: boolean;
     leadKinds?: 'person' | 'establishment' | 'both';
+    convertNeedsDeposit?: boolean;
   },
 ): Promise<Organization | null> {
   const org = await authFetchJson<Organization>(`/api/organizations/${id}/settings`, {

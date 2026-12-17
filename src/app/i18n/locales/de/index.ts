@@ -10,7 +10,8 @@ import { portal } from './portal';
 import { leadHistory } from './leadHistory';
 import { leadLanguage } from './leadLanguage';
 import { leadMeetings } from './leadMeetings';
+import { leadConversion } from './leadConversion';
 
-export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory, leadLanguage, leadMeetings };
+export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory, leadLanguage, leadMeetings, leadConversion };
 
-export const de = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory, ...leadLanguage, ...leadMeetings };
+export const de = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory, ...leadLanguage, ...leadMeetings, ...leadConversion };

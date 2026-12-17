@@ -5,7 +5,7 @@ import {
   ArrowLeft, Mail, Phone, Building2, Sparkles, Trash2,
   User as UserIcon, CheckCircle2, Loader2, Pencil, Plus, Calendar,
   MessageSquarePlus, FileText, Clock, UserPlus, Copy, Check, AlertCircle,
-  ArrowRightCircle, Eye, Store, MapPin, UserRound, Globe, Handshake, History,
+  ArrowRightCircle, Eye, Store, MapPin, UserRound, Globe, Handshake, History, Undo2, Info,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/app/api/apiClient';
@@ -17,7 +17,7 @@ import { RecordSkeleton } from '@/app/components/PageSkeleton';
 import { PageTransition } from '@/app/components/PageTransition';
 import { MAIN_CONTENT_ID } from '@/app/components/SkipLink';
 import {
-  getLeadById, updateLead, assignLead, deleteLead,
+  getLeadById, updateLead, assignLead, deleteLead, unconvertLead,
   getCompanies, getContacts, getLeadStatuses, getLeadSources,
   getActivitiesByLead, createActivity,
   getTasksByLead, createTask, updateTask, deleteTask,
@@ -45,7 +45,7 @@ import { PrivacyRequestLink } from '@/app/components/privacy/PrivacyRequestLink'
 import { QuickLogPopover } from './leads/components/QuickLogPopover';
 import { LeadPipelineTracker } from './leads/components/LeadPipelineTracker';
 import { ContractPanel } from './contracts/ContractPanel';
-import { parsePipeline, serializePipeline, type LeadPipeline } from './leads/leadPipeline';
+import { isReadyToConvert, parsePipeline, serializePipeline, type LeadPipeline } from './leads/leadPipeline';
 import { useLeadStatusSync } from './leads/useLeadStatusSync';
 import type { StatusDrift, SuggestReason } from './leads/leadStatusSync';
 import { StatusSyncStrip } from './leads/components/StatusSyncStrip';
@@ -195,6 +195,11 @@ export default function LeadDetailPage() {
   const [historyTick, setHistoryTick] = useState(0);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // "Convert this lead now?", asked once the signature and the deposit are both recorded.
+  const [convertAskOpen, setConvertAskOpen] = useState(false);
+  // "Undo this conversion?", for a lead converted too early or by mistake.
+  const [undoOpen, setUndoOpen] = useState(false);
+  const [undoing, setUndoing] = useState(false);
 
   // Full "Edit lead" dialog — reuses the same multi-step editor as the leads
   // list so every field (incl. Referred by) can be edited from this page.
@@ -399,6 +404,22 @@ export default function LeadDetailPage() {
     };
   }, [lead, pipeline, statusSync]);
 
+  // A workspace can ask that a lead be signed and paid before it is converted (Settings ›
+  // Team). The server is the one that refuses; this only says so before the click.
+  const convertNeedsDeposit = currentOrg?.convertNeedsDeposit === true;
+  const convertBlocked = convertNeedsDeposit && !isReadyToConvert(pipeline);
+
+  /**
+   * After the server kept a pipeline change: once the signature and the deposit are both
+   * recorded on a lead that had not got that far, ask whether to convert it now. Asked on
+   * the saved lead, not on the click, so a save the server refused asks nothing.
+   */
+  const askToConvertIfReady = useCallback((before: string | null | undefined, saved: Lead) => {
+    if (saved.isConverted) return;
+    if (isReadyToConvert(parsePipeline(before))) return;
+    if (isReadyToConvert(parsePipeline(saved.pipelineState))) setConvertAskOpen(true);
+  }, []);
+
   const savePipeline = useCallback(
     (next: LeadPipeline, log?: { subject: string; body?: string }) => {
       if (!lead) return;
@@ -422,6 +443,7 @@ export default function LeadDetailPage() {
               ...updated,
               assignedToId: updated.assignedToId ?? prev.assignedToId,
             } : prev));
+            askToConvertIfReady(prevPipelineState, updated);
           },
         })
         .then((outcome) => {
@@ -444,7 +466,7 @@ export default function LeadDetailPage() {
         });
     },
     // `statusSync` is stable via useMemo; listing it keeps the closure honest.
-    [lead, statusSync],
+    [lead, statusSync, askToConvertIfReady],
   );
 
   /**
@@ -693,6 +715,48 @@ export default function LeadDetailPage() {
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
+    }
+  };
+
+  /**
+   * Undoes the conversion: the lead is open again. The contact and the deal it became
+   * stay, so nothing is lost by a second thought; the dialog says so before the click.
+   */
+  const handleUndoConversion = async () => {
+    if (!lead || undoing) return;
+    const leadId = lead.id;
+    setUndoing(true);
+    try {
+      const updated = await unconvertLead(leadId);
+      if (!updated) {
+        toast.error(t('leadConversion.undo.failed'));
+        return;
+      }
+      setLead((prev) => (prev && prev.id === leadId ? {
+        ...prev,
+        ...updated,
+        // Said outright: an answer that left out what is now empty would, merged over
+        // the lead on screen, keep it converted and keep the way to its deal.
+        isConverted: false,
+        convertedAtUtc: undefined,
+        convertedToDealId: undefined,
+        assignedToId: updated.assignedToId ?? prev.assignedToId,
+      } : prev));
+      setHistoryTick((n) => n + 1);
+      toast.success(t('leadConversion.undo.done', { name: updated.name }));
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'Lead.NotConverted') {
+        // Undone meanwhile, in another tab or by a colleague: show it as it is now.
+        toast.info(t('leadConversion.undo.notConverted'));
+        refreshLead();
+      } else {
+        // The server's own words are English only; the reason is logged for us.
+        console.error(err);
+        toast.error(t('leadConversion.undo.failed'));
+      }
+    } finally {
+      setUndoing(false);
+      setUndoOpen(false);
     }
   };
 
@@ -1017,7 +1081,14 @@ export default function LeadDetailPage() {
                       </Button>
                     )}
                     {!lead.isConverted && (
-                      <Button type="button" onClick={() => navigate(`/leads?convertLeadId=${lead.id}`)} className={heroPrimary('orange')}>
+                      <Button
+                        type="button"
+                        onClick={() => navigate(`/leads?convertLeadId=${lead.id}`)}
+                        disabled={convertBlocked}
+                        title={convertBlocked ? t('leadConversion.notReadyHint') : undefined}
+                        aria-describedby={convertBlocked ? 'lead-convert-rule' : undefined}
+                        className={heroPrimary('orange')}
+                      >
                         <ArrowRightCircle className="h-4 w-4" />
                         Convert
                       </Button>
@@ -1124,14 +1195,50 @@ export default function LeadDetailPage() {
                   disabled={lead.isConverted || isReadOnly}
                   onApply={(name) => applyDerivedStatus(name)}
                 />
+                {/* Where a converted lead went, and the way back. Someone who converted too
+                    early looked here for the welcome letter (it goes from the deal) and for
+                    a way to undo it; neither was anywhere. */}
+                {lead.isConverted && (
+                  <div className="mb-3 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-start gap-2.5 text-sm text-emerald-900">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                      <div className="min-w-0 space-y-1">
+                        <p>{t(lead.convertedToDealId ? 'leadConversion.converted.withDeal' : 'leadConversion.converted.noDeal')}</p>
+                        {!isReadOnly && <p className="text-xs text-emerald-800">{t('leadConversion.converted.phases')}</p>}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {lead.convertedToDealId && (
+                        <Button asChild size="sm" className="gap-1.5 bg-emerald-600 hover:bg-emerald-700">
+                          <Link to={`/deals/${lead.convertedToDealId}`}><Handshake className="h-4 w-4" /> {t('leadConversion.converted.openDeal')}</Link>
+                        </Button>
+                      )}
+                      {!isReadOnly && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => setUndoOpen(true)} className="gap-1.5 bg-white">
+                          <Undo2 className="h-4 w-4" /> {t('leadConversion.undo.button')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {/* Why Convert is greyed out, where the two missing steps are recorded. */}
+                {!lead.isConverted && convertBlocked && !isReadOnly && (
+                  <p id="lead-convert-rule" className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                    {t('leadConversion.notReadyHint')}
+                  </p>
+                )}
                 {/* `previewStatus` is withheld from a viewer: the chips are disabled,
-                    so a "→ Qualified" hint would advertise something they cannot do. */}
+                    so a "→ Qualified" hint would advertise something they cannot do.
+                    The phases stay open on a converted lead (a signature or a deposit is
+                    often recorded afterwards); only its status is left alone, and there
+                    is nothing left to convert it to. */}
                 <LeadPipelineTracker
                   value={pipeline}
-                  disabled={lead.isConverted || isReadOnly}
+                  disabled={isReadOnly}
                   onChange={savePipeline}
-                  previewStatus={isReadOnly ? undefined : (patch) => statusSync.preview(lead, pipeline, patch)}
-                  onConvert={isReadOnly ? undefined : () => navigate(`/leads?convertLeadId=${lead.id}`)}
+                  previewStatus={isReadOnly || lead.isConverted ? undefined : (patch) => statusSync.preview(lead, pipeline, patch)}
+                  onConvert={isReadOnly || lead.isConverted || convertBlocked ? undefined : () => navigate(`/leads?convertLeadId=${lead.id}`)}
                 />
               </motion.div>
 
@@ -1615,7 +1722,10 @@ export default function LeadDetailPage() {
                   lead={lead}
                   statusSync={statusSync}
                   readOnly={isReadOnly}
-                  onSaved={(updated) => setLead((prev) => (prev ? { ...prev, ...updated } : prev))}
+                  onSaved={(updated) => {
+                    setLead((prev) => (prev ? { ...prev, ...updated } : prev));
+                    askToConvertIfReady(lead.pipelineState, updated);
+                  }}
                 />
               </motion.div>
 
@@ -1651,6 +1761,44 @@ export default function LeadDetailPage() {
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} disabled={deleting} className="bg-red-600 hover:bg-red-700">
               {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Delete'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* The signature and the deposit are recorded: convert now? */}
+      <AlertDialog open={convertAskOpen} onOpenChange={setConvertAskOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('leadConversion.ready.title')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('leadConversion.ready.body', { name: lead.name })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('leadConversion.ready.later')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => navigate(`/leads?convertLeadId=${lead.id}`)}>
+              {t('leadConversion.ready.convert')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Undo a conversion. Opens on the safe button: nothing is deleted, but it is not a click to make by accident. */}
+      <AlertDialog open={undoOpen} onOpenChange={(open) => { if (!undoing) setUndoOpen(open); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('leadConversion.undo.title')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('leadConversion.undo.body', { name: lead.name })}{' '}
+              {t(lead.convertedToDealId ? 'leadConversion.undo.keepsDeal' : 'leadConversion.undo.keepsContact')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={undoing}>{t('leadConversion.undo.back')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); void handleUndoConversion(); }}
+              disabled={undoing}
+            >
+              {undoing ? <><Loader2 className="h-4 w-4 animate-spin" /> {t('leadConversion.undo.working')}</> : t('leadConversion.undo.confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

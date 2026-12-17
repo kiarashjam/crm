@@ -6,6 +6,7 @@ import { orgCan, PERMISSION, PRESET_LABELS, type InviteDto, type JoinRequestDto,
 import { RegionalSettingsCard } from './RegionalSettingsCard';
 import { ModulesCard } from './ModulesCard';
 import { LeadKindsCard } from './LeadKindsCard';
+import { ConvertRuleCard } from './ConvertRuleCard';
 import { EmailSendingCard } from './EmailSendingCard';
 import { SingleSignOnCard } from './SingleSignOnCard';
 
@@ -98,6 +99,8 @@ export function OrganizationSection({
       <RegionalSettingsCard />
 
       <LeadKindsCard />
+
+      <ConvertRuleCard />
 
       <EmailSendingCard />
 

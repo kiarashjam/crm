@@ -617,3 +617,18 @@ export async function convertLead(leadId: string, request: ConvertLeadRequest): 
   await delay(200);
   return null;
 }
+
+/**
+ * Undo a lead's conversion: it is an open lead again, and can be edited and converted
+ * again. Nothing is deleted. The contact and the deal it became stay; the lead keeps its
+ * contact and no longer points at the deal. Throws an ApiError with code
+ * "Lead.NotConverted" (409) when the lead is not converted, or no longer is.
+ */
+export async function unconvertLead(leadId: string): Promise<Lead | null> {
+  if (!servesDemoData()) {
+    const lead = await authFetchJson<LeadRaw>(`/api/leads/${leadId}/unconvert`, { method: 'POST' });
+    return lead ? mapLead(lead) : null;
+  }
+  await delay(200);
+  return leadStore.update(leadId, { isConverted: false, convertedAtUtc: undefined, convertedToDealId: undefined });
+}

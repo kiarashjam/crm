@@ -108,6 +108,8 @@ A no-show is not a loss. The lead is lost only when a failure is recorded: not i
 | Lost, reason saved | No suggestion | — |
 | Lead already converted | No suggestion | — |
 
+A workspace can ask that a lead be signed and paid before it is converted (Settings › Team, "Converting a lead"). The Convert button then saves nothing for a lead that is not there yet, and the reason is shown; a lead with all five phases complete always passes.
+
 ## Deals
 
 Deal stages are configured per pipeline. The default names are Qualification, Proposal, Negotiation, Contract Sent, Contract Signed, Closed Won, and Closed Lost. A deal is won when `isWon` is true or the stage is Closed Won. It is lost when `isWon` is false or the stage is Closed Lost. The pipeline page already treats a passed `expectedCloseDateUtc` on an open deal as overdue.
