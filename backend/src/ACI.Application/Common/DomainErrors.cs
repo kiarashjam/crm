@@ -714,6 +714,18 @@ public static partial class DomainErrors
         
         public static readonly Error AlreadyConverted = new(
             "Lead.AlreadyConverted", "This lead has already been converted");
+
+        /// <summary>
+        /// The workspace converts a lead only once it has signed and paid, and this one has not
+        /// yet. A 409: the request is right, the lead is not there yet.
+        /// </summary>
+        public static readonly Error NotReadyToConvert = new(
+            "Lead.NotReadyToConvert",
+            "This lead cannot be converted yet. Record the signature and the deposit first, each with its date");
+
+        /// <summary>Undoing a conversion that is not there, or that someone else already undid. A 409.</summary>
+        public static readonly Error NotConverted = new(
+            "Lead.NotConverted", "This lead is not converted, so there is no conversion to undo");
         
         public static readonly Error InvalidStatus = new(
             "Lead.InvalidStatus", "The lead status is invalid");

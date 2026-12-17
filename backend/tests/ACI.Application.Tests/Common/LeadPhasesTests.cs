@@ -30,6 +30,26 @@ public class LeadPhasesTests
     [InlineData("""{"outreachStatus":"CONTACTED","contactOutcome":"meeting_scheduled","meetingDate":"2026-11-20"}""", 1)]
     public void ALeadIsInTheFirstPhaseNotDone(string? json, int phase) => LeadPhases.Current(json).Should().Be(phase);
 
+    /// <summary>
+    /// What a workspace that converts only signed and paid leads asks for (isReadyToConvert in
+    /// src/app/pages/leads/leadPipeline.ts): phases 4 and 5, whatever the first three say.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("not json", false)]
+    [InlineData("{}", false)]
+    [InlineData("""{"contractSigned":"yes","signatureDate":"2026-11-22"}""", false)]
+    [InlineData("""{"depositStatus":"paid","paymentDate":"2026-11-23"}""", false)]
+    // Each needs its date.
+    [InlineData("""{"contractSigned":"yes","signatureDate":"2026-11-22","depositStatus":"paid"}""", false)]
+    [InlineData("""{"contractSigned":"yes","depositStatus":"paid","paymentDate":"2026-11-23"}""", false)]
+    [InlineData("""{"contractSigned":"yes","signatureDate":"2026-11-22","depositStatus":"pending","paymentDate":"2026-11-23"}""", false)]
+    // Signed and paid at the first visit, with no outreach or meeting recorded.
+    [InlineData("""{"contractSigned":"yes","signatureDate":"2026-11-22","depositStatus":"paid","paymentDate":"2026-11-23"}""", true)]
+    [InlineData("""{"contractSigned":"yes","signatureDate":"2026-11-22","depositPaid":true,"paymentDate":"2026-11-23"}""", true)]
+    public void ALeadIsReadyToConvertOnceItsSignatureAndItsDepositAreRecorded(string? json, bool ready) =>
+        LeadPhases.ReadyToConvert(json).Should().Be(ready);
+
     [Fact]
     public void TheLegacyDepositBooleanCountsOnlyWhenTheStatusIsAbsent()
     {

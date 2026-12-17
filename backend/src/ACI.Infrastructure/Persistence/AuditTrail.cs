@@ -236,6 +236,11 @@ internal static partial class AuditTrail
                     var toDeal = Now(nameof(Lead.ConvertedToDealId)) != null;
                     pending.Add(new(entry, spec, "converted", _ => toDeal ? "Converted to a contact and a deal" : "Converted to a contact"));
                 }
+                else if (changed.Contains(nameof(Lead.IsConverted)))
+                {
+                    // A line of its own: who took a customer back to a lead, and when, is asked later.
+                    pending.Add(new(entry, spec, "unconverted", _ => "Conversion undone"));
+                }
                 if (changed.Contains(nameof(Lead.Status)))
                 {
                     var (from, to) = (Text(Was(nameof(Lead.Status))), Text(Now(nameof(Lead.Status))));

@@ -85,4 +85,11 @@ public interface ILeadService
     /// Converts a lead to a contact and/or deal.
     /// </summary>
     Task<Result<ConvertLeadResult>> ConvertAsync(Guid leadId, Guid userId, Guid? organizationId, ConvertLeadRequest request, CancellationToken ct = default);
+
+    /// <summary>
+    /// Undoes a conversion: the lead is open again and can be worked and converted again.
+    /// Nothing is deleted. The contact and the deal it became stay; the lead keeps its
+    /// contact and lets go of the deal and the company.
+    /// </summary>
+    Task<Result<LeadDto>> UnconvertAsync(Guid leadId, Guid userId, Guid? organizationId, CancellationToken ct = default);
 }

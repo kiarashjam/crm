@@ -142,6 +142,9 @@ public static class ResultExtensions
         var code when code.Contains("AlreadyExists") => StatusCodes.Status409Conflict,
         var code when code.Contains("AlreadyMember") => StatusCodes.Status409Conflict,
         var code when code.Contains("AlreadyConverted") => StatusCodes.Status409Conflict,
+        // The lead is not where the request needs it to be: not yet signed and paid, or not converted.
+        "Lead.NotReadyToConvert" => StatusCodes.Status409Conflict,
+        "Lead.NotConverted" => StatusCodes.Status409Conflict,
         var code when code.Contains("AlreadyAccepted") => StatusCodes.Status409Conflict,
         var code when code.Contains("AlreadyArchived") => StatusCodes.Status409Conflict,
         var code when code.Contains("AlreadyPending") => StatusCodes.Status409Conflict,

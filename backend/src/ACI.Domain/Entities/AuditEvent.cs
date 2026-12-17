@@ -68,6 +68,8 @@ public static class AuditVocabulary
     public static readonly IReadOnlySet<string> Actions = new HashSet<string>(StringComparer.Ordinal)
     {
         "created", "updated", "deleted", "status_changed", "assigned", "email_sent", "merged", "converted",
+        // A lead's conversion undone: it is an open lead again.
+        "unconverted",
         // A money record taken back: it stays, marked void, instead of being deleted.
         "voided",
         // Everything held about a person downloaded; a person erased; data past its

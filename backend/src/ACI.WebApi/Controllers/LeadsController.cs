@@ -392,21 +392,25 @@ public class LeadsController : ControllerBase
     /// - A new or existing company
     /// 
     /// At least one conversion action must be specified.
-    /// Once converted, leads become read-only.
+    /// Once converted, only the lead's pipeline phases can still be edited; the conversion
+    /// can be undone with POST {id}/unconvert. A workspace can ask that the signature and
+    /// the deposit be recorded first (its convertNeedsDeposit setting).
     /// </remarks>
     /// <param name="id">The lead ID to convert.</param>
     /// <param name="request">The conversion request specifying what to create.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The IDs of created/linked entities.</returns>
     /// <response code="200">Lead converted successfully.</response>
-    /// <response code="400">Invalid request or lead already converted.</response>
+    /// <response code="400">Invalid request.</response>
     /// <response code="401">User is not authenticated.</response>
     /// <response code="404">Lead not found.</response>
+    /// <response code="409">Already converted (Lead.AlreadyConverted), or the workspace asks for the signature and the deposit first (Lead.NotReadyToConvert).</response>
     [HttpPost("{id:guid}/convert")]
     [ProducesResponseType(typeof(ConvertLeadResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ConvertLeadResult>> Convert(
         Guid id, 
         [FromBody] ConvertLeadRequest request, 
@@ -422,6 +426,37 @@ public class LeadsController : ControllerBase
             request, 
             ct);
         
+        return result.ToActionResult();
+    }
+
+    /// <summary>
+    /// Undoes a lead's conversion.
+    /// </summary>
+    /// <remarks>
+    /// For a lead converted too early, or by mistake. The lead is open again: it can be
+    /// edited, worked through its phases and converted again. Nothing is deleted: the
+    /// contact and the deal it became stay in the workspace. The lead keeps its contact and
+    /// no longer points at the deal, so a second conversion makes a second deal unless that
+    /// deal is chosen for it.
+    /// </remarks>
+    /// <param name="id">The lead whose conversion to undo.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The lead as it is now.</returns>
+    /// <response code="200">The conversion was undone.</response>
+    /// <response code="401">User is not authenticated.</response>
+    /// <response code="404">Lead not found.</response>
+    /// <response code="409">The lead is not converted (Lead.NotConverted).</response>
+    [HttpPost("{id:guid}/unconvert")]
+    [ProducesResponseType(typeof(LeadDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<LeadDto>> Unconvert(Guid id, CancellationToken ct)
+    {
+        var userId = _currentUser.UserId;
+        if (userId == null) return Unauthorized();
+
+        var result = await _leadService.UnconvertAsync(id, userId.Value, _currentUser.CurrentOrganizationId, ct);
         return result.ToActionResult();
     }
 }

@@ -25,7 +25,9 @@ public record OrganizationDto(
     bool SsoRequired = false,
     bool SsoSignInNeeded = false,
     /// <summary>What the workspace's leads are: "person" (people only), "establishment" or "both".</summary>
-    string LeadKinds = "person");
+    string LeadKinds = "person",
+    /// <summary>Whether a lead can be converted only once its signature and its deposit are recorded, each with its date.</summary>
+    bool ConvertNeedsDeposit = false);
 
 /// <summary>
 /// What a workspace works in. Each field left out keeps its current value.
@@ -33,8 +35,9 @@ public record OrganizationDto(
 /// <param name="StaleDealDays">Days without activity after which an open deal is stale, 1–365; 0 never flags one.</param>
 /// <param name="CsvSemicolon">CSV exports with a semicolon between columns, as Excel set up for Switzerland reads them.</param>
 /// <param name="LeadKinds">What new leads may be: "person", "establishment" or "both".</param>
+/// <param name="ConvertNeedsDeposit">Convert a lead only once its signature and its deposit are recorded, each with its date.</param>
 public record UpdateOrganizationSettingsRequest(string? Currency, string? Locale, string? TimeZone, int? StaleDealDays = null, bool? CsvSemicolon = null,
-    string? LeadKinds = null);
+    string? LeadKinds = null, bool? ConvertNeedsDeposit = null);
 
 /// <summary>Which of the Sales and Club modules a workspace has on.</summary>
 public record WorkspaceModulesDto(bool Sales, bool Club);

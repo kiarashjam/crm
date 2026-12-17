@@ -173,4 +173,27 @@ public record UpdateLeadRequest : IMergePatchRequest
     /// <inheritdoc />
     [System.Text.Json.Serialization.JsonIgnore]
     public ISet<string> NullsSent { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether this edit changes the pipeline and nothing else: the one edit a converted lead
+    /// still takes. Every other field must be left out, neither set nor sent as null to be
+    /// taken off; <see cref="Version"/> may come along, it changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Read from the properties themselves rather than a list kept by hand, so a field added
+    /// to this request later counts as another change until someone decides otherwise.
+    /// </remarks>
+    public bool ChangesOnlyThePipeline() =>
+        PipelineState != null
+        && NullsSent.All(name => name == nameof(Version))
+        && OtherFields.All(field => IsLeftOut(field.GetValue(this), field.PropertyType));
+
+    /// <summary>Every field an edit can set, but the pipeline and the version.</summary>
+    private static readonly System.Reflection.PropertyInfo[] OtherFields = typeof(UpdateLeadRequest)
+        .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+        .Where(p => p.CanWrite && p.Name is not (nameof(PipelineState) or nameof(Version)))
+        .ToArray();
+
+    private static bool IsLeftOut(object? value, Type type) =>
+        value == null || (Nullable.GetUnderlyingType(type) == null && type.IsValueType && value.Equals(Activator.CreateInstance(type)));
 }
