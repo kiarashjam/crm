@@ -76,8 +76,14 @@ export interface OnboardingPreviewRequest {
   startsOnUtc?: string | null;
   startUndetermined?: boolean;
   language?: OnboardingLanguage;
+  /** Left out or empty: the workspace's saved one in that language, unless `emailAsGiven`. */
   emailSubject?: string | null;
   emailHtml?: string | null;
+  /**
+   * The subject and HTML are the email as it stands, not yet saved (the settings page): one left
+   * empty is empty (the default subject, the portal's design), never the saved one in its place.
+   */
+  emailAsGiven?: boolean;
 }
 
 export interface OnboardingPreview {
