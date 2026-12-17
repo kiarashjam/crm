@@ -196,6 +196,66 @@ public class OnboardingEmailLanguagesTests
     }
 
     [Fact]
+    public async Task AnEmailGivenAsItStandsTakesNothingFromTheSavedOne_AsTheSettingsPageShowsItBeforeSaving()
+    {
+        await using var app = new App();
+        var (owner, _) = await SetUpAsync(app);
+        (await owner.PutAsync("/api/onboarding/settings", Body(new { webhookUrl = Portal, emails = new[] { French, English } })))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        Task<HttpResponseMessage> AskAsync(string? emailSubject, string? emailHtml, bool emailAsGiven, string language = "fr") =>
+            owner.PostAsync("/api/onboarding/preview", Body(new
+            {
+                name = "Jean Dupont", email = "jean@example.ch", startUndetermined = true, language, emailSubject, emailHtml, emailAsGiven,
+            }));
+        async Task<JsonElement> ShownAsync(string? emailSubject, string? emailHtml, bool emailAsGiven) =>
+            await JsonAsync(await AskAsync(emailSubject, emailHtml, emailAsGiven));
+
+        // "Portal design" chosen and not saved: the HTML is empty, so the portal's design, not the saved HTML.
+        var portalDesign = await ShownAsync("Bienvenue, {{firstName}}", null, emailAsGiven: true);
+        portalDesign.GetProperty("usesReceiverDesign").GetBoolean().Should().BeTrue();
+        portalDesign.GetProperty("subject").GetString().Should().Be("Bienvenue, Jean");
+        portalDesign.GetProperty("html").GetString().Should().NotContain("Bonjour Jean", "the saved HTML is not the email being edited");
+
+        // The subject cleared and not saved: the default subject, not the saved one.
+        var noSubject = await ShownAsync(" ", "<p>Salut {{firstName}}</p>", emailAsGiven: true);
+        noSubject.GetProperty("subject").GetString().Should().Be("Bienvenue chez Pavillon 46, Jean");
+        noSubject.GetProperty("html").GetString().Should().Contain("Salut Jean").And.NotContain("Bonjour Jean");
+
+        // Both cleared: nothing of the saved email is left.
+        var cleared = await ShownAsync(null, null, emailAsGiven: true);
+        cleared.GetProperty("usesReceiverDesign").GetBoolean().Should().BeTrue();
+        cleared.GetProperty("subject").GetString().Should().Be("Bienvenue chez Pavillon 46, Jean");
+
+        // The test email is the one shown.
+        (await owner.PostAsync("/api/onboarding/test-email", Body(new
+        {
+            to = "sarah@pavillon46.ch", name = "Camille Laurent", email = "camille@example.com", startUndetermined = true, language = "fr",
+            emailHtml = "<p>Salut {{firstName}}</p>", emailAsGiven = true,
+        }))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var test = app.Mail.Sent.Should().ContainSingle().Subject;
+        test.Subject.Should().Be("[Test] Bienvenue chez Pavillon 46, Camille");
+        test.HtmlBody.Should().Contain("Salut Camille").And.NotContain("Bonjour Camille");
+
+        // Not said to be as it stands (converting a lead, where an empty box means "the template"):
+        // what is left empty is still the saved email's.
+        var converting = await ShownAsync("Juste pour {{firstName}}", null, emailAsGiven: false);
+        converting.GetProperty("subject").GetString().Should().Be("Juste pour Jean");
+        converting.GetProperty("html").GetString().Should().Contain("Bonjour Jean");
+        (await ShownAsync(null, "<p>Salut {{firstName}}</p>", emailAsGiven: false)).GetProperty("subject").GetString().Should().Be("Bienvenue, Jean");
+
+        // Whether a language has an email still goes by what is saved: with one in French only,
+        // an English email with no HTML is refused either way, and one with HTML is shown.
+        (await owner.PutAsync("/api/onboarding/settings", Body(new { webhookUrl = Portal, emails = new[] { French } })))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var refused = await AskAsync("Welcome, {{firstName}}", null, emailAsGiven: true, language: "en");
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Onboarding.NoWelcomeInLanguage");
+        (await JsonAsync(await AskAsync(null, EnglishHtml, emailAsGiven: true, language: "en")))
+            .GetProperty("subject").GetString().Should().Be("Welcome to Pavillon 46, Jean");
+    }
+
+    [Fact]
     public async Task AClientThatKnowsOneEmailChangesTheDefaultLanguagesOnly_AndTheOldColumnsFollowIt()
     {
         await using var app = new App();

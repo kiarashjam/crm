@@ -301,7 +301,9 @@ public sealed class OnboardingService : IOnboardingService
         // Unless it is given an email of its own: the workspace's in this language. Written in
         // another language only, it is refused, as the handoff would be.
         if (MissingLanguageError(settings, language, request.EmailHtml) is { } missing) return missing;
-        var template = WelcomeEmailFor(settings, language);
+        // Given as it stands (the settings page, before saving), what it leaves empty is empty:
+        // the default subject, the receiver's design. Not the saved email, as if it were this one.
+        var template = request.EmailAsGiven ? null : WelcomeEmailFor(settings, language);
         var subjectTemplate = Blank(request.EmailSubject) ?? template?.Subject;
         var htmlTemplate = string.IsNullOrWhiteSpace(request.EmailHtml) ? template?.Html : request.EmailHtml;
 

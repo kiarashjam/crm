@@ -78,7 +78,7 @@ public sealed record OnboardingPingDto(bool Ok, int? StatusCode, string? Error, 
 /// <summary>
 /// The welcome email for someone, before it goes. With a deal, the person is the deal's
 /// contact; without one (a lead about to be converted), the name, email and company sent.
-/// A subject or HTML left out uses the workspace's template.
+/// A subject or HTML left out uses the workspace's template, unless <see cref="EmailAsGiven"/>.
 /// </summary>
 public class OnboardingPreviewRequest
 {
@@ -93,6 +93,12 @@ public class OnboardingPreviewRequest
     public string? Language { get; set; }
     public string? EmailSubject { get; set; }
     public string? EmailHtml { get; set; }
+    /// <summary>
+    /// The subject and HTML are the email as it stands (the settings page, before it is saved):
+    /// one left out is empty, and is not taken from the workspace's saved email. Whether the
+    /// language has an email at all still goes by what is saved.
+    /// </summary>
+    public bool EmailAsGiven { get; set; }
 }
 
 /// <summary>

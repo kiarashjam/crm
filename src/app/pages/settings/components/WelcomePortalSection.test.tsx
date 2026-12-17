@@ -185,6 +185,29 @@ describe('Welcome & portal settings', () => {
     expect(api.saved).toHaveLength(0);
   });
 
+  it('previews and tests the email as typed, not the saved one, when the portal\'s design is chosen or the subject cleared', async () => {
+    api.emails = [{ language: 'fr', subject: 'Bienvenue, {{firstName}}', html: '<p>Bonjour</p>' }];
+    render(<MemoryRouter><WelcomePortalSection currentOrg={org({ isOwner: true, role: 0 })} /></MemoryRouter>);
+    const latest = () => api.previews[api.previews.length - 1];
+    expect(await screen.findByLabelText('HTML')).toHaveValue('<p>Bonjour</p>');
+    await waitFor(() => expect(latest()).toMatchObject({ language: 'fr', emailSubject: 'Bienvenue, {{firstName}}', emailHtml: '<p>Bonjour</p>' }));
+
+    // "Portal design" clears the HTML. Left empty in a request, the server would put the saved
+    // HTML back in its place, so the request says the email is given as it stands.
+    fireEvent.click(screen.getByRole('radio', { name: /Portal design/ }));
+    await waitFor(() => expect(latest()).toMatchObject({ emailSubject: 'Bienvenue, {{firstName}}', emailHtml: null, emailAsGiven: true }));
+
+    // The same for a subject cleared: the default one, not the saved one.
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: '' } });
+    await waitFor(() => expect(latest()).toMatchObject({ emailSubject: null, emailHtml: null, emailAsGiven: true }));
+
+    // And the test email is that one, with nothing saved.
+    fireEvent.click(screen.getByRole('button', { name: /Send test email/ }));
+    await screen.findByText(/Sent to anna@example\.ch/);
+    expect(api.tests[0]).toMatchObject({ language: 'fr', emailSubject: null, emailHtml: null, emailAsGiven: true });
+    expect(api.saved).toHaveLength(0);
+  });
+
   it('keeps the meeting booking page a lead newsletter links to, sent only when changed', async () => {
     render(<MemoryRouter><WelcomePortalSection currentOrg={org({ isOwner: true, role: 0 })} /></MemoryRouter>);
     const page = await screen.findByLabelText('Meeting booking page');

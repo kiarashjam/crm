@@ -42,7 +42,11 @@ function namesList(names: string[]): string {
 
 const SAMPLE = { name: 'Camille Laurent', email: 'camille@example.com', company: 'Maison Laurent', dealName: 'Gold membership' };
 
-/** The email for the sample member, as typed so far: what the preview shows and a test sends. */
+/**
+ * The email for the sample member, as typed so far: what the preview shows and a test sends.
+ * Given as it stands: an empty subject or empty HTML means none is written (the default subject,
+ * the portal's design), where the server would otherwise put the saved one in its place.
+ */
 function sampleRequest(language: OnboardingLanguage, subject: string, html: string): OnboardingPreviewRequest {
   return {
     ...SAMPLE,
@@ -51,6 +55,7 @@ function sampleRequest(language: OnboardingLanguage, subject: string, html: stri
     language,
     emailSubject: subject || null,
     emailHtml: html || null,
+    emailAsGiven: true,
   };
 }
 
