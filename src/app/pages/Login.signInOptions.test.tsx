@@ -34,6 +34,7 @@ function page(state?: unknown) {
         <Route path="/organizations" element={<p>Workspaces page</p>} />
         <Route path="/dashboard" element={<p>Workspaces page</p>} />
         <Route path="/members" element={<p>Members page</p>} />
+        <Route path="/connect-claude/:challenge" element={<p>Claude page</p>} />
       </Routes>
     </MemoryRouter>,
   ));
@@ -70,6 +71,26 @@ describe('other ways to sign in', () => {
     expect(startSso).toHaveBeenCalledWith('microsoft', null, undefined);
     expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).not.toBeInTheDocument();
+  });
+
+  it('brings the person back to the page that lets Claude in, from a provider and with a passkey', async () => {
+    const claude = `/connect-claude/${'x'.repeat(43)}`;
+    server.use(
+      http.get(`${BASE}/api/auth/sign-in-options`, () => HttpResponse.json({ sso: [{ id: 'google', name: 'Google' }], passkeys: true })),
+      http.post(`${BASE}/api/auth/passkeys/sign-in/options`, () =>
+        HttpResponse.json({ ceremonyId: 'ceremony-1', options: { challenge: b64(9), allowCredentials: [] } })),
+      http.post(`${BASE}/api/auth/passkeys/sign-in`, () =>
+        HttpResponse.json({ token: 'passkey-session', user: { id: 'u1', name: 'Anna', email: 'anna@example.com', emailVerified: true }, requiresTwoFactor: false })),
+    );
+    const user = userEvent.setup();
+    page({ from: { pathname: claude, search: '' } });
+
+    // The provider's way back is kept in this tab (SsoCallback.test pins that it is followed).
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    expect(startSso).toHaveBeenCalledWith('google', claude, undefined);
+
+    await user.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    expect(await screen.findByText('Claude page')).toBeInTheDocument();
   });
 
   it('shows nothing the server does not offer', async () => {

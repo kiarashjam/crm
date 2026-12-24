@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Copy, Eye, EyeOff, Key, RefreshCw, AlertTriangle, Bot, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import LoadingSpinner from '@/app/components/LoadingSpinner';
 import { getApiBaseUrl, servesDemoData } from '@/app/api/apiClient';
+import { getClaude, setClaudeForTeam } from '@/app/api/claude';
 import { generateMcpApiKey, getWebhookInfo, type WebhookInfo } from '@/app/api/webhook';
 import { orgCan, PERMISSION } from '@/app/api/organizations';
 import { useOrg } from '@/app/contexts/OrgContext';
 import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
+import { Switch } from '@/app/components/ui/switch';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +25,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/app/components/ui/tabs';
 import { buildMcpConfig, exampleQuestions, isReachableByClaude, mcpServerName, type McpClient } from './mcp/config';
 import { usePageLoading } from '@/app/components/LoadingOverlay';
+import { useT } from '@/app/i18n';
 
 function CopyRow({
   label,
@@ -42,6 +47,39 @@ function CopyRow({
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * The workspace's switch for connecting Claude with one's own account (docs/CLAUDE_CONNECTION.md).
+ * Not shown while this server lets no one connect that way: the key below is then the only way.
+ * Nor while the workspace is closed to someone who may not open it.
+ */
+function ClaudeForTeam({ organizationId, canManage }: { organizationId: string; canManage: boolean }) {
+  const { t } = useT();
+  const claude = useQuery({ queryKey: ['claude'], queryFn: ({ signal }) => getClaude({ signal }), enabled: !servesDemoData() });
+  const save = useMutation({
+    mutationFn: (on: boolean) => setClaudeForTeam(organizationId, on),
+    onSuccess: () => claude.refetch(),
+    onError: () => toast.error(t('common.notSaved')),
+  });
+  const workspace = claude.data?.places.find((place) => place.id === organizationId);
+  const mayOpen = claude.data?.mayOpen && canManage;
+  if (!workspace || !(workspace.open || mayOpen)) return null;
+
+  const change = (on: boolean) => {
+    if (on || window.confirm(t(mayOpen ? 'claude.teamClose' : 'claude.teamCloseForGood'))) save.mutate(on);
+  };
+
+  return (
+    <section className="flex items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-5" aria-labelledby="claude-for-team">
+      <div className="min-w-0">
+        <h2 id="claude-for-team" className="text-lg font-semibold text-slate-900">{t('claude.team')}</h2>
+        <p className="mt-2 text-sm text-slate-600 leading-relaxed">{t('claude.teamText')}</p>
+        <Link to="/connect-claude" className="mt-2 inline-block text-sm font-medium text-orange-700 hover:text-orange-800">{t('claude.yours')}</Link>
+      </div>
+      <Switch checked={workspace.open} onCheckedChange={change} disabled={!canManage || save.isPending} aria-labelledby="claude-for-team" />
+    </section>
   );
 }
 
@@ -129,6 +167,8 @@ export function ClaudeSection() {
 
   return (
     <div className="p-6 space-y-6">
+      {currentOrg && <ClaudeForTeam organizationId={currentOrg.id} canManage={canGenerate} />}
+
       <div>
         <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
           <Bot className="w-5 h-5 text-orange-600" aria-hidden="true" />

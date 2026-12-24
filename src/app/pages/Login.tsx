@@ -18,7 +18,7 @@ import {
 } from '@/app/components/ui/dialog';
 import { MAIN_CONTENT_ID } from '@/app/components/SkipLink';
 import { cn } from '@/app/components/ui/utils';
-import { invitationToResume } from '@/app/lib/inviteLink';
+import { pageToResume } from '@/app/lib/inviteLink';
 import { BrandName } from '@/app/components/BrandName';
 import { useT, type Language, type MessageKey } from '@/app/i18n';
 import { LanguageSwitcher } from '@/app/i18n/LanguageSwitcher';
@@ -52,9 +52,9 @@ export default function Login() {
   const keepPickedLanguage = () => {
     if (pickedLanguage !== undefined) void choose(pickedLanguage);
   };
-  // An invitation link opened while signed out: go back to it, token and all.
-  const resumeInvitation = invitationToResume(location.state);
-  const afterSignIn = resumeInvitation ?? safeReturnTo(fromSso?.returnTo);
+  // An invitation link, or Claude's page, opened while signed out: go back to it, token and all.
+  const resume = pageToResume(location.state);
+  const afterSignIn = resume ?? safeReturnTo(fromSso?.returnTo);
   // A passkey in place of the code only where the server takes passkeys (the same answer
   // the other ways in below read) and this browser can use one.
   const signInOptions = useQuery({ queryKey: ['sign-in-options'], queryFn: getSignInOptions, staleTime: 5 * 60_000, retry: 1 });
@@ -123,7 +123,7 @@ export default function Login() {
       if (mode === 'register') trackEvent('signup_completed');
       keepPickedLanguage();
       toast.success(mode === 'register' ? messages.auth.accountCreated : messages.auth.signedIn);
-      navigate(resumeInvitation ?? (isUsingRealApi() ? '/organizations' : '/dashboard'), { replace: true });
+      navigate(resume ?? (isUsingRealApi() ? '/organizations' : '/dashboard'), { replace: true });
     } catch (e) {
       const msg = e instanceof Error ? e.message : messages.errors.generic;
       setError(msg);

@@ -31,6 +31,7 @@ const SalesHome = lazy(() => import('@/app/components/ModuleOff').then((m) => ({
 // Lazy-loaded pages (code splitting)
 const Organizations = lazy(() => import('@/app/pages/Organizations'));
 const AcceptInvite = lazy(() => import('@/app/pages/AcceptInvite'));
+const ConnectClaude = lazy(() => import('@/app/pages/ConnectClaude'));
 const VerifyEmail = lazy(() => import('@/app/pages/VerifyEmail'));
 const Dashboard = lazy(() => import('@/app/pages/Dashboard'));
 const SendToCrm = lazy(() => import('@/app/pages/SendToCrm'));
@@ -244,6 +245,9 @@ export default function App() {
                   <Route path="/organizations" element={<Organizations />} />
                   {/* Outside RequireOrgLayout: the invitee may have no workspace yet. */}
                   <Route path="/invites/accept" element={<AcceptInvite />} />
+                  {/* And here the person chooses the workspace themselves. */}
+                  <Route path="/connect-claude" element={<ConnectClaude />} />
+                  <Route path="/connect-claude/:challenge" element={<ConnectClaude />} />
                   {/* Outside RequireOrgLayout too: the site's analytics are the platform's, not a
                       workspace's, and a platform admin may have no workspace. The page itself
                       shows its figures to platform admins only. */}

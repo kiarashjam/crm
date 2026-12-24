@@ -99,4 +99,26 @@ describe('signing in with 2FA on', () => {
     // ... and so are its cached records.
     await waitFor(() => expect(client.getQueryData(queryKeys.leads.all(BEFORE))).toBeUndefined());
   });
+
+  it('goes back to the page that lets Claude in, when that is where signing in started', async () => {
+    const challenge = 'x'.repeat(43);
+    const user = userEvent.setup();
+    render(withQueries(
+      <MemoryRouter initialEntries={[{ pathname: '/login', state: { from: { pathname: `/connect-claude/${challenge}`, search: '' } } }]}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path={`/connect-claude/${challenge}`} element={<p>Claude page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+
+    await user.type(screen.getByLabelText('Email'), 'nora@example.ch');
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+    await screen.findByText('Two-factor verification');
+    await user.type(document.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, '123456');
+    await user.click(screen.getByRole('button', { name: /verify & sign in/i }));
+
+    expect(await screen.findByText('Claude page')).toBeInTheDocument();
+  });
 });
