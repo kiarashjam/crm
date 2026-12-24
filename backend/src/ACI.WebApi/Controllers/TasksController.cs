@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
+using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
+using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 using ACI.WebApi.Extensions;
@@ -87,7 +89,7 @@ public class TasksController : ControllerBase
             filters, 
             ct);
         
-        return Ok(result);
+        return Ok(AssistantSession.Of(User) == null ? result : result.WithoutDebts());
     }
 
     /// <summary>

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -99,6 +99,12 @@ function Allow({ status, challenge, onSignIn }: { status: ClaudeStatus; challeng
   const allow = useMutation({ mutationFn: allowClaude, onSuccess: ({ continueTo }) => leaveFor(continueTo), onError: () => { pressed.current = false; } });
   // Still busy once it worked: the browser is leaving.
   const busy = allow.isPending || allow.isSuccess;
+  // After Back, a browser can show this page as it was left: pressed, and with nothing left to press.
+  useEffect(() => {
+    const startAfresh = ({ persisted }: PageTransitionEvent) => { if (persisted) window.location.reload(); };
+    window.addEventListener('pageshow', startAfresh);
+    return () => window.removeEventListener('pageshow', startAfresh);
+  }, []);
   const refusal = claudeRefusal(allow.error);
 
   const submit = (e: FormEvent) => {

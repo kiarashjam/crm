@@ -671,6 +671,18 @@ public class AssistantDoorTests
     }
 
     [Fact]
+    public async Task ClaudeReadsATaskWithoutItsDescription_WhereTheClubsRulesWriteWhatAMemberOwes()
+    {
+        await using var world = await OpenWorldAsync();
+        world.Anna.In(world.Lake);
+        (await world.Anna.PostAsync("/api/tasks", Body(new { title = "Member at risk: Nora Meier", description = "CHF 4'321.00 past its due date." }))).EnsureSuccessStatusCode();
+        var claude = await world.App.ClaudeAsync(world.Anna, world.Lake);
+
+        (await world.Anna.GetStringAsync("/api/tasks")).Should().Contain("past its due date");
+        (await claude.GetStringAsync("/api/tasks")).Should().Contain("Member at risk: Nora Meier").And.NotContain("past its due date");
+    }
+
+    [Fact]
     public void TheBriefOfThisMorningIsNotForClaude_BecauseItIsOneTextWithTheNamesInIt()
     {
         var brief = new MorningBriefView(new MorningBriefDto("2027-01-12", "Europe/Zurich", "Lake Club", "1 member past due.", [], 0), new SentMorningBrief(DateTime.UtcNow, "Nora Meier owes CHF 4,321.00", false, false));

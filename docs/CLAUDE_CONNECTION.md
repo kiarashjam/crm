@@ -39,8 +39,9 @@ systems have the same addresses, so the hub treats them all alike.
 After that come the usual rules, unchanged: the person's role, the modules, private deals, and the
 workspace's single sign-on rule, by how the person had signed in when they pressed Allow.
 
-Two answers are shorter than the person's own (`AssistantAnswers`): the club's day and the morning
-brief say how many members owe something, not who or how much.
+Three answers are shorter than the person's own (`AssistantAnswers`). The club's day and the morning
+brief say how many members owe something, not who or how much. Tasks come without their description:
+in the task that the club's rules make for a member at risk, it says what they owe.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call and meeting that came this way, by "Anna Muster (Claude)".
@@ -85,7 +86,8 @@ The hub acts on `errorType`, never on the message.
 
 `connect` and `session` answer 429 after 600 requests from one address in ten minutes: the address the
 request came from, not the one of the platform's proxy in front of the API. While the database does not
-answer, every address says so with 503, and the hub's next try works again.
+answer, every address says so with 503, or with 500 when the database is just going down. The hub treats
+both alike, and its next try works again.
 
 ## Trying it on your own machine
 

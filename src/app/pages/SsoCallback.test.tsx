@@ -123,6 +123,18 @@ describe('landing from single sign-on', () => {
     expect(getAuthToken()).toBeNull();
   });
 
+  it('does not go on to a page of the workspace they had open, because another way in may open another workspace', async () => {
+    localStorage.setItem('aci_token', 'password-session');
+    localStorage.setItem('aci_user', JSON.stringify({ id: 'u1', name: 'Anna', email: 'anna@pavillon46.ch' }));
+    sessionStorage.setItem('aci_org_id', 'pavillon');
+    await ssoStartUrl('google', '/deals/of-this-workspace');
+    land('#error=cancelled');
+
+    await userEvent.click(await screen.findByRole('link', { name: 'Back to sign in' }));
+
+    expect(await screen.findByText('Then null')).toBeInTheDocument();
+  });
+
   it('goes on to the page the person came for when they cancel, and sign in another way', async () => {
     await ssoStartUrl('google', '/connect-claude/the-challenge');
     land('#error=cancelled');

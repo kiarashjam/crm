@@ -106,10 +106,14 @@ export async function startSso(provider: string, returnTo?: string | null, langu
   window.location.assign(await ssoStartUrl(provider, returnTo, language));
 }
 
-/** The page that the sign-in under way in this tab was to end on, for one that came back without a session. */
+/**
+ * The page that the sign-in under way in this tab was to end on, for one that came back without a session.
+ * None for a page inside a workspace: the next sign-in opens the first workspace, and that page may be of another one.
+ */
 export function ssoReturnTo(): string | null {
   try {
-    return safeReturnTo((JSON.parse(sessionStorage.getItem(SSO_KEY) ?? 'null') as PendingSso | null)?.returnTo);
+    const pending = JSON.parse(sessionStorage.getItem(SSO_KEY) ?? 'null') as PendingSso | null;
+    return pending?.kept ? null : safeReturnTo(pending?.returnTo);
   } catch {
     return null;
   }

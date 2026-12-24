@@ -94,7 +94,7 @@ public class HubFieldsTests
         await Reads("/api/leads?search=Nora&converted=active&sortBy=createdAt&sortDir=desc&page=1&pageSize=100", "items.", Lead);
         await Reads("/api/leads", "", "totalCount");
         await Reads($"/api/leads/{lead}", "", Lead);
-        await Reads("/api/deals/board?take=100", "", "staleAfterDays pipelineName columns.dealStageId columns.name columns.isWon columns.isLost columns.hasMore");
+        await Reads("/api/deals/board?take=100", "", "staleAfterDays pipelineName columns.key columns.dealStageId columns.name columns.isWon columns.isLost columns.hasMore");
         await Reads($"/api/deals/board?search=Nora&mine=true&closeTo={now.AddDays(9):yyyy-MM-dd}&take=100", "columns.deals.", Deal);
         await Reads($"/api/deals/board?unassigned=true&staleOnly=true&pipelineId=", "", "columns");
         await Reads($"/api/deals/{deal}", "", Deal);

@@ -4,7 +4,7 @@
 // comes back here. Without a challenge it shows what is connected, and ends it.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -85,7 +85,10 @@ beforeEach(() => {
   sent = [];
 });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 describe('letting Claude in', () => {
   it('says who is signed in and what Claude will do, and only looks things up unless told otherwise', async () => {
@@ -121,6 +124,23 @@ describe('letting Claude in', () => {
     act(() => { allow.click(); allow.click(); });
     await waitFor(() => expect(leave.leaveFor).toHaveBeenCalledWith(`${BACK}?code=abc`));
     expect(sent).toHaveLength(2);
+  });
+
+  it('starts afresh when Back shows the page as it was left, and only then', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { host: 'crm.example.com', reload });
+    answers();
+    const { unmount } = show();
+    await screen.findByRole('button', { name: 'Allow' });
+    const shown = (persisted: boolean) => fireEvent(window, Object.assign(new Event('pageshow'), { persisted }));
+
+    shown(false);
+    expect(reload).not.toHaveBeenCalled();
+    shown(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    unmount();
+    shown(true);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('asks for changes only when the person says so, in the workspace they choose', async () => {
