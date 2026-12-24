@@ -18,6 +18,7 @@ This folder contains consolidated project documentation organized by topic.
 | [../PROJECT_STRUCTURE_REPORT.md](../PROJECT_STRUCTURE_REPORT.md) | Folder structure analysis and recommendations |
 | [../backend/README.md](../backend/README.md) | Backend architecture (Clean Architecture, EF Core) |
 | [INTEGRATION_API.md](./INTEGRATION_API.md) | Read-only JSON routes for systems linked to an organization (BMS, BonApp admin) |
+| [CLAUDE_CONNECTION.md](./CLAUDE_CONNECTION.md) | Using CadenceE from Claude with one's own account: how it works, how to open and close it |
 
 ## Reports
 

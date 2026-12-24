@@ -37,6 +37,8 @@ public sealed class ReadOnlyMemberMiddleware
         // A person's own saved views of a list and the one they open it with. Sharing a view
         // with everyone is refused to a read-only member by the service itself.
         "/api/saved-views",
+        // Letting Claude work as them. It then holds no more rights than they do.
+        "/api/assistant",
     };
 
     private readonly RequestDelegate _next;

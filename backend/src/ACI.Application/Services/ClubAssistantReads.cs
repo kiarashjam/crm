@@ -1,3 +1,5 @@
+using ACI.Application.Common;
+
 namespace ACI.Application.Services;
 
 /// <summary>
@@ -39,7 +41,22 @@ public interface IClubAssistantReads
 
     /// <summary>The workspace's currency (house accounts are kept in it) and time zone.</summary>
     Task<(string Currency, TimeZoneInfo Zone)> WorkspaceAsync(Guid organizationId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Members by name, or whose membership renews within some days: enough to recognise somebody
+    /// and prepare for them. Claude's sessions may read it (AssistantAddresses), so it never holds
+    /// what a member pays or owes, how to reach them, or what staff noted about them.
+    /// </summary>
+    Task<Result<MemberLookupDto>> LookUpMembersAsync(Guid organizationId, string? name, int? renewsWithinDays, CancellationToken ct = default);
 }
+
+/// <param name="Total">How many match; <paramref name="Items"/> holds the first twenty.</param>
+public sealed record MemberLookupDto(int Total, IReadOnlyList<MemberLookupRowDto> Items);
+
+public sealed record MemberLookupRowDto(
+    Guid Id, string Name, string Tier, string Status, DateTime JoinedAtUtc, DateTime RenewsAtUtc, MemberNextBookingDto? NextBooking);
+
+public sealed record MemberNextBookingDto(DateTime StartAtUtc, string ResourceName, int PartySize);
 
 public sealed record ClubMemberRef(Guid Id, string Name, string Status, string Tier);
 

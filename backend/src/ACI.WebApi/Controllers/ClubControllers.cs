@@ -33,6 +33,19 @@ public class MembersController : ControllerBase
         return Ok(await _club.MembersAsync(userId, _currentUser.CurrentOrganizationId, ct, (flex ?? new FlexQueryParams()).ToFilter()));
     }
 
+    /// <summary>
+    /// Members by name, or whose membership renews within some days (up to 120): their membership
+    /// and next booking, never money, notes or contact details. The first twenty, with how many match.
+    /// </summary>
+    /// <response code="400">Neither two letters of a name nor a number of days.</response>
+    [HttpGet("lookup")]
+    public async Task<ActionResult<MemberLookupDto>> LookUp(
+        [FromServices] IClubAssistantReads club, [FromQuery] string? name, [FromQuery] int? renewsWithinDays, CancellationToken ct)
+    {
+        if (_currentUser.CurrentOrganizationId is not Guid org) return Unauthorized();
+        return (await club.LookUpMembersAsync(org, name, renewsWithinDays, ct)).ToActionResult();
+    }
+
     [HttpPost]
     public async Task<ActionResult<MemberDto>> Create([FromBody] MemberWriteRequest request, CancellationToken ct)
     {

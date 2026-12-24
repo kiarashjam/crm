@@ -53,6 +53,7 @@ public class EndpointModuleTests
         ["IntegrationController"] = "linked systems, keyed by the workspace's MCP key",
         ["McpController"] = "AI assistants, keyed by the workspace's MCP key",
         ["AgentController"] = "the assistant answers about both modules, offering only the tools of the modules that are on",
+        ["AssistantController"] = "a person letting Claude work as them; what it reads and changes follows its own module",
         ["PublicLeadController"] = "a public capture form already on a website: refusing it would lose enquiries",
         ["PublicContractsController"] = "someone outside signing a contract they were sent",
         ["PublicEmailController"] = "the mail service reporting deliveries and replies",

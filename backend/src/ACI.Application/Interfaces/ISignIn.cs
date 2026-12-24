@@ -16,6 +16,9 @@ public static class AuthChallengePurposes
     public const string PasskeyRegistration = "passkey-registration";
     public const string PasskeySignIn = "passkey-sign-in";
     public const string PasskeySecondFactor = "passkey-second-factor";
+
+    /// <summary>The one-time code that "Allow" on /connect-claude sends back to Claude's side (AssistantConnections).</summary>
+    public const string AssistantCode = "assistant-code";
 }
 
 /// <summary>Sign-in steps in progress (see <see cref="AuthChallenge"/>): each used once, within its lifetime.</summary>

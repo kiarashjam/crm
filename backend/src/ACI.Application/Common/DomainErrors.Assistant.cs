@@ -53,4 +53,27 @@ public static partial class DomainErrors
         public static readonly Error SettingsChanged = new(
             "AssistantSettings.Changed.Conflict", "Someone changed the assistant's settings since you opened them. Reload to see theirs, then make your change again.");
     }
+
+    /// <summary>
+    /// Refusals of the door for Claude (docs/CLAUDE_CONNECTION.md). What follows the prefix is the
+    /// errorType Claude's side acts on, spelled as the company's other systems spell it
+    /// (ResultExtensions puts it in the answer and gives each its status).
+    /// </summary>
+    public static class AssistantDoor
+    {
+        public const string Prefix = "AssistantDoor.";
+        public const string InvalidCode = Prefix + "invalid";
+        public const string ConnectionEndedCode = Prefix + "connection_ended";
+
+        public static readonly Error NotOpen = new(Prefix + "not_open", "This workspace is not open to Claude.");
+        public static readonly Error Invalid = new(InvalidCode, "This connection could not be made. Start again from Claude.");
+        public static readonly Error ConnectionEnded = new(ConnectionEndedCode, "This connection has ended. Connect again from Claude.");
+        public static readonly Error ChangesOff = new(Prefix + "changes_off", "Claude can only look things up here.");
+        public static readonly Error SignInAgain = new(Prefix + "sign_in_again", "Sign in again first, so we know it is you.");
+        public static readonly Error PlatformAdminsOnly = new(Prefix + "platform_admins_only", "Only the people who run CadenceE can open a workspace to Claude.");
+        public static readonly Error NotForAssistant = new(Prefix + "not_for_assistant", "Claude cannot use this part of the CRM.");
+
+        public static Error SsoRequired(string workspace) => new(
+            Prefix + "sso_required", $"{workspace} asks its team to sign in with Google or Microsoft. Sign in that way, then allow Claude again.");
+    }
 }

@@ -351,6 +351,17 @@ try
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
             }));
+        // The two steps of Claude's side that take no session (AssistantController). They all come
+        // from its one server, so the allowance is for the whole company at work: each person
+        // takes one or two every ten minutes. The codes and keys are 256-bit secrets, not guessable.
+        options.AddPolicy(ACI.WebApi.Controllers.AssistantController.RateLimitPolicy, context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            "assistant-door:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 600,
+                Window = TimeSpan.FromMinutes(10),
+                QueueLimit = 0,
+            }));
         // The member portal's sign-in is anonymous too, so it goes by the address as well. Asking
         // for a link is also limited per club and address in the service (three in a quarter of
         // an hour), which is what keeps one inbox from being flooded; this stops one machine
@@ -800,6 +811,9 @@ try
     app.UseRateLimiter();
     app.UseAuthorization();
     app.UseMiddleware<ACI.WebApi.Middleware.OrganizationAccessMiddleware>();
+    // Claude's sessions: only listed addresses, only the workspace they were allowed for. After
+    // the header is checked and before anything reads the workspace from it.
+    app.UseMiddleware<ACI.WebApi.Middleware.AssistantGate>();
     // After the header is checked: a workspace that requires single sign-on refuses sessions
     // that began another way, for the members it applies to.
     app.UseMiddleware<ACI.WebApi.Middleware.SsoRequirementMiddleware>();

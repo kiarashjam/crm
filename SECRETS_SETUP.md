@@ -446,6 +446,21 @@ before they can work in that workspace; the owner is never held to it.
 
 ---
 
+## 5d. Claude, with one's own account (optional)
+
+Closed until set, and nothing else changes. Neither value is a secret. How it works:
+[docs/CLAUDE_CONNECTION.md](./docs/CLAUDE_CONNECTION.md). Set on the Web App:
+
+| Name | Value |
+|------|-------|
+| `ASSISTANT_HUB_URL` | The address of the server that connects Claude, https and without a path (`https://hub.example.com`). It is the only place the browser is sent back to; anything else counts as empty. Removing it stops everybody at once; set again, what was connected works again. |
+| `ASSISTANT_CHANGES` | `true` also lets people allow changes. Without it Claude only looks things up. |
+
+Then open the workspace of the team: **Settings → Claude → Claude for the team**. Only an account of
+`PLATFORM_ADMIN_EMAILS` can turn it on; whoever manages the workspace's settings can turn it off.
+
+---
+
 ## 6. Quick check
 
 - [ ] `AZURE_STATIC_WEB_APPS_API_TOKEN` added  
@@ -458,6 +473,7 @@ before they can work in that workspace; the owner is never held to it.
 - [ ] `Email__FrontendBaseUrl` set to the deployed SPA origin
 - [ ] `Privacy__OperatorName`, `Privacy__OperatorAddress` and `Privacy__OperatorEmail` set, so the privacy notice names who runs the app
 - [ ] Optional: `Sso__ApiBaseUrl` plus `Sso__Google__*` and/or `Sso__Microsoft__*` set (section 5c) for Google or Microsoft sign-in; `Passkeys__RelyingPartyId` and `Passkeys__Origins` set before anyone adds a passkey
+- [ ] Optional: `ASSISTANT_HUB_URL` set (section 5d) so that the team can use CadenceE from Claude
 
 ---
 

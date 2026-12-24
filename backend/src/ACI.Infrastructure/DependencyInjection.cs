@@ -41,6 +41,13 @@ public static class DependencyInjection
         services.Configure<PasskeySettings>(configuration.GetSection(PasskeySettings.SectionName));
         services.AddSingleton<ACI.Infrastructure.Services.SignIn.PasskeyChallengeSource>();
         services.AddScoped<IPasskeys, ACI.Infrastructure.Services.SignIn.PasskeyService>();
+        // The door for Claude: closed until ASSISTANT_HUB_URL is set (docs/CLAUDE_CONNECTION.md).
+        services.Configure<AssistantDoorOptions>(door =>
+        {
+            door.HubUrl = configuration["ASSISTANT_HUB_URL"];
+            door.Changes = bool.TryParse(configuration["ASSISTANT_CHANGES"], out var changes) && changes;
+        });
+        services.AddScoped<ACI.Infrastructure.Services.SignIn.AssistantConnections>();
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IContactRepository, ContactRepository>();
