@@ -29,6 +29,7 @@ public static class AssistantAddresses
         "GET /api/activities/contact/{contactId:guid}",
         "GET /api/calendar",
         "GET /api/tasks",
+        // These two come without who owes what (AssistantAnswers).
         "GET /api/agent/brief",
         "GET /api/club-reports/today",
         // Not GET /api/members, which holds every member's dues, balance and notes.

@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.WebApi.Extensions;
@@ -20,14 +21,16 @@ public class ActivitiesController : ControllerBase
 {
     private readonly IActivityService _activityService;
     private readonly ICurrentUserService _currentUser;
+    private readonly IAuditService _audit;
 
     /// <summary>
     /// Initializes a new instance of the ActivitiesController.
     /// </summary>
-    public ActivitiesController(IActivityService activityService, ICurrentUserService currentUser)
+    public ActivitiesController(IActivityService activityService, ICurrentUserService currentUser, IAuditService audit)
     {
         _activityService = activityService;
         _currentUser = currentUser;
+        _audit = audit;
     }
 
     /// <summary>
@@ -252,7 +255,21 @@ public class ActivitiesController : ControllerBase
             request, 
             ct);
         
+        if (result.IsSuccess && AssistantSession.Of(User) != null) await TellHistoryAsync(userId.Value, result.Value);
         return result.ToActionResult();
+    }
+
+    /// <summary>
+    /// An activity stands under the person's own name, whoever typed it. That it came through Claude
+    /// is kept as a line in the history of each record it was put on, by "Anna Muster (Claude)".
+    /// </summary>
+    private async Task TellHistoryAsync(Guid userId, ActivityDto activity)
+    {
+        var added = $"{char.ToUpperInvariant(activity.Type[0])}{activity.Type[1..]} added";
+        foreach (var (type, id, name) in new[] { ("lead", activity.LeadId, activity.LeadName), ("contact", activity.ContactId, activity.ContactName), ("deal", activity.DealId, activity.DealName) })
+            // The activity is saved by now, so the line is written also when the caller has gone.
+            if (id != null)
+                await _audit.RecordAsync(userId, _currentUser.UserName, _currentUser.CurrentOrganizationId, new RecordAuditEventRequest(type, id, name, "updated", added), CancellationToken.None);
     }
 
     /// <summary>

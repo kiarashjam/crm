@@ -38,10 +38,10 @@ public sealed class AssistantGate
             return;
         }
 
-        var address = AssistantAddresses.Of(context);
-        if (await RefusalAsync(context, address, currentUser.UserId ?? Guid.Empty, session, door.Value) is { } error)
+        if (await RefusalAsync(context, currentUser.UserId ?? Guid.Empty, session, door.Value) is { } error)
         {
-            _logger.LogWarning("Refused Claude {Address} for user {UserId}: {Reason}", address, currentUser.UserId, error.Code);
+            // Its name in this code, not the words of the request.
+            _logger.LogWarning("Refused Claude {Address} for user {UserId}: {Reason}", context.GetEndpoint()?.DisplayName, currentUser.UserId, error.Code);
             var refusal = error.ToProblemResult();
             context.Response.StatusCode = refusal.StatusCode!.Value;
             await context.Response.WriteAsJsonAsync(refusal.Value, options: null, contentType: "application/problem+json");
@@ -53,11 +53,11 @@ public sealed class AssistantGate
     }
 
     // When the database does not answer, StandsAsync throws and the request ends there: refused.
-    private static async Task<Error?> RefusalAsync(HttpContext context, string? address, Guid userId, AssistantSession session, AssistantDoorOptions door)
+    private static async Task<Error?> RefusalAsync(HttpContext context, Guid userId, AssistantSession session, AssistantDoorOptions door)
     {
         if (!door.IsOpen) return DomainErrors.AssistantDoor.NotOpen;
         var changes = door.Changes && session.Access == AssistantSession.Change;
-        if (!AssistantAddresses.Allow(address, changes)) return DomainErrors.AssistantDoor.NotForAssistant;
+        if (!AssistantAddresses.Allow(AssistantAddresses.Of(context), changes)) return DomainErrors.AssistantDoor.NotForAssistant;
         var stands = await context.RequestServices.GetRequiredService<AssistantConnections>().StandsAsync(userId, session, context.RequestAborted);
         return stands ? null : DomainErrors.AssistantDoor.ConnectionEnded;
     }

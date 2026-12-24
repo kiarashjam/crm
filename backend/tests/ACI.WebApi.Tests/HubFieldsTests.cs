@@ -20,7 +20,7 @@ public class HubFieldsTests
     private const string Deal = "id name amount currency stage dealStageName pipelineId pipelineName assigneeName companyName contactName expectedCloseDateUtc probability "
         + "description isWon closedAtUtc closedReason isPrivate isStale idleSinceUtc";
     private const string Contact = "id name email phone jobTitle companyName description doNotContact preferredContactMethod convertedFromLeadId";
-    private const string Activity = "type subject body occurredAtUtc createdByName outcome durationMinutes direction";
+    private const string Activity = "id type subject body occurredAtUtc createdByName outcome durationMinutes direction";
 
     [Fact]
     public async Task Every_filter_and_field_that_Claudes_side_uses_is_still_there()
@@ -94,7 +94,7 @@ public class HubFieldsTests
         await Reads("/api/leads?search=Nora&converted=active&sortBy=createdAt&sortDir=desc&page=1&pageSize=100", "items.", Lead);
         await Reads("/api/leads", "", "totalCount");
         await Reads($"/api/leads/{lead}", "", Lead);
-        await Reads("/api/deals/board?take=100", "", "pipelineName columns.dealStageId columns.name columns.isWon columns.isLost columns.hasMore");
+        await Reads("/api/deals/board?take=100", "", "staleAfterDays pipelineName columns.dealStageId columns.name columns.isWon columns.isLost columns.hasMore");
         await Reads($"/api/deals/board?search=Nora&mine=true&closeTo={now.AddDays(9):yyyy-MM-dd}&take=100", "columns.deals.", Deal);
         await Reads($"/api/deals/board?unassigned=true&staleOnly=true&pipelineId=", "", "columns");
         await Reads($"/api/deals/{deal}", "", Deal);
@@ -127,6 +127,70 @@ public class HubFieldsTests
         await Reads("/api/pipelines", "", "id");
 
         missing.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A name can stay while its word changes. These are the words that Claude's side sends as a filter or
+    /// compares with. The CRM takes one it does not know without a complaint: the answer is only another one.
+    /// </summary>
+    [Fact]
+    public async Task Every_word_that_Claudes_side_uses_still_means_the_same()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, me) = await SignInAsync(app, "owner@example.com");
+        var (_, colleague) = await SignInAsync(app, "colleague@example.com");
+        var club = await CreateAsync(app, me, "Lake Club");
+        await AddMemberAsync(app, club, colleague, OrgMemberRole.Member);
+        owner.In(club);
+        var (now, noon, member) = (DateTime.UtcNow, WorkspaceToday.AddHours(12), Guid.NewGuid());
+        await app.ChangeAsync(db =>
+        {
+            // By name, the other way round than by age.
+            Lead Of(string name, int daysAgo, bool converted = false) => new()
+            {
+                Id = Guid.NewGuid(), UserId = me, OrganizationId = club, Name = name, Status = "New", IsConverted = converted, CreatedAtUtc = now.AddDays(-daysAgo),
+                PipelineState = $"{{\"meetingDate\":\"{WorkspaceToday.AddDays(2):yyyy-MM-dd}\"}}",
+            };
+            db.Leads.AddRange(Of("Zoe, the older", 3), Of("Anna, the newer", 1), Of("Ben, converted", 2, converted: true));
+            foreach (var (title, whose, due) in new[] { ("Soon", colleague, now.AddDays(1)), ("Late", colleague, now.AddDays(-2)), ("Mine", me, now.AddDays(-2)) })
+                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = whose, AssigneeId = whose, OrganizationId = club, Title = title, DueDateUtc = due, CreatedAtUtc = now });
+            // One thing for each part of the brief.
+            db.Deals.Add(new Deal { Id = Guid.NewGuid(), UserId = me, AssigneeId = me, OrganizationId = club, Name = "Quiet", Value = "4000", CreatedAtUtc = now.AddDays(-300) });
+            db.ClubMembers.Add(new ClubMember { Id = member, OrganizationId = club, OwnerUserId = me, FirstName = "Nora", LastName = "Meier", Tier = "Gold", Status = "Active", RenewsAtUtc = now.AddDays(5) });
+            db.ClubCharges.Add(new ClubCharge
+            {
+                Id = Guid.NewGuid(), OrganizationId = club, MemberId = member, MemberName = "Nora Meier", Description = "Dues", Amount = 100, PostedAtUtc = now.AddDays(-30), DueAtUtc = now.AddDays(-5), CreatedAtUtc = now,
+            });
+            db.ClubReservations.Add(new ClubReservation
+            {
+                Id = Guid.NewGuid(), OrganizationId = club, MemberId = member, MemberName = "Nora Meier", ResourceId = Guid.NewGuid(), ResourceName = "Salon", PartySize = 4,
+                StartAtUtc = noon, EndAtUtc = noon.AddHours(1), Status = ReservationStatuses.Confirmed, CreatedAtUtc = now, UpdatedAtUtc = now,
+            });
+            db.ClubEvents.Add(new ClubEvent
+            {
+                Id = Guid.NewGuid(), OrganizationId = club, Name = "Gala", Status = ClubEventStatuses.Published, Capacity = 40, StartAtUtc = noon, EndAtUtc = noon.AddHours(4), CreatedAtUtc = now, UpdatedAtUtc = now,
+            });
+        });
+
+        async Task<List<JsonElement>> List(string path, params string[] within)
+        {
+            using var answer = await ClaudeDoor.JsonAsync(await owner.GetAsync(path));
+            return within.Aggregate(answer.RootElement, (element, name) => element.GetProperty(name)).Clone().EnumerateArray().ToList();
+        }
+        static IEnumerable<string?> Each(List<JsonElement> list, string field) => list.Select(entry => entry.GetProperty(field).GetString());
+        Task<List<JsonElement>> Calendar(string scope) => List($"/api/calendar?from={now.AddDays(-5):yyyy-MM-ddTHH:mm:ssZ}&to={now.AddDays(5):yyyy-MM-ddTHH:mm:ssZ}&scope={scope}", "entries");
+
+        using var all = new FluentAssertions.Execution.AssertionScope();
+        Each(await List("/api/leads?converted=active&sortBy=createdAt&sortDir=desc", "items"), "name").Should().Equal("Anna, the newer", "Zoe, the older");
+        var team = await Calendar("team");
+        Each(team, "title").Should().Contain("Soon");
+        Each(await Calendar("mine"), "title").Should().NotContain("Soon");
+        Each(await List("/api/tasks?overdueOnly=true&scope=team", "items"), "title").Should().BeEquivalentTo("Late", "Mine");
+        Each(await List("/api/tasks?overdueOnly=true&scope=mine", "items"), "title").Should().Equal("Mine");
+        Each(team.Where(entry => entry.GetProperty("kind").GetString() == "lead_meeting").ToList(), "title").Should().Contain("Meeting with Anna, the newer");
+        Each(team, "startUtc").Should().OnlyContain(moment => moment!.EndsWith('Z'), "Claude's side reads a moment only in UTC");
+        // It reads these parts out, except "owing". One with another name it only counts.
+        Each(await List("/api/agent/brief", "now", "sections"), "key").Should().BeEquivalentTo("tasks", "stale_deals", "owing", "arrivals", "events", "renewals");
     }
 
     /// <summary>Whether the answer has this field, such as "items.name". In a list, one entry with it is enough.</summary>

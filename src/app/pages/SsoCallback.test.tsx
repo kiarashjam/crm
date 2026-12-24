@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
@@ -18,9 +19,10 @@ const SsoCallback = (await import('./SsoCallback')).default;
 const BASE = 'http://api.test';
 
 function LoginStub() {
-  const state = useLocation().state as { twoFactorToken?: string; language?: string | null } | null;
+  const state = useLocation().state as { twoFactorToken?: string; language?: string | null; returnTo?: string | null } | null;
   return (
     <>
+      <p>Then {String(state?.returnTo)}</p>
       <p>Sign-in page, step token {state?.twoFactorToken}</p>
       <p data-testid="picked">{String(state?.language)}</p>
     </>
@@ -119,6 +121,15 @@ describe('landing from single sign-on', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/did not confirm that this address is yours/);
     expect(screen.getByRole('link', { name: 'Back to sign in' })).toBeInTheDocument();
     expect(getAuthToken()).toBeNull();
+  });
+
+  it('goes on to the page the person came for when they cancel, and sign in another way', async () => {
+    await ssoStartUrl('google', '/connect-claude/the-challenge');
+    land('#error=cancelled');
+
+    await userEvent.click(await screen.findByRole('link', { name: 'Back to sign in' }));
+
+    expect(await screen.findByText('Then /connect-claude/the-challenge')).toBeInTheDocument();
   });
 
   it('refuses a code opened in a tab that did not start the sign-on', async () => {

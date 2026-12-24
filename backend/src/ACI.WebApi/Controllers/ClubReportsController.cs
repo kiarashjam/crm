@@ -77,6 +77,7 @@ public class ClubReportsController : ControllerBase
     {
         if (_currentUser.CurrentOrganizationId is not Guid org) return Unauthorized();
         var result = await _reports.TodayAsync(org, ct);
-        return result.IsSuccess ? Ok(result.Value) : result.Error.ToProblemResult();
+        if (result.IsFailure) return result.Error.ToProblemResult();
+        return Ok(AssistantSession.Of(User) == null ? result.Value : result.Value.WithoutDebts());
     }
 }

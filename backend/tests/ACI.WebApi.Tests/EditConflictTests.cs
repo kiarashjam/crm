@@ -234,6 +234,23 @@ public class EditConflictTests
         problem.RootElement.GetProperty("detail").GetString().Should().Contain("Reload");
     }
 
+    [Fact]
+    public async Task ADatabaseThatDoesNotAnswerIsNotTheFaultOfWhoeverAsked()
+    {
+        var handler = new ACI.WebApi.Middleware.GlobalExceptionHandler(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ACI.WebApi.Middleware.GlobalExceptionHandler>.Instance, new ProductionHost());
+        async Task<int> StatusOf(Exception exception)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            await handler.TryHandleAsync(context, exception, CancellationToken.None);
+            return context.Response.StatusCode;
+        }
+
+        // What Entity Framework throws when the connection fails.
+        (await StatusOf(new InvalidOperationException("likely due to a transient failure", new SqliteException("unable to open database file", 14)))).Should().Be(503);
+        (await StatusOf(new InvalidOperationException("Sequence contains no elements"))).Should().Be(400);
+    }
+
     private sealed class ProductionHost : Microsoft.Extensions.Hosting.IHostEnvironment
     {
         public string EnvironmentName { get; set; } = "Production";

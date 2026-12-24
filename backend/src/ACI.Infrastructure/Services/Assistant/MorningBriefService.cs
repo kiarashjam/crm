@@ -119,7 +119,7 @@ public sealed class MorningBriefService : IMorningBrief
     {
         "tasks" => Count(s.Count, "task", "tasks") + " due",
         "stale_deals" => Count(s.Count, "deal", "deals") + " gone quiet",
-        "owing" => Count(s.Count, "member", "members") + " past due",
+        MorningBriefSection.Owing => Count(s.Count, "member", "members") + " past due",
         "arrivals" => Count(s.Count, "booking", "bookings") + " today",
         "events" => Count(s.Count, "event", "events") + " today",
         "renewals" => Count(s.Count, "renewal", "renewals") + " coming up",
@@ -220,7 +220,7 @@ public sealed class MorningBriefService : IMorningBrief
         var lines = byMember.Take(LinesShown).Select(m => new MorningBriefLine(
             $"{Clip(names.GetValueOrDefault(m.MemberId, "A member"), 80)} owes {string.Join(" and ", m.Owed.Select(o => Money(o.Amount, o.Currency)))}, past due since {Day(m.Oldest, zone)}",
             $"/members/{m.MemberId}")).ToList();
-        return new MorningBriefSection("owing", "Members past due", byMember.Count, More(lines, byMember.Count));
+        return new MorningBriefSection(MorningBriefSection.Owing, "Members past due", byMember.Count, More(lines, byMember.Count));
     }
 
     private async Task<MorningBriefSection?> ArrivalsAsync(Guid org, DateTime dayStart, DateTime dayEnd, TimeZoneInfo zone, CancellationToken ct)

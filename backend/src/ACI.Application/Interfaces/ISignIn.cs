@@ -32,6 +32,13 @@ public interface IAuthChallenges
     /// twice, even by two requests at once; null when there is none, or it has expired.
     /// </summary>
     Task<AuthChallenge?> TakeAsync(string purpose, string secret, CancellationToken ct = default);
+
+    /// <summary>
+    /// The same, and what <paramref name="becomes"/> makes of the step is saved in the same write, so
+    /// nothing comes between the end of one and the start of the other. It may make nothing (null):
+    /// the step is used up all the same.
+    /// </summary>
+    Task<AuthChallenge?> TakeAsync(string purpose, string secret, Func<AuthChallenge, Task<object?>> becomes, CancellationToken ct = default);
 }
 
 /// <summary>

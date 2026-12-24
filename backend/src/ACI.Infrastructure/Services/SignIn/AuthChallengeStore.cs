@@ -60,7 +60,10 @@ public sealed class AuthChallengeStore : IAuthChallenges
         }
     }
 
-    public async Task<AuthChallenge?> TakeAsync(string purpose, string secret, CancellationToken ct = default)
+    public Task<AuthChallenge?> TakeAsync(string purpose, string secret, CancellationToken ct = default) =>
+        TakeAsync(purpose, secret, _ => Task.FromResult<object?>(null), ct);
+
+    public async Task<AuthChallenge?> TakeAsync(string purpose, string secret, Func<AuthChallenge, Task<object?>> becomes, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(secret)) return null;
         var hash = Hash(secret);
@@ -77,7 +80,7 @@ public sealed class AuthChallengeStore : IAuthChallenges
         {
             try
             {
-                return await TakeOnceAsync(purpose, hash, ct);
+                return await TakeOnceAsync(purpose, hash, becomes, ct);
             }
             catch (Exception ex) when (attempt < 3 && IsDeadlockVictim(ex))
             {
@@ -85,31 +88,39 @@ public sealed class AuthChallengeStore : IAuthChallenges
         }
     }
 
-    private async Task<AuthChallenge?> TakeOnceAsync(string purpose, string hash, CancellationToken ct)
+    private async Task<AuthChallenge?> TakeOnceAsync(string purpose, string hash, Func<AuthChallenge, Task<object?>> becomes, CancellationToken ct)
     {
         var step = await _db.AuthChallenges.FirstOrDefaultAsync(c => c.Purpose == purpose && c.KeyHash == hash, ct);
         if (step == null) return null;
+        var expired = step.ExpiresAtUtc < _clock.GetUtcNow().UtcDateTime;
+        var next = expired ? null : await becomes(step);
 
         // Deleting is what claims it: of two requests racing with the same secret, the
         // second deletes nothing and is refused, so a step is finished once.
         _db.AuthChallenges.Remove(step);
+        if (next != null) _db.Add(next);
+        // Leaves nothing pending behind for a second try, or for the caller's next save.
+        void Forget()
+        {
+            _db.Entry(step).State = EntityState.Detached;
+            if (next != null) _db.Entry(next).State = EntityState.Detached;
+        }
         try
         {
             await _db.SaveChangesAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {
-            _db.Entry(step).State = EntityState.Detached;
+            Forget();
             return null;
         }
         catch (DbUpdateException)
         {
-            // Leave no pending delete behind for a second try, or for the caller's next save.
-            _db.Entry(step).State = EntityState.Detached;
+            Forget();
             throw;
         }
 
-        return step.ExpiresAtUtc < _clock.GetUtcNow().UtcDateTime ? null : step;
+        return expired ? null : step;
     }
 
     /// <summary>SQL Server chose this request as a deadlock victim, whether reading or saving.</summary>

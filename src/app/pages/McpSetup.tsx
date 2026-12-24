@@ -68,7 +68,8 @@ function ClaudeForTeam({ organizationId, canManage }: { organizationId: string; 
   if (!workspace || !(workspace.open || mayOpen)) return null;
 
   const change = (on: boolean) => {
-    if (on || window.confirm(t(mayOpen ? 'claude.teamClose' : 'claude.teamCloseForGood'))) save.mutate(on);
+    const question = on ? t('claude.teamOpen', { name: workspace.name, owner: workspace.owner }) : t(mayOpen ? 'claude.teamClose' : 'claude.teamCloseForGood');
+    if (window.confirm(question)) save.mutate(on);
   };
 
   return (

@@ -75,7 +75,7 @@ public sealed class AssistantConnections
             .ToListAsync(ct);
         var places = await _db.OrganizationMembers.Where(m => m.UserId == userId)
             .OrderBy(m => m.Organization.Name)
-            .Select(m => new AssistantPlaceDto(m.OrganizationId, m.Organization.Name, m.Organization.ClaudeForTeam))
+            .Select(m => new AssistantPlaceDto(m.OrganizationId, m.Organization.Name, m.Organization.ClaudeForTeam, m.Organization.OwnerUser.Email))
             .ToListAsync(ct);
         return new AssistantStatusDto(
             Open: true, _door.Changes, back, Account(user), connections, places,
@@ -111,20 +111,36 @@ public sealed class AssistantConnections
         if (!_door.IsOpen) return DomainErrors.AssistantDoor.NotOpen;
 
         // Taking the code is the one conditional write that uses it up, so of two requests with the
-        // same code one gets a key. A wrong verifier uses it up too: the browser starts again.
-        var step = await _codes.TakeAsync(AuthChallengePurposes.AssistantCode, request.Code ?? "", ct);
-        var allowed = step == null ? null : JsonSerializer.Deserialize<Allowed>(step.Payload);
-        if (step?.UserId is not { } userId || allowed == null || SingleSignOnService.S256(request.Verifier ?? "") != allowed.Challenge)
-            return DomainErrors.AssistantDoor.Invalid;
+        // same code one gets a key. A wrong verifier uses it up too: the browser starts again. The
+        // connection is saved in that same write: whoever ends everything at this very moment finds
+        // the code or the connection, never neither.
+        var key = AuthChallengeStore.NewSecret();
+        (AssistantConnection Connection, OrganizationMember Member)? made = null;
+        var step = await _codes.TakeAsync(AuthChallengePurposes.AssistantCode, request.Code ?? "", async code =>
+        {
+            made = await ConnectionOfAsync(code, request.Verifier, key, ct);
+            return made?.Connection;
+        }, ct);
+        if (step == null || made is not var (connection, member)) return DomainErrors.AssistantDoor.Invalid;
+
+        _logger.LogInformation("User {UserId} connected Claude to organization {OrganizationId} ({Access})", connection.UserId, connection.OrganizationId, connection.Access);
+        return new AssistantKeyDto(key, connection.Access, Account(member.User), member.Organization.Name);
+    }
+
+    /// <summary>What an allowed code becomes; null when it was not made for this verifier, or when what it stands on is over.</summary>
+    private async Task<(AssistantConnection, OrganizationMember)?> ConnectionOfAsync(AuthChallenge code, string? verifier, string key, CancellationToken ct)
+    {
+        if (code.UserId is not { } userId || JsonSerializer.Deserialize<Allowed>(code.Payload) is not { } allowed
+            || SingleSignOnService.S256(verifier ?? "") != allowed.Challenge)
+            return null;
 
         // Two minutes are enough for a new password or session secret, or for the workspace to change its mind.
         if (await MemberAsync(userId, allowed.OrganizationId, ct) is not { } member
             || Stamp(member.User) != allowed.SecurityStamp || _tokens.SecretId != allowed.SecretId)
-            return DomainErrors.AssistantDoor.Invalid;
+            return null;
 
-        var key = AuthChallengeStore.NewSecret();
         var now = Now;
-        _db.AssistantConnections.Add(new AssistantConnection
+        return (new AssistantConnection
         {
             Id = Guid.NewGuid(),
             UserId = userId,
@@ -136,10 +152,7 @@ public sealed class AssistantConnections
             KeyHash = PasswordResetCrypto.HashRawToken(key),
             CreatedAtUtc = now,
             UntilUtc = now + KeyLifetime,
-        });
-        await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("User {UserId} connected Claude to organization {OrganizationId} ({Access})", userId, allowed.OrganizationId, allowed.Access);
-        return new AssistantKeyDto(key, allowed.Access, Account(member.User), member.Organization.Name);
+        }, member);
     }
 
     /// <summary>Opens a session with the key: the CRM's own kind, ten minutes long and marked as Claude's.</summary>
@@ -171,11 +184,23 @@ public sealed class AssistantConnections
     {
         if (!_door.IsOpen) return DomainErrors.AssistantDoor.NotOpen;
 
-        // A code they allowed a moment ago must not become a connection after this.
-        _db.AuthChallenges.RemoveRange(await _db.AuthChallenges
-            .Where(c => c.Purpose == AuthChallengePurposes.AssistantCode && c.UserId == userId).ToListAsync(ct));
-        await EndAsync(c => c.UserId == userId, ct);
-        await _db.SaveChangesAsync(ct);
+        // A code they allowed a moment ago must not become a connection after this. One that becomes
+        // one between the look and the save makes the save fail, and the next look finds it.
+        for (var attempt = 1; ; attempt++)
+        {
+            _db.AuthChallenges.RemoveRange(await _db.AuthChallenges
+                .Where(c => c.Purpose == AuthChallengePurposes.AssistantCode && c.UserId == userId).ToListAsync(ct));
+            await EndAsync(c => c.UserId == userId, ct);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+                break;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < 3)
+            {
+                _db.ChangeTracker.Clear();
+            }
+        }
         _logger.LogInformation("User {UserId} disconnected Claude", userId);
         return Result.Success();
     }
@@ -194,8 +219,10 @@ public sealed class AssistantConnections
             return DomainErrors.Permission.Missing(MemberPermissions.ManageSettings, "turn Claude on or off for the team");
         if (on && !await _platform.IsPlatformAdminAsync(userId, ct)) return DomainErrors.AssistantDoor.PlatformAdminsOnly;
 
-        (await _db.Organizations.FirstAsync(o => o.Id == organizationId, ct)).ClaudeForTeam = on;
-        if (!on) await EndAsync(c => c.OrganizationId == organizationId, ct);
+        var organization = await _db.Organizations.FirstAsync(o => o.Id == organizationId, ct);
+        // Opening ends them as well: one that was being made while the workspace closed is not to come alive again.
+        if (organization.ClaudeForTeam != on) await EndAsync(c => c.OrganizationId == organizationId, ct);
+        organization.ClaudeForTeam = on;
         await _db.SaveChangesAsync(ct);
         _logger.LogInformation("Claude for the team turned {State} in organization {OrganizationId} by {UserId}", on ? "on" : "off", organizationId, userId);
         return Result.Success();
@@ -203,7 +230,8 @@ public sealed class AssistantConnections
 
     /// <summary>
     /// The connections that still work: not ended, not too old, with the password and the session
-    /// secret of the time, and in a workspace that lets Claude in and that the person still belongs to.
+    /// secret of the time, and in a workspace that lets Claude in and that the person has belonged to
+    /// ever since. Somebody who left and is added again allows it again.
     /// </summary>
     private IQueryable<AssistantConnection> Live()
     {
@@ -215,7 +243,7 @@ public sealed class AssistantConnections
             && c.SecurityStamp == (c.User.SecurityStamp ?? "")
             && c.SecretId == secretId
             && c.Organization.ClaudeForTeam
-            && c.Organization.Members.Any(m => m.UserId == c.UserId));
+            && c.Organization.Members.Any(m => m.UserId == c.UserId && m.JoinedAtUtc <= c.CreatedAtUtc));
     }
 
     /// <summary>Ends those that have not ended yet; the caller saves.</summary>

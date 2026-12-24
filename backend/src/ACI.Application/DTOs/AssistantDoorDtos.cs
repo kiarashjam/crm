@@ -27,7 +27,8 @@ public record AssistantAccountDto(Guid Id, string Email, string Name);
 /// <param name="Place">The workspace's name.</param>
 public record AssistantConnectionDto(string Access, string Place, DateTime Since, DateTime? LastUsed, DateTime Until);
 
-public record AssistantPlaceDto(Guid Id, string Name, bool Open);
+/// <param name="Owner">The address of whose it is. Two workspaces can have the same name, and anybody can add somebody to theirs.</param>
+public record AssistantPlaceDto(Guid Id, string Name, bool Open, string Owner);
 
 /// <param name="Challenge">The one from the page's address: base64url(SHA-256(verifier)).</param>
 /// <param name="Access">"read" or "change".</param>

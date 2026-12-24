@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -76,12 +76,13 @@ export default function ConnectClaude() {
   );
 }
 
-function SignInFirst({ why, onSignIn }: { why: string; onSignIn: () => void }) {
+/** `late`: in place of the form that was just sent, so the focus goes on from there. */
+function SignInFirst({ why, onSignIn, late }: { why: string; onSignIn: () => void; late?: boolean }) {
   const { t } = useT();
   return (
     <div className="space-y-6">
-      <p className="text-slate-600">{why}</p>
-      <button type="button" className={PRIMARY} onClick={onSignIn}>{t('claude.signInAgain')}</button>
+      <p id="claude-why" className="text-slate-600">{why}</p>
+      <button type="button" className={PRIMARY} aria-describedby="claude-why" autoFocus={late} onClick={onSignIn}>{t('claude.signInAgain')}</button>
     </div>
   );
 }
@@ -93,18 +94,22 @@ function Allow({ status, challenge, onSignIn }: { status: ClaudeStatus; challeng
   const [access, setAccess] = useState<ClaudeAccess>('read');
   // With several to choose from none is chosen beforehand: it decides whose records Claude sees.
   const [place, setPlace] = useState(open.length === 1 ? open[0]!.id : '');
-  const allow = useMutation({ mutationFn: allowClaude, onSuccess: ({ continueTo }) => leaveFor(continueTo) });
-  // Still busy once it worked: the browser is leaving, and a second press would make a second code.
+  // Two presses in one moment both come before the page shows that it is busy, and would make two codes.
+  const pressed = useRef(false);
+  const allow = useMutation({ mutationFn: allowClaude, onSuccess: ({ continueTo }) => leaveFor(continueTo), onError: () => { pressed.current = false; } });
+  // Still busy once it worked: the browser is leaving.
   const busy = allow.isPending || allow.isSuccess;
   const refusal = claudeRefusal(allow.error);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!busy) allow.mutate({ challenge, access, place });
+    if (pressed.current) return;
+    pressed.current = true;
+    allow.mutate({ challenge, access, place });
   };
 
-  if (refusal === 'sign_in_again') return <SignInFirst why={t('claude.again')} onSignIn={onSignIn} />;
-  if (refusal === 'sso_required') return <SignInFirst why={t('claude.ssoRequired')} onSignIn={onSignIn} />;
+  if (refusal === 'sign_in_again') return <SignInFirst late why={t('claude.again')} onSignIn={onSignIn} />;
+  if (refusal === 'sso_required') return <SignInFirst late why={t('claude.ssoRequired')} onSignIn={onSignIn} />;
   return (
     <form onSubmit={submit} className="space-y-6">
       <div>

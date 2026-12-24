@@ -59,6 +59,23 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 60));
 });
 
+describe('the password after a sign-in with Google or Microsoft that was cancelled', () => {
+  it('goes to the page that was asked for before', async () => {
+    server.use(
+      http.get(`${BASE}/api/auth/sign-in-options`, () => HttpResponse.json({ sso: [], passkeys: false })),
+      http.post(`${BASE}/api/auth/login`, () => HttpResponse.json({ token: 'session', user: { id: 'u1', name: 'Anna', email: 'anna@example.com', emailVerified: true }, requiresTwoFactor: false })),
+    );
+    const user = userEvent.setup();
+    page({ returnTo: '/members' });
+
+    await user.type(screen.getByLabelText(/^Email/), 'anna@example.com');
+    await user.type(screen.getByLabelText('Password'), 'a long passphrase');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Members page')).toBeInTheDocument();
+  });
+});
+
 describe('other ways to sign in', () => {
   it('offers the providers the server is set up for, and starts there', async () => {
     server.use(http.get(`${BASE}/api/auth/sign-in-options`, () =>

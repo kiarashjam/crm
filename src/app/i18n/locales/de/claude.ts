@@ -35,6 +35,7 @@ export const claude: Translation<typeof en> = {
   'claude.disconnect': 'Verbindung trennen',
   'claude.team': 'Claude für das Team',
   'claude.teamText': 'Alle in diesem Arbeitsbereich dürfen dann ihr eigenes Claude mit ihrem eigenen Konto verbinden. Das ist besser als der gemeinsame Schlüssel unten: Claude sieht nur, was die Person sehen darf, und fragt, bevor es etwas ändert.',
+  'claude.teamOpen': '«{name}» für Claude öffnen? Dieser Arbeitsbereich gehört {owner}. Alle darin dürfen dann ihr eigenes Claude verbinden.',
   'claude.teamClose': 'Diesen Arbeitsbereich für Claude schliessen? Alle, die Claude hier mit ihrem eigenen Konto verbunden haben, werden sofort getrennt.',
   'claude.teamCloseForGood': 'Diesen Arbeitsbereich für Claude schliessen? Alle, die Claude hier mit ihrem eigenen Konto verbunden haben, werden sofort getrennt. Nur das Team von CadenceE kann ihn wieder öffnen.',
   'claude.yours': 'Ihre eigene Verbindung',

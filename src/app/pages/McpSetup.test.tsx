@@ -38,7 +38,7 @@ beforeEach(() => {
       asked = true;
       return open === null
         ? HttpResponse.json({ error: 'No', errorCode: 'AssistantDoor.not_open', errorType: 'not_open' }, { status: 403 })
-        : HttpResponse.json({ open: true, mayOpen, places: [{ id: 'org-2', name: 'Hill Club', open: true }, { id: 'org-1', name: 'Lake Club', open }] });
+        : HttpResponse.json({ open: true, mayOpen, places: [{ id: 'org-2', name: 'Hill Club', open: true, owner: 'kim@example.com' }, { id: 'org-1', name: 'Lake Club', open, owner: 'nora@example.com' }] });
     }),
     http.put(`${BASE}/api/organizations/org-1/claude`, async ({ request }) => {
       const body = await request.json() as { on: boolean };
@@ -61,18 +61,22 @@ const show = (...permissions: Permission[]) => {
 const theSwitch = () => screen.findByRole('switch', { name: 'Claude for the team' });
 
 describe('Claude for the team', () => {
-  it('starts off, opens the workspace at once, and asks before it closes it again', async () => {
+  it('starts off, and asks before it opens the workspace and before it closes it again', async () => {
     show(PERMISSION.ManageSettings);
     expect(await theSwitch()).not.toBeChecked();
     expect(screen.getByText(/better than the shared key below/)).toBeInTheDocument();
 
+    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', ask);
+    await userEvent.click(await theSwitch());
+    // Another workspace can have the same name, and anybody can add somebody to theirs.
+    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/^Open “Lake Club” to Claude\? This workspace belongs to nora@example\.com\./));
+    expect(saved).toEqual([]);
     await userEvent.click(await theSwitch());
     await waitFor(async () => expect(await theSwitch()).toBeChecked());
 
-    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    vi.stubGlobal('confirm', ask);
     await userEvent.click(await theSwitch());
-    expect(ask).toHaveBeenCalledWith(expect.stringMatching(/is disconnected at once/));
+    expect(ask).toHaveBeenLastCalledWith(expect.stringMatching(/is disconnected at once/));
     expect(saved).toEqual([{ on: true }]);
     await userEvent.click(await theSwitch());
     await waitFor(async () => expect(await theSwitch()).not.toBeChecked());

@@ -123,7 +123,7 @@ export default function Login() {
       if (mode === 'register') trackEvent('signup_completed');
       keepPickedLanguage();
       toast.success(mode === 'register' ? messages.auth.accountCreated : messages.auth.signedIn);
-      navigate(resume ?? (isUsingRealApi() ? '/organizations' : '/dashboard'), { replace: true });
+      navigate(afterSignIn ?? (isUsingRealApi() ? '/organizations' : '/dashboard'), { replace: true });
     } catch (e) {
       const msg = e instanceof Error ? e.message : messages.errors.generic;
       setError(msg);

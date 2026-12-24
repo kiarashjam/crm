@@ -4,7 +4,7 @@
 // comes back here. Without a challenge it shows what is connected, and ends it.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -24,8 +24,8 @@ const BASE = 'http://api.test';
 const CHALLENGE = 'x'.repeat(43);
 const PAGE = `/connect-claude/${CHALLENGE}`;
 const BACK = 'https://claude.example.com/connect/back/crm';
-const LAKE = { id: 'org-lake', name: 'Lake Club', open: true };
-const HILL = { id: 'org-hill', name: 'Hill Club', open: false };
+const LAKE = { id: 'org-lake', name: 'Lake Club', open: true, owner: 'nora@example.com' };
+const HILL = { id: 'org-hill', name: 'Hill Club', open: false, owner: 'nora@example.com' };
 const STATUS: ClaudeStatus = {
   changes: true, cancelTo: BACK, account: { name: 'Anna Muster', email: 'anna@example.com' },
   connections: [], places: [HILL, LAKE], mayOpen: false, signInAgain: false,
@@ -108,6 +108,21 @@ describe('letting Claude in', () => {
     expect(screen.getByRole('button', { name: 'Going back to Claude…' })).toBeDisabled();
   });
 
+  it('makes one code when Allow is pressed twice in one moment, and another one only after a failure', async () => {
+    let works = false;
+    answers({ allow: () => (works ? HttpResponse.json({ continueTo: `${BACK}?code=abc` }) : HttpResponse.json({ error: 'No' }, { status: 500 })) });
+    show();
+    const allow = await screen.findByRole('button', { name: 'Allow' });
+    act(() => { allow.click(); allow.click(); });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(sent).toHaveLength(1);
+
+    works = true;
+    act(() => { allow.click(); allow.click(); });
+    await waitFor(() => expect(leave.leaveFor).toHaveBeenCalledWith(`${BACK}?code=abc`));
+    expect(sent).toHaveLength(2);
+  });
+
   it('asks for changes only when the person says so, in the workspace they choose', async () => {
     answers({ status: { places: [LAKE, { ...HILL, open: true }] } });
     show();
@@ -148,6 +163,9 @@ describe('letting Claude in', () => {
     answers(answer);
     show();
     if (answer.allow) await press('Allow');
+    // After Allow the form is gone, and the focus with it: somebody who does not see the page is taken to the next step.
+    const next = await screen.findByRole('button', { name: 'Sign in again', description: /sign in/i });
+    expect(document.activeElement === next).toBe(Boolean(answer.allow));
     await press('Sign in again');
     expect(await screen.findByText(`Sign-in page, then ${PAGE}`)).toBeInTheDocument();
     expect(getAuthToken()).toBeNull();

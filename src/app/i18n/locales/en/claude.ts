@@ -35,6 +35,7 @@ export const claude = {
   'claude.disconnect': 'Disconnect',
   'claude.team': 'Claude for the team',
   'claude.teamText': 'Everyone in this workspace may then connect their own Claude with their own account. This is better than the shared key below: Claude sees only what that person may see, and asks before it changes anything.',
+  'claude.teamOpen': 'Open “{name}” to Claude? This workspace belongs to {owner}. Everyone in it may then connect their own Claude.',
   'claude.teamClose': 'Close this workspace to Claude? Everyone who connected it here with their own account is disconnected at once.',
   'claude.teamCloseForGood': 'Close this workspace to Claude? Everyone who connected it here with their own account is disconnected at once. Only the CadenceE team can open it again.',
   'claude.yours': 'Your own connection',

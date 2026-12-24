@@ -13,7 +13,8 @@ export interface ClaudeStatus {
   account: { name: string; email: string };
   /** Those that still work. `place` is the workspace's name. */
   connections: { access: ClaudeAccess; place: string; since: string; lastUsed: string | null; until: string }[];
-  places: { id: string; name: string; open: boolean }[];
+  /** `owner` is an address: two workspaces can have the same name. */
+  places: { id: string; name: string; open: boolean; owner: string }[];
   /** They signed in too long ago to allow a connection. */
   signInAgain: boolean;
   /** They run CadenceE, and so may open a workspace to Claude. Closing one takes managing it. */

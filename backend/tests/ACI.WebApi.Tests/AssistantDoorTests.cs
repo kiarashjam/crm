@@ -1,8 +1,11 @@
 using System.Net;
 using System.Text.Json;
 using ACI.Application.Common;
+using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
+using ACI.Application.Services;
 using ACI.Domain.Common;
+using ACI.Domain.Entities;
 using ACI.Domain.Enums;
 using ACI.Infrastructure.Persistence;
 using ACI.WebApi.Middleware;
@@ -124,8 +127,8 @@ public class AssistantDoorTests
             page.GetProperty("connections").GetArrayLength().Should().Be(0);
             page.GetProperty("signInAgain").GetBoolean().Should().BeFalse();
             page.GetProperty("places").EnumerateArray()
-                .Select(p => (p.GetProperty("id").GetGuid(), p.GetProperty("name").GetString(), p.GetProperty("open").GetBoolean()))
-                .Should().Equal((closed, "Anna's bakery", false), (world.Hill, "Hill Club", true), (world.Lake, "Lake Club", true));
+                .Select(p => (p.GetProperty("id").GetGuid(), p.GetProperty("name").GetString(), p.GetProperty("open").GetBoolean(), p.GetProperty("owner").GetString()))
+                .Should().Equal((closed, "Anna's bakery", false, "anna@example.com"), (world.Hill, "Hill Club", true, Owner), (world.Lake, "Lake Club", true, Owner));
         }
 
         string key;
@@ -309,6 +312,20 @@ public class AssistantDoorTests
     };
 
     [Fact]
+    public async Task SomebodyWhoLeftAndIsAddedAgainAllowsClaudeAgain()
+    {
+        await using var world = await OpenWorldAsync();
+        var key = await world.App.KeyAsync(world.Anna, world.Lake);
+        var claude = await world.App.ClaudeAsync(key);
+        await HappensAsync(world, "no longer a member");
+        await AddMemberAsync(world.App, world.Lake, world.AnnaId, OrgMemberRole.Member);
+
+        await (await claude.GetAsync("/api/tasks")).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+        await (await world.App.OpenAsync(key)).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+        await ShouldWorkAsync(await world.App.ClaudeAsync(world.Anna, world.Lake));
+    }
+
+    [Fact]
     public async Task APasswordResetEndsClaudeToo()
     {
         await using var world = await OpenWorldAsync();
@@ -380,6 +397,26 @@ public class AssistantDoorTests
 
             await (await client.GetAsync("/api/tasks")).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended", why);
         }
+    }
+
+    [Fact]
+    public async Task ManyWrongKeysFromOneAddressDoNotKeepOthersOut()
+    {
+        await using var world = await OpenWorldAsync();
+        async Task<HttpStatusCode> TryAsync(string from)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/assistant/session") { Content = Body(new { key = "a guess", access = "read" }) };
+            // Behind the platform's own proxy every request comes from the proxy, which writes down who sent it.
+            request.Headers.Add("X-Forwarded-For", $"198.51.100.7, {from}:50{Random.Shared.Next(100, 999)}");
+            return (await world.App.CreateClient().SendAsync(request)).StatusCode;
+        }
+
+        var answers = new List<HttpStatusCode>();
+        for (var i = 0; i < 601; i++) answers.Add(await TryAsync("203.0.113.1"));
+
+        answers.Take(600).Should().AllBeEquivalentTo(HttpStatusCode.Unauthorized);
+        answers.Last().Should().Be(HttpStatusCode.TooManyRequests);
+        (await TryAsync("203.0.113.2")).Should().Be(HttpStatusCode.Unauthorized, "Claude's side is not the one that guessed");
     }
 
     // ── only listed addresses ──────────────────────────────────────────────
@@ -569,6 +606,78 @@ public class AssistantDoorTests
         line.ActorUserId.Should().Be(world.AnnaId);
     }
 
+    [Theory]
+    [InlineData("lead")]
+    [InlineData("contact")]
+    [InlineData("deal")]
+    [InlineData("contact", "lead")]
+    public async Task ACallThatClaudeWritesDownIsALineInTheHistoryOfWhatItIsOn(params string[] on)
+    {
+        await using var world = await OpenWorldAsync();
+        var records = on.ToDictionary(kind => kind, _ => Guid.NewGuid());
+        await world.App.ChangeAsync(db =>
+        {
+            foreach (var (kind, id) in records)
+                db.Add<object>(kind switch
+                {
+                    "lead" => new Lead { Id = id, UserId = world.AnnaId, OrganizationId = world.Lake, Name = "The lead" },
+                    "contact" => new Contact { Id = id, UserId = world.AnnaId, OrganizationId = world.Lake, Name = "The contact" },
+                    _ => new Deal { Id = id, UserId = world.AnnaId, OrganizationId = world.Lake, Name = "The deal", Value = "4000" },
+                });
+        });
+        var fields = records.ToDictionary(r => $"{r.Key}Id", r => (object)r.Value);
+        fields["type"] = "call";
+        fields["body"] = "Wants to visit.";
+        var claude = await world.App.ClaudeAsync(world.Anna, world.Lake, "change");
+
+        (await claude.PostAsync("/api/activities", Body(fields))).StatusCode.Should().Be(HttpStatusCode.OK);
+        // What Anna writes down herself says so already.
+        (await world.Anna.In(world.Lake).PostAsync("/api/activities", Body(fields))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var lines = await world.App.Services.Read(db => db.AuditEvents.Where(e => e.Action == "updated").ToList());
+        lines.Select(l => (l.EntityType, l.EntityId, l.EntityLabel, l.Summary, l.ActorName, l.OrganizationId)).Should().BeEquivalentTo(
+            records.Select(r => (r.Key, (Guid?)r.Value, $"The {r.Key}", "Call added", "anna@example.com (Claude)", (Guid?)world.Lake)));
+    }
+
+    [Fact]
+    public async Task ClaudeHearsHowManyOweSomething_NotWhoNorHowMuch()
+    {
+        await using var world = await OpenWorldAsync();
+        var (now, nora) = (DateTime.UtcNow, Guid.NewGuid());
+        await world.App.ChangeAsync(db =>
+        {
+            db.ClubMembers.Add(new ClubMember { Id = nora, OrganizationId = world.Lake, OwnerUserId = world.AnnaId, FirstName = "Nora", LastName = "Meier", Tier = "Gold", Status = "Active", JoinedAtUtc = now.AddDays(-90) });
+            db.ClubCharges.Add(new ClubCharge
+            {
+                Id = Guid.NewGuid(), OrganizationId = world.Lake, MemberId = nora, MemberName = "Nora Meier", Description = "Dues", Amount = 4321, PostedAtUtc = now.AddDays(-30), DueAtUtc = now.AddDays(-5), CreatedAtUtc = now,
+            });
+            db.ClubTabs.Add(new ClubTab { Id = Guid.NewGuid(), OrganizationId = world.Lake, MemberId = nora, MemberName = "Nora Meier", Venue = "Bar", Total = 87, OpenedAtUtc = now });
+        });
+        await world.App.ChangeAsync(db => db.OrganizationMembers.Single(m => m.UserId == world.AnnaId && m.OrganizationId == world.Lake).Role = OrgMemberRole.Manager);
+        world.Anna.In(world.Lake);
+        var claude = await world.App.ClaudeAsync(world.Anna, world.Lake);
+
+        foreach (var address in new[] { "/api/club-reports/today", "/api/agent/brief" })
+        {
+            (await world.Anna.GetStringAsync(address)).Should().Contain("Nora Meier");
+            (await claude.GetStringAsync(address)).Should().NotContain("Nora").And.NotContain("321").And.NotContain("87");
+        }
+        using var day = await JsonAsync(await claude.GetAsync("/api/club-reports/today"));
+        day.RootElement.GetProperty("pastDue").GetProperty("charges").GetInt32().Should().Be(1);
+        day.RootElement.GetProperty("openTabs").GetProperty("count").GetInt32().Should().Be(1);
+        using var brief = await JsonAsync(await claude.GetAsync("/api/agent/brief"));
+        var owing = brief.RootElement.GetProperty("now").GetProperty("sections").EnumerateArray().Single(s => s.GetProperty("key").GetString() == "owing");
+        (owing.GetProperty("count").GetInt32(), owing.GetProperty("lines").GetArrayLength()).Should().Be((1, 0));
+    }
+
+    [Fact]
+    public void TheBriefOfThisMorningIsNotForClaude_BecauseItIsOneTextWithTheNamesInIt()
+    {
+        var brief = new MorningBriefView(new MorningBriefDto("2027-01-12", "Europe/Zurich", "Lake Club", "1 member past due.", [], 0), new SentMorningBrief(DateTime.UtcNow, "Nora Meier owes CHF 4,321.00", false, false));
+
+        brief.WithoutDebts().ThisMorning.Should().BeNull();
+    }
+
     // ── the workspace's switch ─────────────────────────────────────────────
 
     [Fact]
@@ -587,6 +696,18 @@ public class AssistantDoorTests
 
         await (await world.App.OpenAsync(key)).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended", "a connection that ended stays ended");
         await ShouldWorkAsync(hill, "another workspace's connections are its own");
+    }
+
+    [Fact]
+    public async Task AConnectionMadeWhileTheWorkspaceWasBeingClosedDoesNotComeAliveWhenItOpensAgain()
+    {
+        await using var world = await OpenWorldAsync();
+        var key = await world.App.KeyAsync(world.Anna, world.Lake);
+        await HappensAsync(world, "connected while the workspace was being closed");
+
+        await world.Owner.LetClaudeInAsync(world.Lake);
+
+        await (await world.App.OpenAsync(key)).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
     }
 
     [Fact]

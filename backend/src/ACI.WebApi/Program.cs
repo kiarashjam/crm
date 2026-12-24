@@ -355,7 +355,7 @@ try
         // from its one server, so the allowance is for the whole company at work: each person
         // takes one or two every ten minutes. The codes and keys are 256-bit secrets, not guessable.
         options.AddPolicy(ACI.WebApi.Controllers.AssistantController.RateLimitPolicy, context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-            "assistant-door:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+            "assistant-door:" + ACI.WebApi.SiteAnalytics.SiteTraffic.ClientAddress(context),
             _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
             {
                 PermitLimit = 600,
