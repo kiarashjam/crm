@@ -1,4 +1,6 @@
+using System.Text.Json;
 using ACI.Application.Common;
+using ACI.Application.Services;
 using Assistant.Search;
 
 namespace ACI.WebApi.Tests;
@@ -52,6 +54,27 @@ public class AssistantListWordsTests
         words.Left(0).Should().BeNull();
         new LookWords(null).Left(0).Should().BeNull();
         new LookWords(null).Any.Should().BeFalse();
+    }
+
+    [Fact]
+    public void OfSeveralWordingsOneIsEnough_BecauseEachWritesInTheirOwnLanguage()
+    {
+        var words = LookWords.OneOf(["company membership", "Firmenmitgliedschaft", "adhésion entreprise", " "]);
+
+        new[] { "Company membership Keller", "Firmenmitgliedschaft Bianchi", "Adhesion entreprise Dubois", "Family membership Keller", "Firmenmitgliedschaften" }.Where(name => words.AreIn(name))
+            .Should().Equal("Company membership Keller", "Firmenmitgliedschaft Bianchi", "Adhesion entreprise Dubois", "Firmenmitgliedschaften");
+        words.Left(4).Should().BeNull();
+        LookWords.OneOf(["Dupont", "Keller"]).AreIn("Yves Dupond").Should().BeFalse();
+    }
+
+    [Fact]
+    public void AListIsAskedInOneWordingOrInSeveral()
+    {
+        IReadOnlyList<string>? Read(string json) => JsonSerializer.Deserialize<AssistantDealQuery>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.Words;
+
+        Read("""{"words":"company membership"}""").Should().Equal("company membership");
+        Read("""{"words":["wine","Wein",null]}""").Should().Equal("wine", "Wein");
+        Read("""{"words":null}""").Should().BeNull();
     }
 
     [Fact]

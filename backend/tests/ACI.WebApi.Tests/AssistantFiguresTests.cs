@@ -220,6 +220,10 @@ public class AssistantFiguresTests
             Entry("meeting", "Next week", 7, lead: nora);
             Entry("email", "Our offer", -3, lead: nora);
             Entry("email", "Re: Our offer", -3, lead: nora, direction: "inbound");
+            // A rule of the app wrote this one, in his name.
+            var automatic = new Activity { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.RepId, Type = "email", Subject = "Welcome", LeadId = nora, OccurredAtUtc = Day(-3, 12), CreatedAtUtc = Day(-3, 12) };
+            db.Activities.Add(automatic);
+            db.OutboundMessages.Add(new OutboundMessage { Id = Guid.NewGuid(), OrganizationId = team.Org, ActivityId = automatic.Id, CountsAsResponse = false, To = "nora@example.com", Subject = "Welcome", Body = "Hello", CreatedAtUtc = Day(-3, 12) });
             Entry("note", "Likes the lake", -3, lead: nora);
             Entry("note", "Not his", -3, lead: nora, by: team.OwnerId);
             Entry("system", "The app's own", -3, lead: nora);
@@ -236,10 +240,13 @@ public class AssistantFiguresTests
             "leads_lost 1: Otto Oberli (from Contacted to Lost / Not Interested)", "calls 1: Nora Novak (Rang her)", "meetings 1: Loft (Showed the club)", "emails 1: Nora Novak (Our offer)",
             "notes 1: Nora Novak (Likes the lake)", "tasks_finished 1: Order wine");
         Order(answer, "deals_won").Should().BeEquivalentTo("Villa (CHF 900.50)", "Made by him (EUR 100.50)");
+        (Into("leads_moved"), Into("deals_moved"), Into("calls")).Should().Be(("Connected 1: Nora Novak", "Offer sent 1: Loft", null));
         Did(await DidAsync(team.Rep, team.OwnerId, Named(-3), Named(-2))).Should().NotContain(d => d.Contains("Secret"), "a private deal is nobody else's business");
         Did(await DidAsync(team.Owner, team.OwnerId, Named(-3), Named(-2))).Should().Contain(d => d.Contains("Secret"));
         Did(await DidAsync(team.Rep, null, Named(0))).Should().BeEmpty("he did nothing today");
 
+        string? Into(string what) => Items(answer).Single(i => i.GetProperty("what").GetString() == what).GetProperty("into") is { ValueKind: JsonValueKind.Array } into
+            ? string.Join("; ", into.EnumerateArray().Select(to => $"{to.GetProperty("key")} {to.GetProperty("count")}: {string.Join(", ", to.GetProperty("names").EnumerateArray())}")) : null;
         static List<string> Order(JsonElement answer, string what) => Items(answer).Single(i => i.GetProperty("what").GetString() == what).GetProperty("latest").EnumerateArray()
             .Select(r => $"{r.GetProperty("title")} ({r.GetProperty("detail")})").ToList();
     }

@@ -65,7 +65,8 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | Find somebody or something, also when a name is spelt as it was heard. A member comes with the last visit, what they come for next and a renewal within 30 days, and the one who fits best with where their phone number stands (`MemberGlance`); a guest of an event, who has no page, is found as the event | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
 | One record with everything that belongs to it | `GET record/{kind}/{id}` |
 | Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
-| What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out, emails of sequences that still go out | `work` |
+| Companies by name, town or industry, each with whom to ask for, its open and won deals and the last contact | `companies` |
+| What there is to do: tasks, the next step of each lead, whom to call first and why, meeting requests, contracts sent out, emails of sequences that still go out | `work` |
 | The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events and who comes, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
@@ -81,11 +82,19 @@ The same words mean the same in all of them, and what is not known is said to be
   not lapsed, on the renewals page too (`ClubRenewalService`).
 - **Words** narrow a list with numbers to what has each of them as it is written, "Mueller" being "Müller" too
   (`LookWords`). Names that only sound alike are not in it, and the answer names them. In what was said and
-  changed the words count as they sound, as in the search, without "de" or "with".
-- **Last contact** is the last call, meeting or email that was written down (`LastTalks`). Of a lead it is what the
-  team did, as on its page: an email of theirs is no answer to them. A status, a note or a meeting that is still
-  to come is no contact.
+  changed the words count as they sound, as in the search, without "de" or "with". Several wordings can be given,
+  for people write in three languages: one that fits is enough.
+- **Last contact** is the last thing that the team really did (`LastTalks`): a call, also one that nobody answered, a
+  meeting that took place, an email that somebody wrote, on the person or on a deal of theirs, or an answer in the
+  tracker with a day. It says what it was and who did it. What they wrote themselves and the last note stand beside
+  it, told apart. No contact is a status without a day, an email that the workspace sent by itself, and a meeting
+  that they missed, that was cancelled or that is still to come.
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
+- **Left alone since** is the day of the last contact, or else the day a lead came.
+- **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, then who asked for
+  something, then who was tried and not reached, the new ones, and the ones that were left alone. Not on it is who has
+  signed, whose contract was declined or voided, who asked not to be contacted, and who has a meeting or a call
+  planned: the answer says how many and why.
 - An email of which nobody noted who sent it is in the list for both directions, and says so.
 
 **Change**, each time after the person said yes in Claude to the exact change:

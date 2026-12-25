@@ -269,11 +269,15 @@ public sealed class MeetingBookingService : IMeetingBookingService
             return new Error("Meeting.Past", "This meeting's time has passed, so it can no longer be approved. Decline it, and the person is asked to choose another time.");
 
         var settings = await _onboarding.GetSettingsAsync(organizationId, ct);
-        if (string.IsNullOrWhiteSpace(settings?.WebhookUrl) || string.IsNullOrWhiteSpace(settings.WebhookSecret)
-            || !Uri.TryCreate(settings.WebhookUrl.Trim(), UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
+        if (WebsiteOf(settings) is not { } url)
             return new Error("Meeting.NotSetUp", "Set up Welcome & portal in Settings first: the website's address and its signing secret. The answer is sent to the website, which writes to the person.");
-        return new Request(booking, lead, url, settings.WebhookSecret);
+        return new Request(booking, lead, url, settings!.WebhookSecret!);
     }
+
+    /// <summary>Where the answer to a request goes; null while the workspace is not connected to a website, and so cannot answer any.</summary>
+    public static Uri? WebsiteOf(OnboardingSettings? settings) =>
+        !string.IsNullOrWhiteSpace(settings?.WebhookUrl) && !string.IsNullOrWhiteSpace(settings.WebhookSecret)
+            && Uri.TryCreate(settings.WebhookUrl.Trim(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? url : null;
 
     private static string Answer(bool approve) => approve ? MeetingBookingStatuses.Booked : MeetingBookingStatuses.Declined;
 

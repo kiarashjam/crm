@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
@@ -6,81 +7,167 @@ using Microsoft.EntityFrameworkCore;
 namespace ACI.Infrastructure.Services.Assistant;
 
 /// <summary>
-/// When the team and somebody last spoke or wrote to each other, as far as it was put down: whether a person was contacted
-/// is told by this, and not by a status. A note about them is no talk with them, and neither is a meeting that is still to
-/// come or that was only asked for on the website.
+/// What the team last had to do with somebody, as far as it was put down: whether a person was contacted is told by this, and
+/// not by a status that somebody picked. What they wrote themselves, and the last note about them, stand beside it.
 /// </summary>
+/// <param name="At">When the team last spoke to them, met them, wrote to them or tried to; null when nothing of it was put down.</param>
+/// <param name="What">What that was, what came of it, and who put it down.</param>
+/// <param name="They">When they last wrote, or called and nobody took it.</param>
+/// <param name="Note">The last note about them, and whose.</param>
+/// <param name="Written">The last entry of any kind that has words in it (<see cref="LastTalks.WordsAsync"/>).</param>
+internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At, string How)? They = null, (DateTime At, string By)? Note = null, (DateTime At, Guid Entry)? Written = null)
+{
+    public static readonly LastTalk None = new((DateTime?)null);
+
+    /// <summary>The same for two records that are one person to the team.</summary>
+    public LastTalk And(LastTalk? other)
+    {
+        if (other == null) return this;
+        var last = At == null || other.At > At ? other : this;
+        return new(last.At, last.What, Later(They, other.They), Later(Note, other.Note), Later(Written, other.Written));
+    }
+
+    private static (DateTime At, T)? Later<T>((DateTime At, T)? one, (DateTime At, T)? another) => one == null || another?.At > one.Value.At ? another : one;
+
+    /// <summary>In words. What they wrote and a note are said when they are newer: "never" beside a note of yesterday would be taken for "nobody knows them".</summary>
+    public string In(TimeZoneInfo zone) => LookText.Join("; ",
+        At is DateTime at ? $"{LookText.Day(at, zone)}, {What}" : "no call, meeting or e-mail written down",
+        They is { } they && !(they.At < At) ? $"they {they.How} on {LookText.Day(they.At, zone)}" : null,
+        Note is { } note && !(note.At < At) ? $"last note on {LookText.Day(note.At, zone)}, {note.By}" : null)!;
+}
+
+/// <summary>Reads the <see cref="LastTalk"/> of records. Each that was asked for is in the answer.</summary>
 /// <remarks>
-/// A lead, the contact it became and their deal are one person to the team, so a call on the one is not missing on the
-/// other. An entry on somebody else's private deal is left out.
+/// It counts what the team did: a call, also one that nobody took, a meeting that took place, an e-mail that a colleague wrote,
+/// and the days of the tracker. A lead, the contact it became and their deal are one person to the team, so a call on the one
+/// is not missing on the other. An entry on somebody else's private deal is left out.
 /// </remarks>
 internal static class LastTalks
 {
-    private static readonly string[] Types = ["call", "meeting", "email", "video", "demo"];
+    private const int FirstWords = 240;
 
-    /// <summary>With each of these leads, the team's own answers, and with the contact it became. One without any is left out, here and below.</summary>
-    public static async Task<IReadOnlyDictionary<Guid, DateTime>> OfLeadsAsync(AppDbContext db, IReadOnlyCollection<Guid> leads, Guid userId, Guid organizationId, CancellationToken ct)
+    private static readonly string[] Types = ["call", "meeting", "video", "demo", "email", "note"], CameToNothing = ["no_show", "cancelled", "rescheduled"];
+
+    /// <summary>With each of these leads, and with the contact it became.</summary>
+    public static async Task<IReadOnlyDictionary<Guid, LastTalk>> OfLeadsAsync(AppDbContext db, IReadOnlyCollection<Guid> leads, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (leads.Count == 0) return new Dictionary<Guid, DateTime>();
-        var them = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && leads.Contains(l.Id)).Select(l => new { l.Id, l.LastContactedAt, l.ConvertedToContactId }).ToDictionaryAsync(l => l.Id, ct);
-        var contacts = await OfContactsAsync(db, them.Values.Select(l => l.ConvertedToContactId).OfType<Guid>().Distinct().ToList(), userId, organizationId, ct);
-        return Latest(them.Keys, id => [them[id].LastContactedAt, them[id].ConvertedToContactId is Guid became && contacts.TryGetValue(became, out var at) ? at : null]);
+        if (leads.Count == 0) return new Dictionary<Guid, LastTalk>();
+        var became = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && leads.Contains(l.Id) && l.ConvertedToContactId != null)
+            .ToDictionaryAsync(l => l.Id, l => l.ConvertedToContactId!.Value, ct);
+        var contacts = await OfContactsAsync(db, became.Values.Distinct().ToList(), userId, organizationId, zone, ct);
+        var on = await OnAsync(db, leads, userId, organizationId, zone, ct);
+        return on.ToDictionary(l => l.Key, l => l.Value.And(became.TryGetValue(l.Key, out var contact) ? contacts[contact] : null));
     }
 
-    /// <summary>With each of these contacts, before they were one as well.</summary>
-    public static async Task<IReadOnlyDictionary<Guid, DateTime>> OfContactsAsync(AppDbContext db, IReadOnlyCollection<Guid> contacts, Guid userId, Guid organizationId, CancellationToken ct)
+    /// <summary>With each of these contacts, before they were one as well, and on their deals.</summary>
+    public static async Task<IReadOnlyDictionary<Guid, LastTalk>> OfContactsAsync(AppDbContext db, IReadOnlyCollection<Guid> contacts, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (contacts.Count == 0) return new Dictionary<Guid, DateTime>();
-        var leads = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && l.ConvertedToContactId != null && contacts.Contains(l.ConvertedToContactId.Value))
-            .Select(l => new { l.Id, Contact = l.ConvertedToContactId!.Value, l.LastContactedAt }).ToListAsync(ct);
-        var on = await OnAsync(db, [.. contacts, .. leads.Select(l => l.Id)], userId, organizationId, ct);
-        return Latest(contacts, id => [on.GetValueOrDefault(id), .. leads.Where(l => l.Contact == id).SelectMany(l => new[] { l.LastContactedAt, on.GetValueOrDefault(l.Id) })]);
+        if (contacts.Count == 0) return new Dictionary<Guid, LastTalk>();
+        var deals = await db.Deals.AsNoTracking().Where(d => d.OrganizationId == organizationId && d.ContactId != null && contacts.Contains(d.ContactId.Value)).Select(d => new Part(d.ContactId!.Value, d.Id)).ToListAsync(ct);
+        return await TogetherAsync(db, contacts, [.. await PartsAsync(db, contacts, organizationId, ct), .. deals], userId, organizationId, zone, ct);
     }
 
-    /// <summary>On each of these deals, with its contact, or with the lead it came from.</summary>
-    public static async Task<IReadOnlyDictionary<Guid, DateTime>> OfDealsAsync(AppDbContext db, IReadOnlyCollection<Guid> deals, Guid userId, Guid organizationId, CancellationToken ct)
+    private static async Task<List<Part>> PartsAsync(AppDbContext db, IReadOnlyCollection<Guid> contacts, Guid organizationId, CancellationToken ct) =>
+        [.. contacts.Select(c => new Part(c, c)), .. await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && l.ConvertedToContactId != null && contacts.Contains(l.ConvertedToContactId.Value))
+            .Select(l => new Part(l.ConvertedToContactId!.Value, l.Id)).ToListAsync(ct)];
+
+    /// <summary>On each of these deals, with its contact, or with the lead it came from; not what was said about another deal of theirs.</summary>
+    public static async Task<IReadOnlyDictionary<Guid, LastTalk>> OfDealsAsync(AppDbContext db, IReadOnlyCollection<Guid> deals, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (deals.Count == 0) return new Dictionary<Guid, DateTime>();
+        if (deals.Count == 0) return new Dictionary<Guid, LastTalk>();
         var with = await db.Deals.AsNoTracking().Where(d => deals.Contains(d.Id) && d.ContactId != null).ToDictionaryAsync(d => d.Id, d => d.ContactId!.Value, ct);
         var leads = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && l.ConvertedToDealId != null && deals.Contains(l.ConvertedToDealId.Value))
-            .Select(l => new { l.Id, Deal = l.ConvertedToDealId!.Value, l.LastContactedAt }).ToListAsync(ct);
-        var contacts = await OfContactsAsync(db, with.Values.Distinct().ToList(), userId, organizationId, ct);
-        var on = await OnAsync(db, [.. deals, .. leads.Select(l => l.Id)], userId, organizationId, ct);
-        return Latest(deals, id =>
-        [
-            on.GetValueOrDefault(id), with.TryGetValue(id, out var contact) && contacts.TryGetValue(contact, out var at) ? at : null,
-            .. leads.Where(l => l.Deal == id).SelectMany(l => new[] { l.LastContactedAt, on.GetValueOrDefault(l.Id) }),
-        ]);
+            .Select(l => new Part(l.ConvertedToDealId!.Value, l.Id)).ToListAsync(ct);
+        var theirs = (await PartsAsync(db, with.Values.Distinct().ToList(), organizationId, ct)).ToLookup(p => p.Of, p => p.Id);
+        return await TogetherAsync(db, deals, [.. deals.Select(d => new Part(d, d)), .. leads, .. with.SelectMany(d => theirs[d.Value].Select(id => new Part(d.Key, id)))], userId, organizationId, zone, ct);
     }
 
-    /// <summary>With anybody of a company, or on a deal with it.</summary>
-    public static async Task<DateTime?> OfCompanyAsync(AppDbContext db, Guid company, Guid userId, Guid organizationId, CancellationToken ct)
+    /// <summary>With anybody of each of these companies, or on a deal with it.</summary>
+    public static async Task<IReadOnlyDictionary<Guid, LastTalk>> OfCompaniesAsync(AppDbContext db, IReadOnlyCollection<Guid> companies, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
-        return new[]
-        {
-            await TalksIn(db, userId, organizationId).Where(await db.EntriesOnAsync(LookKinds.Company, company, organizationId, ct)).MaxAsync(a => (DateTime?)a.OccurredAtUtc, ct),
-            await db.Leads.Where(l => l.OrganizationId == organizationId && l.CompanyId == company).MaxAsync(l => l.LastContactedAt, ct),
-        }.Max();
+        if (companies.Count == 0) return new Dictionary<Guid, LastTalk>();
+        var parts = new List<Part>();
+        parts.AddRange(await db.Contacts.AsNoTracking().Where(c => c.OrganizationId == organizationId && c.CompanyId != null && companies.Contains(c.CompanyId.Value)).Select(c => new Part(c.CompanyId!.Value, c.Id)).ToListAsync(ct));
+        parts.AddRange(await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && l.CompanyId != null && companies.Contains(l.CompanyId.Value)).Select(l => new Part(l.CompanyId!.Value, l.Id)).ToListAsync(ct));
+        parts.AddRange(await db.Deals.AsNoTracking().Where(d => d.OrganizationId == organizationId).Select(d => new { Company = d.CompanyId ?? d.Contact!.CompanyId, d.Id })
+            .Where(d => d.Company != null && companies.Contains(d.Company.Value)).Select(d => new Part(d.Company!.Value, d.Id)).ToListAsync(ct));
+        return await TogetherAsync(db, companies, parts, userId, organizationId, zone, ct);
     }
 
-    /// <summary>What the team put down of what was: an entry in the calendar for next week is nothing yet, and neither is a meeting nobody confirmed.</summary>
+    /// <summary>The first words of what was last written about somebody, with its day and whose it is: ours, or what they wrote themselves.</summary>
+    public static async Task<Func<LastTalk?, (string? Ours, AssistantTheirWords? Theirs)>> WordsAsync(AppDbContext db, IEnumerable<LastTalk> talks, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
+    {
+        var ids = talks.Select(t => t.Written?.Entry).OfType<Guid>().Distinct().ToList();
+        var entries = (await db.Activities.AsNoTracking().Where(a => ids.Contains(a.Id)).ReadAsync(db, organizationId, 0, ids.Count, sales: false, null, ct)).ToDictionary(e => e.Id!.Value);
+        return talk =>
+        {
+            if (talk?.Written is not { } written || !entries.TryGetValue(written.Entry, out var entry)) return (null, null);
+            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What, entry.Who)}: {LookText.Clip(entry.Text, FirstWords)}";
+            return entry.FromOutside ? (null, new(said)) : (said, null);
+        };
+    }
+
+    /// <summary>
+    /// What people put down of what was: an entry in the calendar for next week is nothing yet, neither is a meeting nobody
+    /// confirmed, and an e-mail that a rule or a series sent is nobody's.
+    /// </summary>
     public static IQueryable<Activity> WrittenDown(AppDbContext db, Guid userId, Guid organizationId)
     {
         var now = DateTime.UtcNow;
-        return db.TimelineOf(userId, organizationId).Where(a => a.OccurredAtUtc <= now && !db.MeetingBookings.Any(m => m.Id == a.Id && m.Status != MeetingBookingStatuses.Booked));
+        return db.TimelineOf(userId, organizationId).Where(a => a.OccurredAtUtc <= now
+            && !db.MeetingBookings.Any(m => m.Id == a.Id && m.Status != MeetingBookingStatuses.Booked)
+            && !db.OutboundMessages.Any(m => m.ActivityId == a.Id && !m.CountsAsResponse));
     }
 
-    private static IQueryable<Activity> TalksIn(AppDbContext db, Guid userId, Guid organizationId) => WrittenDown(db, userId, organizationId).Where(a => Types.Contains(a.Type));
+    /// <summary>A record that belongs to what was asked for, such as a lead to the contact it became.</summary>
+    private sealed record Part(Guid Of, Guid Id);
 
-    /// <summary>The last talk that stands on each of these records itself, whatever kind it is.</summary>
-    private static async Task<IReadOnlyDictionary<Guid, DateTime?>> OnAsync(AppDbContext db, IReadOnlyCollection<Guid> records, Guid userId, Guid organizationId, CancellationToken ct)
+    private static async Task<IReadOnlyDictionary<Guid, LastTalk>> TogetherAsync(
+        AppDbContext db, IReadOnlyCollection<Guid> asked, IReadOnlyCollection<Part> parts, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
-        var talks = await TalksIn(db, userId, organizationId)
-            .Where(a => (a.LeadId != null && records.Contains(a.LeadId.Value)) || (a.ContactId != null && records.Contains(a.ContactId.Value)) || (a.DealId != null && records.Contains(a.DealId.Value)))
-            .GroupBy(a => new { a.LeadId, a.ContactId, a.DealId }).Select(g => new { g.Key.LeadId, g.Key.ContactId, g.Key.DealId, At = g.Max(a => a.OccurredAtUtc) }).ToListAsync(ct);
-        return talks.SelectMany(t => new[] { t.LeadId, t.ContactId, t.DealId }.OfType<Guid>().Select(id => (Id: id, t.At))).GroupBy(t => t.Id).ToDictionary(g => g.Key, g => (DateTime?)g.Max(t => t.At));
+        var on = await OnAsync(db, parts.Select(p => p.Id).Distinct().ToList(), userId, organizationId, zone, ct);
+        var of = parts.ToLookup(p => p.Of, p => on[p.Id]);
+        return asked.Distinct().ToDictionary(id => id, id => of[id].Aggregate(LastTalk.None, (last, part) => last.And(part)));
     }
 
-    private static IReadOnlyDictionary<Guid, DateTime> Latest(IEnumerable<Guid> records, Func<Guid, IEnumerable<DateTime?>> talks) =>
-        records.Distinct().Select(id => (Id: id, At: talks(id).Max())).Where(r => r.At != null).ToDictionary(r => r.Id, r => r.At!.Value);
+    /// <summary>What stands on each of these records itself, whatever kind it is.</summary>
+    private static async Task<Dictionary<Guid, LastTalk>> OnAsync(AppDbContext db, IReadOnlyCollection<Guid> records, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
+    {
+        var entries = await WrittenDown(db, userId, organizationId)
+            .Where(a => Types.Contains(a.Type)
+                && ((a.LeadId != null && records.Contains(a.LeadId.Value)) || (a.ContactId != null && records.Contains(a.ContactId.Value)) || (a.DealId != null && records.Contains(a.DealId.Value))))
+            .Select(a => new { a.Id, a.LeadId, a.ContactId, a.DealId, a.Type, a.Direction, a.Outcome, a.OccurredAtUtc, Who = a.User.Name, HasWords = (a.Body != null && a.Body != "") || (a.Subject != null && a.Subject != "") }).ToListAsync(ct);
+        var on = entries.SelectMany(e =>
+        {
+            var talk = Of(e.Type, e.Direction, e.Outcome, e.OccurredAtUtc, e.Who) with { Written = e.HasWords ? (e.OccurredAtUtc, e.Id) : null };
+            return new[] { e.LeadId, e.ContactId, e.DealId }.OfType<Guid>().Distinct().Select(id => (Id: id, e.Type, At: e.OccurredAtUtc, Talk: talk));
+        }).ToLookup(e => e.Id);
+        var leads = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && records.Contains(l.Id) && (l.LastContactedAt != null || l.PipelineState != null))
+            .Select(l => new { l.Id, l.LastContactedAt, l.PipelineState }).ToDictionaryAsync(l => l.Id, ct);
+        var today = RegionalSettings.TodayIn(zone, DateTime.UtcNow);
+        return records.Distinct().ToDictionary(id => id, id =>
+        {
+            var last = on[id].Aggregate(LastTalk.None, (talk, e) => talk.And(e.Talk));
+            if (!leads.TryGetValue(id, out var lead)) return last;
+            if (LeadTracker.LastContact(lead.PipelineState, today) is { } said) last = last.And(new(RegionalSettings.StartOfDayUtc(said.Day, zone), $"{said.How} (from the tracker)"));
+            // The app moves this day with every entry of the team, also with a meeting nobody came to. Such an entry says itself what it was.
+            return lead.LastContactedAt is DateTime noted && !on[id].Any(e => e.Type != "note" && (e.At - noted).Duration() <= ActivityFacts.ClockSkew) ? last.And(new(noted, "how is not known")) : last;
+        });
+    }
+
+    /// <summary>What one entry says; nothing, for a meeting that did not take place.</summary>
+    private static LastTalk Of(string type, string? direction, string? outcome, DateTime at, string who) => type switch
+    {
+        "note" => new(null, Note: (at, who)),
+        _ when !ActivityFacts.IsOurResponse(type, direction, outcome) => new(null, They: (at, type == "call" ? "called" : "wrote")),
+        _ when CameToNothing.Contains(outcome) => LastTalk.None,
+        _ => new(at, LookText.Join(", ", type == "email" ? "e-mail" : type, outcome switch
+        {
+            "no_answer" => "nobody answered",
+            "left_voicemail" or "left_message" => "left a message",
+            "busy" => "the line was busy",
+            "wrong_number" => "the number was wrong",
+            _ => null,
+        }, who)),
+    };
 }

@@ -139,6 +139,14 @@ function editFormFor(deal: Deal) {
   };
 }
 
+/** What a link can open the page with, by the names a saved view keeps them under, and the pipeline: "/deals?mine=true&overdueOnly=true". */
+const FROM_A_LINK = ['search', 'mine', 'assignee', 'minAmount', 'maxAmount', 'closeFrom', 'closeTo', 'staleOnly', 'overdueOnly', 'sort', 'stage', 'pipeline'];
+
+function sortIn(params: URLSearchParams): NonNullable<DealBoardQuery['sort']> {
+  const sort = params.get('sort');
+  return sort === 'value' || sort === 'created' || sort === 'name' ? sort : 'close';
+}
+
 const NO_PIPELINES: Pipeline[] = [];
 const NO_DEALS: Deal[] = [];
 const NO_CONTACTS: Contact[] = [];
@@ -172,16 +180,27 @@ export default function Pipeline() {
   // after a save that changed it (hooks/queries/invalidation).
   const ws = useWorkspaceScope();
   const writeCache = useCacheWriter();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // The filters of a link are taken over once, as the page opens, and are its own from then on:
+  // left in the address, one that somebody took off would be back after a reload.
+  const [linked] = useState(searchParams);
+  useEffect(() => {
+    if (!FROM_A_LINK.some((name) => searchParams.has(name))) return;
+    const rest = new URLSearchParams(searchParams);
+    FROM_A_LINK.forEach((name) => rest.delete(name));
+    setSearchParams(rest, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
-  const [boardSort, setBoardSort] = useState<NonNullable<DealBoardQuery['sort']>>('close');
+  const [boardSort, setBoardSort] = useState(() => sortIn(linked));
   // The pipelines first: the board is drawn for one of them.
   const pipelinesQuery = usePipelines();
   const pipelines: Pipeline[] = pipelinesQuery.data ?? NO_PIPELINES;
   const pipelinesLoaded = !pipelinesQuery.isPending;
   const [selectedPipelineId, setSelectedPipelineId] = useState<string | null>(null);
   useEffect(() => {
-    if (pipelines.length) setSelectedPipelineId((prev) => prev ?? pipelines[0]?.id ?? null);
-  }, [pipelines]);
+    const wanted = linked.get('pipeline')?.toLowerCase();
+    if (pipelines.length) setSelectedPipelineId((prev) => prev ?? (pipelines.find((p) => p.name.toLowerCase() === wanted) ?? pipelines[0])?.id ?? null);
+  }, [pipelines, linked]);
   // How this person likes deals shown: the board, a table, a list or cards, saved for them.
   const view = useViewPreference('deals', { layouts: ['board', 'table', 'list', 'grid'] });
   // Every deal, for the table, list and card layouts; read only when one of them is open.
@@ -228,13 +247,14 @@ export default function Pipeline() {
   const [savingClose, setSavingClose] = useState(false);
   
   // HP-7 & HP-10: Advanced filter state
-  const [filterAssignee, setFilterAssignee] = useState<string>('all');
-  const [filterMyDeals, setFilterMyDeals] = useState(false);
-  const [filterValueMin, setFilterValueMin] = useState('');
-  const [filterValueMax, setFilterValueMax] = useState('');
-  const [filterCloseDateFrom, setFilterCloseDateFrom] = useState('');
-  const [filterCloseDateTo, setFilterCloseDateTo] = useState('');
-  const [filterStale, setFilterStale] = useState(false);
+  const [filterAssignee, setFilterAssignee] = useState(linked.get('assignee') || 'all');
+  const [filterMyDeals, setFilterMyDeals] = useState(linked.get('mine') === 'true');
+  const [filterValueMin, setFilterValueMin] = useState(linked.get('minAmount') ?? '');
+  const [filterValueMax, setFilterValueMax] = useState(linked.get('maxAmount') ?? '');
+  const [filterCloseDateFrom, setFilterCloseDateFrom] = useState(linked.get('closeFrom') ?? '');
+  const [filterCloseDateTo, setFilterCloseDateTo] = useState(linked.get('closeTo') ?? '');
+  const [filterStale, setFilterStale] = useState(linked.get('staleOnly') === 'true');
+  const [filterOverdue, setFilterOverdue] = useState(linked.get('overdueOnly') === 'true');
 
   // HP-7 & HP-8: Tasks linked to deals
   const allTasks: TaskItemType[] = useTasksList().data ?? NO_TASKS;
@@ -268,8 +288,8 @@ export default function Pipeline() {
   const [savingActivity, setSavingActivity] = useState(false);
   
   // Search and Filter state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterStage, setFilterStage] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState(linked.get('search') ?? '');
+  const [filterStage, setFilterStage] = useState(linked.get('stage') || 'all');
   const [_showFilters, _setShowFilters] = useState(false);
 
   const stageList = useMemo(() => getStageList(pipelines, selectedPipelineId), [pipelines, selectedPipelineId]);
@@ -288,7 +308,6 @@ export default function Pipeline() {
   const debouncedSearch = useDebounce(searchQuery, 300);
   const debouncedMin = useDebounce(filterValueMin, 300);
   const debouncedMax = useDebounce(filterValueMax, 300);
-  const [searchParams, setSearchParams] = useSearchParams();
   const flexKey = searchParams.toString();
   const flex = useMemo(() => readFlexParams(new URLSearchParams(flexKey)), [flexKey]);
   const boardQuery = useMemo<DealBoardQuery>(() => ({
@@ -304,12 +323,13 @@ export default function Pipeline() {
     closeFrom: filterCloseDateFrom || undefined,
     closeTo: filterCloseDateTo || undefined,
     staleOnly: filterStale || undefined,
+    overdueOnly: filterOverdue || undefined,
     // Conditions on the deals' tags and custom fields, kept in the address.
     tag: flex.tags,
     tagMatch: flex.tagMatch,
     notTag: flex.notTags,
     field: flex.fields,
-  }), [selectedPipelineId, boardSort, debouncedSearch, filterMyDeals, filterAssignee, debouncedMin, debouncedMax, filterCloseDateFrom, filterCloseDateTo, filterStale, flex]);
+  }), [selectedPipelineId, boardSort, debouncedSearch, filterMyDeals, filterAssignee, debouncedMin, debouncedMax, filterCloseDateFrom, filterCloseDateTo, filterStale, filterOverdue, flex]);
 
   // The board's filters as a saved view keeps them: the page's own (kept in its state) under the
   // names of the board's query, with the tag and field conditions from the address. The
@@ -324,9 +344,11 @@ export default function Pipeline() {
     if (filterCloseDateFrom) kept.set('closeFrom', filterCloseDateFrom);
     if (filterCloseDateTo) kept.set('closeTo', filterCloseDateTo);
     if (filterStale) kept.set('staleOnly', 'true');
+    if (filterOverdue) kept.set('overdueOnly', 'true');
+    if (filterStage !== 'all') kept.set('stage', filterStage);
     if (boardSort !== 'close') kept.set('sort', boardSort);
     return appendFlexFilters(kept, flex);
-  }, [searchQuery, filterMyDeals, filterAssignee, filterValueMin, filterValueMax, filterCloseDateFrom, filterCloseDateTo, filterStale, boardSort, flex]);
+  }, [searchQuery, filterMyDeals, filterAssignee, filterValueMin, filterValueMax, filterCloseDateFrom, filterCloseDateTo, filterStale, filterOverdue, filterStage, boardSort, flex]);
 
   /** Open the board as a saved view has it: its own filters set, its tag and field conditions put in the address. */
   const openBoardView = (next: URLSearchParams) => {
@@ -338,8 +360,9 @@ export default function Pipeline() {
     setFilterCloseDateFrom(next.get('closeFrom') ?? '');
     setFilterCloseDateTo(next.get('closeTo') ?? '');
     setFilterStale(next.get('staleOnly') === 'true');
-    const sort = next.get('sort');
-    setBoardSort(sort === 'value' || sort === 'created' || sort === 'name' ? sort : 'close');
+    setFilterOverdue(next.get('overdueOnly') === 'true');
+    setFilterStage(next.get('stage') || 'all');
+    setBoardSort(sortIn(next));
     setSearchParams(writeFlexParams(searchParams, readFlexParams(next)), { replace: true });
   };
 
@@ -434,9 +457,10 @@ export default function Pipeline() {
     }
 
     if (filterStale) result = result.filter(d => d.isStale);
+    if (filterOverdue) result = result.filter(d => dealOutcome(d, stageList) === 'open' && (getDaysUntilClose(d.expectedCloseDateUtc, money.timeZone) ?? 0) < 0);
 
     return result;
-  }, [pipelineDeals, searchQuery, filterStage, contacts, stageList, filterMyDeals, currentUserId, filterAssignee, filterValueMin, filterValueMax, filterCloseDateFrom, filterCloseDateTo, filterStale]);
+  }, [pipelineDeals, searchQuery, filterStage, contacts, stageList, filterMyDeals, currentUserId, filterAssignee, filterValueMin, filterValueMax, filterCloseDateFrom, filterCloseDateTo, filterStale, filterOverdue, money.timeZone]);
 
   // The board's columns; picking a stage shows that one alone.
   const boardColumns = useMemo(() => {
@@ -833,7 +857,7 @@ export default function Pipeline() {
   const workspaceEmpty = !hasDeals && pipelines.length <= 1;
   const shownCount = view.layout === 'board' ? (board?.count ?? 0) : filteredDeals.length;
   const filtersActive = !!(searchQuery || filterStage !== 'all' || filterMyDeals || filterAssignee !== 'all' || filterValueMin
-    || filterValueMax || filterCloseDateFrom || filterCloseDateTo || filterStale);
+    || filterValueMax || filterCloseDateFrom || filterCloseDateTo || filterStale || filterOverdue);
   const stagePill = (deal: Deal) => {
     const name = dealStageName(deal);
     const outcome = dealOutcome(deal, stageList);
@@ -946,7 +970,12 @@ export default function Pipeline() {
       actionLabel: `Deals won, ${dealStats.won}. Activate to show the won deals.`,
     },
     dealStats.overdue > 0
-      ? { label: 'Overdue Deals', value: dealStats.overdue, icon: AlertCircle, tone: 'rose', hint: 'action needed' }
+      ? {
+        label: 'Overdue Deals', value: dealStats.overdue, icon: AlertCircle, tone: 'rose', hint: 'action needed',
+        onClick: () => setFilterOverdue((on) => !on),
+        pressed: filterOverdue,
+        actionLabel: `Overdue deals, ${dealStats.overdue}. Activate to show only the overdue deals.`,
+      }
       : { label: 'All on track!', value: dealStats.overdue, icon: CheckCircle2, tone: 'emerald', hint: 'none overdue' },
     ...(board && board.staleAfterDays > 0
       ? [{
@@ -1022,7 +1051,7 @@ export default function Pipeline() {
                     variant="outline" 
                     size="sm" 
                     className="shrink-0 border-red-300 text-red-700 hover:bg-red-100 hover:border-red-400"
-                    onClick={() => setFilterStage('all')}
+                    onClick={() => { setFilterStage('all'); setFilterOverdue(true); }}
                   >
                     Review Now
                   </Button>
@@ -1293,6 +1322,15 @@ export default function Pipeline() {
                       </button>
                     </span>
                   )}
+                  {filterOverdue && (
+                    <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-50 text-red-700 text-xs font-medium border border-red-200">
+                      <AlertCircle className="w-3 h-3" />
+                      Overdue
+                      <button type="button" onClick={() => setFilterOverdue(false)} aria-label="Remove overdue filter" className="-my-1 -mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-red-100 hover:text-red-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400">
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )}
                   {(filterCloseDateFrom || filterCloseDateTo) && (
                     <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-cyan-50 text-cyan-700 text-xs font-medium border border-cyan-200">
                       <Calendar className="w-3 h-3" />
@@ -1392,6 +1430,7 @@ export default function Pipeline() {
               onClick={() => {
                 setSearchQuery(''); setFilterStage('all'); setFilterMyDeals(false); setFilterAssignee('all');
                 setFilterValueMin(''); setFilterValueMax(''); setFilterCloseDateFrom(''); setFilterCloseDateTo(''); setFilterStale(false);
+                setFilterOverdue(false);
               }}
               className="shrink-0 h-11 px-6 rounded-xl border-2 hover:bg-slate-50"
             >

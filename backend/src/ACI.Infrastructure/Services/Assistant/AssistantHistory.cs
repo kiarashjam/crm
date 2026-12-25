@@ -12,8 +12,6 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <inheritdoc cref="IAssistantHistory"/>
 public sealed class AssistantHistory : IAssistantHistory
 {
-    private const int MaxLetters = 100;
-
     /// <summary>What the history is told of. All but a task have a timeline too.</summary>
     private static readonly string[] WithHistory = [LookKinds.Lead, LookKinds.Deal, LookKinds.Contact, LookKinds.Company, LookKinds.Task];
 
@@ -56,16 +54,24 @@ public sealed class AssistantHistory : IAssistantHistory
         if (query.Direction != null) entries = entries.Where(a => a.Direction == query.Direction || (a.Direction == null && (a.Type == "email" || a.Type == "call")));
         // A customer's answer is kept under the colleague they answered: that is whose answers it is, not what the colleague did.
         if (who != null) entries = entries.Where(a => a.UserId == who && (query.Direction == ActivityFacts.Inbound || a.Type != "email" || a.Direction != ActivityFacts.Inbound));
-        if (!string.IsNullOrWhiteSpace(query.Words))
+        if (query.Words?.Any(w => !string.IsNullOrWhiteSpace(w)) == true && types.Any(t => LookKinds.OfActivity(t) == null)) return DomainErrors.AssistantFind.Invalid("The updates that the app writes itself (system) are not searched by words.");
+        var wordings = await EachAsync(query, [LookKinds.Note, LookKinds.Call, LookKinds.Email, LookKinds.Meeting], inNames: false, userId, organizationId, ct);
+        if (wordings.Count > 0)
         {
-            if (types.Any(t => LookKinds.OfActivity(t) == null)) return DomainErrors.AssistantFind.Invalid("The updates that the app writes itself (system) are not searched by words.");
-            foreach (var word in await _search.EachWordAsync(query.Words, [LookKinds.Note, LookKinds.Call, LookKinds.Email, LookKinds.Meeting], userId, organizationId, ct: ct))
-                entries = entries.Where(a => word.In.Contains(a.Id));
+            var fitting = wordings.SelectMany(words => words.Select(w => w.In).Aggregate((all, one) => all.Intersect(one).ToList())).Distinct().ToList();
+            entries = entries.Where(a => fitting.Contains(a.Id));
         }
-        return new LookListDto<LookHistoryDto>(await entries.CountAsync(ct), page, await entries.ReadAsync(_db, organizationId, skip, take, sales, null, ct))
-        {
-            DirectionNotKnown = query.Direction == null ? null : await entries.CountAsync(a => a.Direction == null, ct),
-        };
+        var notKnown = query.Direction == null ? null : (int?)await entries.CountAsync(a => a.Direction == null, ct);
+        if (query.PerPerson != true)
+            return new LookListDto<LookHistoryDto>(await entries.CountAsync(ct), page, await entries.ReadAsync(_db, organizationId, skip, take, sales, null, ct)) { DirectionNotKnown = notKnown };
+
+        // A lead and the contact it became are one person.
+        var each = await entries.Select(a => new { a.Id, a.OccurredAtUtc, a.CreatedAtUtc, Person = a.ContactId ?? a.Lead!.ConvertedToContactId ?? a.LeadId ?? a.Deal!.ContactId ?? a.DealId }).ToListAsync(ct);
+        var people = each.OrderByDescending(a => a.OccurredAtUtc).ThenByDescending(a => a.CreatedAtUtc).ThenBy(a => a.Id).GroupBy(a => a.Person ?? a.Id).Select(p => (Newest: p.First().Id, Entries: p.Count())).ToList();
+        var shown = people.Skip(skip).Take(take).ToList();
+        var newest = shown.Select(p => p.Newest).ToList();
+        var items = await entries.Where(a => newest.Contains(a.Id)).ReadAsync(_db, organizationId, 0, take, sales, null, ct);
+        return new LookListDto<LookHistoryDto>(people.Count, page, items.Zip(shown, (item, person) => item with { Entries = person.Entries }).ToList()) { DirectionNotKnown = notKnown, Entries = each.Count };
     }
 
     public async Task<Result<LookListDto<LookChangeDto>>> ChangesAsync(LookChangesQuery query, Guid userId, Guid organizationId, CancellationToken ct = default)
@@ -92,18 +98,46 @@ public sealed class AssistantHistory : IAssistantHistory
             lines = lines.Where(e => e.EntityType == record.Kind && e.EntityId == record.Id);
             if (!await lines.AnyAsync(ct) && await UnknownRecordAsync(record, kinds, userId, organizationId, ct) is { } noRecord) return noRecord;
         }
-        // Whoever asks about a name means the record, whatever it is called by now, and one that is gone is known by its name alone.
-        if (!string.IsNullOrWhiteSpace(query.Words))
-            foreach (var word in await _search.EachWordAsync(query.Words, kinds, userId, organizationId, inNames: true, ct))
-                lines = lines.Where(e => (e.EntityId != null && word.In.Contains(e.EntityId.Value)) || e.EntityLabel!.Contains(word.Word) || e.Summary.Contains(word.Word) || e.ActorName!.Contains(word.Word));
         if (who != null) lines = lines.Where(e => e.ActorUserId == who);
         if (from != null) lines = lines.Where(e => e.CreatedAtUtc >= from);
         if (to != null) lines = lines.Where(e => e.CreatedAtUtc < to);
-        var rows = await lines.OrderByDescending(e => e.CreatedAtUtc).ThenBy(e => e.Id).Skip(skip).Take(take).ToListAsync(ct);
-        return new LookListDto<LookChangeDto>(await lines.CountAsync(ct), page, rows.Select(e => new LookChangeDto(
-            LookText.Utc(e.CreatedAtUtc), e.ActorName, e.Action, e.EntityType, e.EntityId, e.EntityLabel, e.Summary,
-            // What somebody outside typed as a lead's message is on the lead, marked as theirs.
-            AuditChanges.Read(e.Changes).Where(c => c.Field != "description").ToList())).ToList());
+        // Whoever asks about a name means the record, whatever it is called by now, and one that is gone is known by its name alone.
+        var wordings = await EachAsync(query, kinds, inNames: true, userId, organizationId, ct);
+        if (wordings.Count > 0)
+        {
+            var fitting = new HashSet<Guid>();
+            foreach (var words in wordings)
+                fitting.UnionWith(await words.Aggregate(lines, (those, word) => those.Where(e => (e.EntityId != null && word.In.Contains(e.EntityId.Value)) || e.EntityLabel!.Contains(word.Word) || e.Summary.Contains(word.Word) || e.ActorName!.Contains(word.Word)))
+                    .Select(e => e.Id).ToListAsync(ct));
+            var ids = fitting.ToList();
+            lines = lines.Where(e => ids.Contains(e.Id));
+        }
+
+        var saves = lines.GroupBy(e => new { e.EntityId, e.EntityType, e.ActorUserId, e.CreatedAtUtc.Date, e.CreatedAtUtc.Hour, e.CreatedAtUtc.Minute }).Select(g => new { g.Key, Last = g.Max(e => e.CreatedAtUtc) });
+        var shown = await saves.OrderByDescending(s => s.Last).ThenBy(s => s.Key.EntityId).ThenBy(s => s.Key.ActorUserId).Skip(skip).Take(take).ToListAsync(ct);
+        var total = await saves.CountAsync(ct);
+        if (shown.Count == 0) return new LookListDto<LookChangeDto>(total, page, []);
+
+        var (oldest, latest, records) = (shown.Min(s => s.Last).AddMinutes(-1), shown.Max(s => s.Last), shown.Select(s => s.Key.EntityId).Distinct().ToList());
+        var rows = (await lines.Where(e => e.CreatedAtUtc > oldest && e.CreatedAtUtc <= latest && records.Contains(e.EntityId)).ToListAsync(ct))
+            .ToLookup(e => new { e.EntityId, e.EntityType, e.ActorUserId, e.CreatedAtUtc.Date, e.CreatedAtUtc.Hour, e.CreatedAtUtc.Minute });
+        return new LookListDto<LookChangeDto>(total, page, shown.Select(s =>
+        {
+            var saved = rows[s.Key].OrderBy(e => e.CreatedAtUtc).ThenBy(e => e.Id).ToList();
+            var (first, last) = (saved[0], saved[^1]);
+            return new LookChangeDto(LookText.Utc(s.Last), last.ActorName, first.Action, last.EntityType, last.EntityId, last.EntityLabel, string.Join("; ", saved.Select(e => e.Summary).Distinct()),
+                // What somebody outside typed as a lead's message is on the lead, marked as theirs.
+                saved.SelectMany(e => AuditChanges.Read(e.Changes)).Where(c => c.Field != "description").Distinct().ToList());
+        }).ToList());
+    }
+
+    /// <summary>Of each wording the words that say something, with what has them.</summary>
+    private async Task<List<IReadOnlyList<LookWordDto>>> EachAsync(LookChangesQuery query, IReadOnlyList<string> kinds, bool inNames, Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        var wordings = new List<IReadOnlyList<LookWordDto>>();
+        foreach (var wording in query.Words ?? [])
+            if (await _search.EachWordAsync(wording, kinds, userId, organizationId, inNames, ct) is { Count: > 0 } words) wordings.Add(words);
+        return wordings;
     }
 
     private sealed record Asked(Guid? Who, DateTime? From, DateTime? To, int Skip, int Take, int Page);
@@ -118,7 +152,8 @@ public sealed class AssistantHistory : IAssistantHistory
             who = query.Who == "me" ? userId : Guid.TryParse(query.Who, out var id) && people.Any(p => p.Id == id) ? id : null;
             if (who == null) return DomainErrors.AssistantFind.UnknownChoice("colleague", query.Who, people.Select(p => p.Name));
         }
-        if (query.Words?.Length > MaxLetters) return DomainErrors.AssistantFind.Invalid($"Say in at most {MaxLetters} letters what to look for.");
+        if (query.Words?.Count > LookWords.MaxWordings || query.Words?.Any(w => w.Length > LookWords.MaxLetters) == true)
+            return DomainErrors.AssistantFind.Invalid($"Say it in at most {LookWords.MaxWordings} ways, each of at most {LookWords.MaxLetters} letters.");
         var zone = await _workspace.ZoneAsync(organizationId, ct);
         if (!TryMoment(query.From, zone, 0, out var from) || !TryMoment(query.To, zone, 1, out var to))
             return DomainErrors.AssistantFind.Invalid("A day is written 2026-11-02, and a moment with its zone: 2026-11-02T14:00:00Z.");

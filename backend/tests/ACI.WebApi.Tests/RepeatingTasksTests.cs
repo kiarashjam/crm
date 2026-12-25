@@ -41,6 +41,22 @@ public class RepeatingTasksTests
     }
 
     [Fact]
+    public async Task WhenSummerTimeBeginsItStaysOnItsDay()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var (client, userId) = await SignInAsync(factory, "kia@example.ch");
+        client.In(await CreateAsync(factory, userId, "The club"));
+
+        // The last minute of a Friday in Zurich, two days before the clocks go forward.
+        var task = await Json(await client.PostAsync("/api/tasks", Body(new { title = "Weekly report", dueDateUtc = new DateTime(2027, 3, 26, 22, 59, 0, DateTimeKind.Utc), recurrence = "weekly" })), "create");
+        var id = task.GetProperty("id").GetGuid();
+        await Json(await SetStatusAsync(client, id, "completed"), "complete");
+
+        (await factory.Services.Read(db => db.TaskItems.Where(t => t.Title == "Weekly report" && t.Id != id).ToList())).Should().ContainSingle()
+            .Which.DueDateUtc.Should().Be(new DateTime(2027, 4, 2, 21, 59, 0, DateTimeKind.Utc), "in UTC it was seven times 24 hours, which is a Saturday here");
+    }
+
+    [Fact]
     public async Task TheNextOneIsRemindedAsFarAheadAsThisOne()
     {
         using var factory = new CustomWebApplicationFactory();

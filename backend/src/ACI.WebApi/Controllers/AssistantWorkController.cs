@@ -41,6 +41,11 @@ public class AssistantWorkController : ControllerBase
     public async Task<ActionResult<object>> Work([FromBody] AssistantToDoQuery query, CancellationToken ct) =>
         (await _work.ToDoAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, query, ct)).ToActionResult();
 
+    /// <summary>The companies that match, a page at a time, each with whom the team knows there and the deals with it.</summary>
+    [HttpPost("look/companies")]
+    public async Task<ActionResult<AssistantWorkList<AssistantCompanyRow>>> Companies([FromBody] AssistantCompanyQuery query, CancellationToken ct) =>
+        (await _work.CompaniesAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, query, ct)).ToActionResult();
+
     /// <summary>What a change would lead to, before it is made: the status it brings, the workspace's rules it starts, who is told. Nothing is saved.</summary>
     [HttpPost("look/effects")]
     public async Task<ActionResult<AssistantEffectsAnswer>> Effects([FromBody] AssistantEffectsQuery query, [FromServices] IOptions<JsonOptions> json, CancellationToken ct) =>

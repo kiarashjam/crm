@@ -40,6 +40,12 @@ public sealed record DealBoardQuery
     /// <summary>Only open deals that have gone stale.</summary>
     public bool StaleOnly { get; init; }
 
+    /// <summary>Only open deals whose expected close date has passed.</summary>
+    public bool OverdueOnly { get; init; }
+
+    /// <summary>Whether won and lost deals are left out, wherever they are on the board.</summary>
+    public bool OpenOnly => StaleOnly || OverdueOnly;
+
     /// <summary>"close" (soonest expected close first, the default), "value" (largest first), "created" (newest first) or "name".</summary>
     public string? Sort { get; init; }
 
@@ -60,7 +66,7 @@ public sealed record DealBoardQuery
     /// <summary>Whether anything here narrows the deals shown.</summary>
     public bool Narrows =>
         !string.IsNullOrWhiteSpace(Search) || AssigneeId != null || Unassigned || Mine || MinAmount != null || MaxAmount != null
-        || CloseFrom != null || CloseTo != null || StaleOnly || Flex().Filters;
+        || CloseFrom != null || CloseTo != null || OpenOnly || Flex().Filters;
 }
 
 /// <summary>A pipeline as the board draws it: its columns with their first cards, and the figures above them.</summary>

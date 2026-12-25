@@ -131,6 +131,20 @@ public class CalendarTests
     }
 
     [Fact]
+    public async Task TheDayToGetInTouchAgainIsNoMeeting()
+    {
+        using var team = await TeamAsync();
+        var day = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(3));
+        await LeadAsync(team.Anna, "Jean Dupont", new { outreachStatus = "contacted", contactOutcome = "follow_up", meetingDate = day.ToString("yyyy-MM-dd") });
+        await LeadAsync(team.Anna, "Nora Novak", new { outreachStatus = "contacted", contactOutcome = "meeting_scheduled", meetingDate = day.ToString("yyyy-MM-dd") });
+
+        var entries = (await Ok(await CalendarAsync(team.Anna, DateTime.UtcNow.Date, DateTime.UtcNow.Date.AddDays(10)), "my calendar")).GetProperty("entries").EnumerateArray().ToList();
+
+        entries.Select(e => (e.GetProperty("kind").GetString(), e.GetProperty("title").GetString())).Should().BeEquivalentTo([("lead_follow_up", "Follow up with Jean Dupont"), ("lead_meeting", "Meeting with Nora Novak")]);
+        entries.Single(e => e.GetProperty("kind").GetString() == "lead_follow_up").GetProperty("day").GetString().Should().Be(day.ToString("yyyy-MM-dd"));
+    }
+
+    [Fact]
     public async Task AMeetingTheLeadDidNotComeToSaysSo()
     {
         using var team = await TeamAsync();

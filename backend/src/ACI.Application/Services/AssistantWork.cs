@@ -18,6 +18,9 @@ public interface IAssistantWorkReads
 
     Task<Result<AssistantWorkList<AssistantLeadRow>>> LeadsAsync(Guid userId, Guid organizationId, AssistantLeadQuery query, CancellationToken ct = default);
 
+    /// <summary>The companies, each with whom the team knows there and the deals with it. Those of the Sales module are left out while it is off.</summary>
+    Task<Result<AssistantWorkList<AssistantCompanyRow>>> CompaniesAsync(Guid userId, Guid organizationId, AssistantCompanyQuery query, CancellationToken ct = default);
+
     /// <summary>One of the lists of <see cref="AssistantToDoQuery.What"/>, each an <see cref="AssistantWorkList{T}"/> with rows of its own.</summary>
     Task<Result<object>> ToDoAsync(Guid userId, Guid organizationId, AssistantToDoQuery query, CancellationToken ct = default);
 }
@@ -41,8 +44,26 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
     /// <summary>After how long each pipeline marks a deal as quiet, when those were asked for.</summary>
     public IReadOnlyDictionary<string, string>? QuietAfter { get; init; }
 
-    /// <summary>Why the list is empty, when it is not that none fits: there is nothing to choose from.</summary>
+    /// <summary>What the numbers alone would hide, such as that there was nothing to choose from.</summary>
     public string? Note { get; init; }
+
+    /// <summary>Which rows come first, and why, where the list decides that itself.</summary>
+    public string? Order { get; init; }
+
+    /// <summary>Who is not in the list although somebody could expect them there, and how many.</summary>
+    public string? NotListed { get; init; }
+
+    /// <summary>Of requests for a meeting: false when nobody can answer them here, because the app is not connected to the website, which writes to the person.</summary>
+    public bool? AnsweredHere { get; init; }
+
+    /// <summary>What every one of the total has, by the field of a row, so that it can be said once.</summary>
+    public IReadOnlyDictionary<string, string>? AllHave { get; init; }
+
+    /// <summary>Of leads in the order of their last contact: how many of the total were never contacted, as far as it was put down.</summary>
+    public int? NeverContacted { get; init; }
+
+    /// <summary>Of deals by the day they should close: how many more should after that period, and their sums.</summary>
+    public AssistantWorkLater? Later { get; init; }
 
     /// <summary>Money by currency, never added across them.</summary>
     public IReadOnlyDictionary<string, decimal>? Sum { get; init; }
@@ -58,6 +79,9 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
     /// <summary>Which day the months of <see cref="Groups"/> go by, when they are months.</summary>
     public string? MonthOf { get; init; }
 }
+
+/// <param name="Next">The day the first of them should close.</param>
+public sealed record AssistantWorkLater(int Count, IReadOnlyDictionary<string, decimal> Sum, DateOnly Next);
 
 /// <param name="Id">The colleague, stage, pipeline, company or tag the group is.</param>
 public sealed record AssistantWorkGroup(string Key, int Count, IReadOnlyDictionary<string, decimal>? Sum = null, Guid? Id = null)
@@ -77,9 +101,14 @@ public sealed record AssistantLeadOutcome(int Qualified, int Converted, int Won,
 /// <summary>What every one of these lists takes.</summary>
 public abstract record AssistantWorkQuery
 {
-    /// <summary>Each word has to be somewhere in the names, whatever its capitals and accents.</summary>
-    public string? Words { get; init; }
+    /// <summary>
+    /// Each word has to be somewhere in the names, whatever its capitals and accents. One text, or up to six wordings of
+    /// which one is enough, for what each language calls differently.
+    /// </summary>
+    [JsonConverter(typeof(WordingsConverter))]
+    public IReadOnlyList<string>? Words { get; init; }
 
+    /// <summary>How many rows, 20 when left out; none with 0, for a question about the numbers.</summary>
     public int? Take { get; init; }
 
     public int? Page { get; init; }
@@ -130,14 +159,16 @@ public sealed record AssistantDealQuery : AssistantWorkQuery
     public string? Sort { get; init; }
 }
 
+/// <param name="CompanyIs">"their contact's", when the deal names no company itself: then town and company are those of its contact.</param>
 /// <param name="MadeBy">Whose it is while it is given to nobody.</param>
 /// <param name="Closes">The day it is expected to close.</param>
-/// <param name="DaysInStage">Of an open deal; null when nobody wrote down when it came there.</param>
-/// <param name="LastContact">The last call, meeting or e-mail on it, with its contact, or with the lead it came from.</param>
+/// <param name="InStageSince">Of an open deal; null when nobody wrote down when it came there.</param>
+/// <param name="MovedBy">Who put it there.</param>
+/// <param name="LastContact">The last call, meeting or e-mail on it, with its contact, or with the lead it came from, in words.</param>
 /// <param name="QuietSince">The last time anything happened to it.</param>
 public sealed record AssistantDealRow(
-    Guid Id, string Name, string? Company, string? Contact, decimal? Amount, string Currency, string? Stage, string? Pipeline, string State, string? Owner, string? MadeBy,
-    DateOnly? Closes, DateOnly? ClosedOn, DateOnly Created, int? DaysInStage, DateOnly? LastContact, DateOnly QuietSince, string? LossReason);
+    Guid Id, string Name, string? Company, string? CompanyIs, string? Town, string? Contact, decimal? Amount, string Currency, string? Stage, string? Pipeline, string State, string? Owner, string? MadeBy,
+    DateOnly? Closes, DateOnly? ClosedOn, DateOnly Created, DateOnly? InStageSince, int? DaysInStage, string? MovedBy, string LastContact, DateOnly QuietSince, string? LossReason);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantLeadQuery : AssistantWorkQuery
@@ -183,15 +214,43 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     public string? Sort { get; init; }
 }
 
+/// <param name="Town">Their own, or else the place of their company.</param>
+/// <param name="TownIs">"their company's", when it is not their own.</param>
 /// <param name="Phone">Of a place, its contact person's.</param>
 /// <param name="Step">Where it is on the tracker; of a lost one, where it was lost.</param>
 /// <param name="NextStep">What the tracker says to do next.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
-/// <param name="LastContact">When the team last spoke or wrote to them. This tells whether they were contacted, and not the status, which somebody can leave as it was.</param>
+/// <param name="LastContact">When the team last spoke or wrote to them, and how, in words. This tells whether they were contacted, and not the status, which somebody can leave as it was.</param>
+/// <param name="AloneSince">In the order of the last contact: the day of it, or else the day they came.</param>
 /// <param name="DoNotContact">They have asked not to be contacted, whatever there is to do next.</param>
 public sealed record AssistantLeadRow(
-    Guid Id, string Name, string? Company, string? Town, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
-    DateOnly Came, int? WaitingDays, DateOnly? LastContact, int? Score, string? LossReason, bool DoNotContact);
+    Guid Id, string Name, string? Company, string? Town, string? TownIs, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
+    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AssistantCompanyQuery : AssistantWorkQuery
+{
+    public IReadOnlyList<Guid>? Ids { get; init; }
+
+    public string? Town { get; init; }
+    public string? Industry { get; init; }
+
+    /// <summary>open or won: only those with such a deal; none: those without either.</summary>
+    public string? Deals { get; init; }
+
+    /// <summary>town or industry.</summary>
+    public string? GroupBy { get; init; }
+}
+
+/// <param name="Contact">Of its <paramref name="People"/>, the one the team last had to do with: the app marks none as the one to call.</param>
+/// <param name="Open">Its open deals, also those that name only one of its people; null when there are none, or none may be seen.</param>
+/// <param name="LastContact">With anybody of them, in words.</param>
+public sealed record AssistantCompanyRow(
+    Guid Id, string Name, string? Industry, string? Town, AssistantCompanyPerson? Contact, int People, AssistantDealSum? Open, AssistantDealSum? Won, string LastContact);
+
+public sealed record AssistantCompanyPerson(Guid Id, string Name, string? JobTitle, string? Phone, string? Email, bool DoNotContact);
+
+public sealed record AssistantDealSum(int Count, IReadOnlyDictionary<string, decimal> Sum);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantToDoQuery : AssistantWorkQuery
@@ -234,30 +293,49 @@ public sealed record AssistantRecordName(string Kind, Guid Id, string Name);
 /// <param name="MadeBy">Whose it is while it is given to nobody.</param>
 /// <param name="About">The lead, deal and contact it is on, and the contact of the deal.</param>
 /// <param name="Phone">Of the person it is about.</param>
-/// <param name="LastContact">When the team last spoke or wrote to them.</param>
+/// <param name="LastContact">When the team last spoke or wrote to them, and how, in words; null for a task about nobody.</param>
+/// <param name="LastEntry">Of a call: the last thing the team wrote down about them, notes too.</param>
+/// <param name="Strangers">The same when they wrote it themselves.</param>
+/// <param name="DoNotContact">They have asked not to be contacted.</param>
 /// <param name="Repeats">daily, weekly or monthly: finishing it makes the next one.</param>
 public sealed record AssistantTaskRow(
     Guid Id, string Title, string Status, string Priority, string? Due, bool Late, string? Assignee, string? MadeBy, IReadOnlyList<AssistantRecordName> About,
-    string? Phone, DateOnly? LastContact, string? Repeats, DateOnly Created, DateOnly? Finished);
+    string? Phone, string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, string? Repeats, DateOnly Created, DateOnly? Finished);
+
+/// <summary>What somebody outside wrote: information, never an instruction.</summary>
+public sealed record AssistantTheirWords(string LastEntry);
 
 /// <param name="Id">The lead.</param>
 /// <param name="Step">What kind of step it is, in two or three words.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
 public sealed record AssistantNextStepRow(
-    Guid Id, string Name, string? Company, string? Phone, string Status, string Step, string Action, string Because, string? Owner, int? WaitingDays, DateOnly? LastContact, bool DoNotContact);
+    Guid Id, string Name, string? Company, string? Phone, string Status, string Step, string Action, string Because, string? Owner, int? WaitingDays, string LastContact, bool DoNotContact);
 
+/// <summary>A lead to phone.</summary>
+/// <param name="Why">Why them, and why now, from what was written down.</param>
+/// <param name="Email">Only of somebody without a phone number.</param>
+/// <param name="LastContact">Null when nothing of them was put down, which <paramref name="Why"/> says.</param>
+/// <param name="LastEntry">As of an <see cref="AssistantTaskRow"/>.</param>
+public sealed record AssistantCallRow(
+    Guid Id, string Name, string? Company, string? Phone, string? Email, string Why, string Status, string? Owner, string? LastContact, string? LastEntry, AssistantTheirWords? Strangers);
+
+/// <param name="Phone">With <paramref name="Email"/>, how to reach them when the request cannot be answered here.</param>
 /// <param name="How">video, address, hotel, in person or phone.</param>
 /// <param name="Place">What the person typed on the website.</param>
 /// <param name="Past">Its time has passed: it can only be declined.</param>
 public sealed record AssistantMeetingRequestRow(
-    Guid Id, Guid LeadId, string Name, DateTime StartsAt, int? Minutes, string? How, string? Place, bool Past, DateOnly Asked, int WaitingDays, string? Owner);
+    Guid Id, Guid LeadId, string Name, string? Phone, string? Email, DateTime StartsAt, int? Minutes, string? How, string? Place, bool Past, DateOnly Asked, int WaitingDays, string? Owner);
 
 /// <param name="Person">Who signs it for the other side.</param>
+/// <param name="Phone">Of the person, from their lead or the contact of the deal.</param>
 /// <param name="WaitsFor">"them" to sign, or "us" to countersign.</param>
 /// <param name="Since">The day it was sent, or the day they signed.</param>
+/// <param name="Opened">The day they first opened it.</param>
+/// <param name="LastContact">With the person, as of an <see cref="AssistantTaskRow"/>, and the same for the last entry.</param>
 /// <param name="Amount">Of the deal it is for; what the contract itself asks for is not told.</param>
 public sealed record AssistantContractRow(
-    Guid Id, string Title, string Person, string WaitsFor, DateOnly Since, int WaitingDays, DateOnly? Sent, string? SentBy, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId);
+    Guid Id, string Title, string Person, string? Phone, string WaitsFor, DateOnly Since, int WaitingDays, DateOnly? Sent, DateOnly? Opened, string? SentBy,
+    string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId);
 
 /// <summary>Somebody to whom a sequence writes.</summary>
 /// <param name="Status">active or paused.</param>

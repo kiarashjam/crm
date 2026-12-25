@@ -19,6 +19,7 @@ public sealed partial class AssistantWorkReads
         public string? Currency { get; init; }
         public Guid? CompanyId { get; init; }
         public string? Company { get; init; }
+        public string? CompanyIs { get; init; }
         public string? Town { get; init; }
         public string? Contact { get; init; }
         public Guid? OwnerId { get; init; }
@@ -58,6 +59,16 @@ public sealed partial class AssistantWorkReads
         var inPipelines = asked.Pick("pipeline", query.Pipeline, pipelines, p => p.Name, p => p.Id);
         var inStages = asked.Pick("stage", query.Stage, [.. stages.Select(s => (s.Id, s.Name)), (null, NoStage)], s => s.Name, s => s.Id);
         var aboutReasons = query.LossReason != null || groupBy == "loss_reason";
+        var visible = _db.Deals.AsNoTracking().VisibleTo(_db, userId, organizationId);
+        // Every currency and every reason there is: one that the other filters leave nobody with is not one that nobody knows.
+        string CurrencyOf(DealFacts d) => here.CurrencyOf(d.Currency);
+        var inCurrency = string.IsNullOrWhiteSpace(query.Currency) ? null
+            : asked.Pick("currency", query.Currency, (await visible.Select(d => d.Currency).Distinct().ToListAsync(ct)).Append(null).Select(here.CurrencyOf).Distinct().Order().ToList(), c => c);
+        var reasons = string.IsNullOrWhiteSpace(query.LossReason) ? null
+            : asked.PickTyped("reason", query.LossReason,
+                (await visible.Where(d => d.IsWon == false || (d.IsWon == null && d.DealStage != null && d.DealStage.IsLost)).Select(d => new DealFacts { ReasonText = d.ClosedReason, ReasonCategory = d.ClosedReasonCategory }).ToListAsync(ct))
+                    .SelectMany(d => new[] { d.Reason, d.ReasonText ?? "" }).Where(r => r != "").Append(NoReason).Distinct().ToList(),
+                NoReason, "No deal was lost here with a reason written down.");
         // A question about the past, about a stage that closes a deal, or about these very deals, is about the closed ones too.
         var aboutClosed = groupBy == "state" || query.Ids != null || (query.ClosedFrom ?? query.ClosedTo ?? query.CreatedFrom ?? query.CreatedTo) != null
             || stages.Any(s => (s.Won || s.Lost) && inStages?.Contains((s.Id, s.Name)) == true);
@@ -69,7 +80,7 @@ public sealed partial class AssistantWorkReads
         asked.InOrder("closedFrom", query.ClosedFrom, "closedTo", query.ClosedTo);
         asked.InOrder("createdFrom", query.CreatedFrom, "createdTo", query.CreatedTo);
 
-        var deals = _db.Deals.AsNoTracking().VisibleTo(_db, userId, organizationId);
+        var deals = visible;
         if (asked.Ids(query.Ids) is { } ids) deals = deals.Where(d => ids.Contains(d.Id));
         // One rule for everybody, as for one's own on the board: also what somebody made and gave to nobody.
         var owner = MatchKeys.Fold(query.Owner);
@@ -79,13 +90,12 @@ public sealed partial class AssistantWorkReads
         {
             var companies = (await _db.Companies.AsNoTracking().OrderBy(c => c.Name).Select(c => new { c.Id, c.Name }).ToListAsync(ct)).Select(c => (Id: (Guid?)c.Id, c.Name));
             var named = asked.Pick<(Guid? Id, string Name)>("company", query.Company, [.. companies, (null, NoCompany)], c => c.Name, c => c.Id)!.Select(c => c.Id).ToList();
-            deals = deals.Where(d => named.Contains(d.CompanyId));
+            deals = deals.Where(d => named.Contains(d.CompanyId ?? d.Contact!.CompanyId));
         }
         if (query.AmountFrom is decimal least) deals = deals.Where(d => d.Amount >= least);
         if (query.AmountTo is decimal most) deals = deals.Where(d => d.Amount <= most);
         // The day a deal should close is kept as that day's UTC midnight; what happened has a moment.
         if (query.ClosesFrom is DateOnly closesFrom) { var from = closesFrom.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc); deals = deals.Where(d => d.ExpectedCloseDateUtc >= from); }
-        if (query.ClosesTo is DateOnly closesTo) { var end = closesTo.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc); deals = deals.Where(d => d.ExpectedCloseDateUtc < end); }
         if (query.ClosedFrom is DateOnly closedFrom) { var from = here.Start(closedFrom); deals = deals.Where(d => d.ClosedAtUtc >= from); }
         if (query.ClosedTo is DateOnly closedTo) { var end = here.Start(closedTo.AddDays(1)); deals = deals.Where(d => d.ClosedAtUtc < end); }
         if (query.CreatedFrom is DateOnly createdFrom) { var from = here.Start(createdFrom); deals = deals.Where(d => d.CreatedAtUtc >= from); }
@@ -99,9 +109,11 @@ public sealed partial class AssistantWorkReads
             Name = d.Name,
             Amount = d.Amount,
             Currency = d.Currency,
-            CompanyId = d.CompanyId,
-            Company = d.Company != null ? d.Company.Name : null,
-            Town = d.Company != null ? d.Company.Location : null,
+            // A deal that names no company is with that of its contact.
+            CompanyId = d.CompanyId ?? (d.Contact != null ? d.Contact.CompanyId : null),
+            Company = d.Company != null ? d.Company.Name : d.Contact != null && d.Contact.Company != null ? d.Contact.Company.Name : null,
+            CompanyIs = d.CompanyId == null && d.Contact != null && d.Contact.CompanyId != null ? "their contact's" : null,
+            Town = d.Company != null ? d.Company.Location : d.Contact != null && d.Contact.Company != null ? d.Contact.Company.Location : null,
             Contact = d.Contact != null ? d.Contact.Name : null,
             OwnerId = d.AssigneeId,
             Owner = d.Assignee != null ? d.Assignee.Name : null,
@@ -118,24 +130,31 @@ public sealed partial class AssistantWorkReads
             ReasonCategory = d.ClosedReasonCategory,
         }).ToListAsync(ct);
         foreach (var row in rows) PutOnBoard(row, pipelines, stages);
-        string CurrencyOf(DealFacts d) => string.IsNullOrWhiteSpace(d.Currency) ? here.Currency : d.Currency.Trim().ToUpperInvariant();
-        var inCurrency = asked.Pick("currency", query.Currency, rows.Select(CurrencyOf).Distinct().Order().ToList(), c => c);
 
-        var found = rows.Where(d => (state == "all" || d.State == state)
+        var fitting = rows.Where(d => (state == "all" || d.State == state)
             && (inCurrency == null || inCurrency.Contains(CurrencyOf(d)))
             && (inPipelines == null || inPipelines.Any(p => p.Id == d.PipelineId))
-            && (inStages == null || inStages.Contains((d.StageId, d.Stage ?? NoStage)))).ToList();
-        var reasons = asked.PickTyped("reason", query.LossReason, found.SelectMany(d => new[] { d.Reason, d.ReasonText ?? "" }).Where(r => r != "").Distinct().ToList(), NoReason, "No deal was lost here with a reason written down.");
-        if (asked.Refusal is { } unknown) return unknown;
-        if (reasons != null) found = found.Where(d => reasons.Contains(MatchKeys.Fold(d.Reason)) || reasons.Contains(MatchKeys.Fold(d.ReasonText))).ToList();
+            && (inStages == null || inStages.Contains((d.StageId, d.Stage ?? NoStage)))
+            && (reasons == null || reasons.Contains(MatchKeys.Fold(d.Reason)) || reasons.Contains(MatchKeys.Fold(d.ReasonText)))).ToList();
 
         // When each was last touched is only needed for a list, and to say which of them are quiet.
         var pace = query.Take == null && groupBy != null && query.Quiet == null ? [] : await deals.PaceOf(_db, userId, organizationId).ToDictionaryAsync(p => p.DealId, ct);
-        if (query.Quiet is bool quiet) found = found.Where(d => StaleDeals.IsStale(d.IsWon == null, pace[d.Id].IdleSinceUtc, DaysOf(d.PipelineId), here.Now) == quiet).ToList();
-        found = found.Where(d => asked.Words.AreIn(d.Name, d.Company, d.Town, d.Contact, d.Owner)).ToList();
+        if (query.Quiet is bool quiet) fitting = fitting.Where(d => StaleDeals.IsStale(d.IsWon == null, pace[d.Id].IdleSinceUtc, DaysOf(d.PipelineId), here.Now) == quiet).ToList();
         int DaysOf(Guid? pipeline) => StaleDeals.DaysFor(pipelines.FirstOrDefault(p => p.Id == pipeline)?.QuietDays, here.QuietDays);
 
         DateOnly? ClosesOn(DealFacts d) => d.ExpectedCloseDateUtc is DateTime day ? DateOnly.FromDateTime(day) : null;
+        bool HasWords(DealFacts d) => asked.Words.AreIn(d.Name, d.Company, d.Town, d.Contact, d.Owner);
+        var found = fitting.Where(d => (query.ClosesTo == null || ClosesOn(d) <= query.ClosesTo) && HasWords(d)).ToList();
+        asked.Say(asked.Words.Left(found.Count));
+        if (found.Count == 0)
+        {
+            if (inCurrency != null || reasons is { Count: > 0 }) asked.Say($"There are deals {(reasons is { Count: > 0 } ? "that were lost for this reason" : "in this currency")}, but none that the other filters leave.");
+            if (!await _db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).AnyAsync(DealVisibility.SeesAllDeals, ct))
+                asked.Say("A deal that a colleague marked as private is never shown or counted here.");
+        }
+        // Whoever asks about a month in which nothing closes wants to know when something does.
+        var later = query.ClosesTo == null || state != "open" ? [] : fitting.Where(d => ClosesOn(d) > query.ClosesTo && HasWords(d)).ToList();
+
         DateOnly? ClosedOn(DealFacts d) => d.IsWon != null && d.ClosedAtUtc is DateTime at ? here.DayOf(at) : null;
         // Two pipelines can each have a stage of the same name.
         string StageOf(DealFacts d) => d.Stage == null ? NoStage : stages.Count(s => DealStageMoves.SameName(s.Name, d.Stage)) > 1 ? $"{d.Stage} ({d.Pipeline})" : d.Stage;
@@ -143,7 +162,9 @@ public sealed partial class AssistantWorkReads
 
         var answer = new AssistantWorkList<AssistantDealRow>(found.Count, asked.Page, null)
         {
-            State = state, Sum = Money(found), WithoutAmount = found.Count(d => d.Amount == null), GivenToNobody = found.Count(d => d.OwnerId == null), Note = LookText.Join(" ", asked.Note, asked.Words.Left(found.Count)),
+            State = state, Sum = Money(found), WithoutAmount = found.Count(d => d.Amount == null), GivenToNobody = found.Count(d => d.OwnerId == null), Note = asked.Note,
+            Later = later.Count == 0 ? null : new(later.Count, Money(later), later.Min(d => ClosesOn(d)!.Value)),
+            AllHave = AllHave(found, ("state", d => d.State), ("stage", d => d.Stage), ("pipeline", d => d.Pipeline), ("owner", d => d.Owner ?? "nobody")),
             QuietAfter = query.Quiet == null ? null : pipelines.DefaultIfEmpty(new(default, "All deals", null)).DistinctBy(p => p.Name).ToDictionary(p => p.Name, p => DaysOf(p.Id) is > 0 and var days ? $"{days} days" : "never"),
         };
         if (groupBy != null)
@@ -162,6 +183,7 @@ public sealed partial class AssistantWorkReads
             answer = answer with { Groups = groups, MoreGroups = more, MonthOf = groupBy == "month" ? monthOf : null };
             if (query.Take == null) return answer;
         }
+        if (asked.Take == 0) return answer;
 
         var currencies = answer.Sum!.Keys.ToList();
         var page = PageOf(asked, (sort switch
@@ -176,16 +198,21 @@ public sealed partial class AssistantWorkReads
             _ => found.OrderBy(d => d.ExpectedCloseDateUtc ?? DateTime.MaxValue),
         }).ThenBy(d => d.Id));
 
-        var spoken = await LastTalks.OfDealsAsync(_db, page.Select(d => d.Id).ToList(), userId, organizationId, ct);
+        var listed = page.Select(d => d.Id).ToList();
+        var spoken = await LastTalks.OfDealsAsync(_db, listed, userId, organizationId, here.Zone, ct);
+        var moves = (await _db.DealStageChanges.AsNoTracking().Where(c => listed.Contains(c.DealId)).Select(c => new { c.DealId, c.ChangedAtUtc, Who = c.ChangedByUser.Name }).ToListAsync(ct)).ToLookup(c => (c.DealId, c.ChangedAtUtc), c => c.Who);
         return answer with
         {
-            Items = page.Select(d => new AssistantDealRow(
-                d.Id, d.Name, d.Company, d.Contact, d.Amount, CurrencyOf(d), d.Stage, d.Pipeline, d.State, d.Owner, d.OwnerId == null ? d.Maker : null,
-                ClosesOn(d), ClosedOn(d), here.DayOf(d.CreatedAtUtc),
-                d.IsWon == null && pace[d.Id].StageEnteredAtUtc is DateTime entered ? (int)(here.Now - entered).TotalDays : null,
-                spoken.TryGetValue(d.Id, out var at) ? here.DayOf(at) : null,
-                here.DayOf(pace[d.Id].IdleSinceUtc),
-                d.IsWon == false && d.Reason != NoReason ? d.ReasonText?.Trim() is { Length: > 0 } text ? text : d.Reason : null)).ToList(),
+            Items = page.Select(d =>
+            {
+                var entered = d.IsWon == null ? pace[d.Id].StageEnteredAtUtc : null;
+                return new AssistantDealRow(
+                    d.Id, d.Name, d.Company, d.CompanyIs, d.Town, d.Contact, d.Amount, CurrencyOf(d), d.Stage, d.Pipeline, d.State, d.Owner, d.OwnerId == null ? d.Maker : null,
+                    ClosesOn(d), ClosedOn(d), here.DayOf(d.CreatedAtUtc),
+                    entered is DateTime since ? here.DayOf(since) : null, entered is DateTime at ? (int)(here.Now - at).TotalDays : null, entered is DateTime moved ? moves[(d.Id, moved)].FirstOrDefault() : null,
+                    spoken[d.Id].In(here.Zone), here.DayOf(pace[d.Id].IdleSinceUtc),
+                    d.IsWon == false && d.Reason != NoReason ? d.ReasonText?.Trim() is { Length: > 0 } text ? text : d.Reason : null);
+            }).ToList(),
         };
     }
 

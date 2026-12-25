@@ -18,6 +18,7 @@ public sealed partial class AssistantWorkReads
         public Guid Id { get; init; }
         public string Name { get; init; } = "";
         public string? Company { get; init; }
+        public string? CompanyTown { get; init; }
         public string? Town { get; set; }
         public string? ContactPerson { get; init; }
         public string? Email { get; init; }
@@ -39,6 +40,9 @@ public sealed partial class AssistantWorkReads
         public string? Reason { get; set; }
         public LeadNextStep.Step? Next { get; set; }
 
+        /// <summary>Said beside a town that is not their own.</summary>
+        public string? TownIs { get; set; }
+
         /// <summary>Whether the tracker says that somebody tried to reach them, whatever came of it.</summary>
         public bool Tried => LeadPhases.Answer(PipelineState, "outreachStatus") is { Length: > 0 };
     }
@@ -48,6 +52,7 @@ public sealed partial class AssistantWorkReads
         Id = l.Id,
         Name = l.Name,
         Company = l.Company != null ? l.Company.Name : null,
+        CompanyTown = l.Company != null ? l.Company.Location : null,
         Town = l.City,
         ContactPerson = l.ContactPersonName,
         // A restaurant is reached through whoever runs it, as the app's own e-mails to it are.
@@ -92,9 +97,12 @@ public sealed partial class AssistantWorkReads
         var sources = query.Sources is not { Count: > 0 } ? null : asked.PickAll("source", query.Sources,
             (await _db.LeadSources.AsNoTracking().Where(s => s.OrganizationId == organizationId).OrderBy(s => s.DisplayOrder).Select(s => s.Name).ToListAsync(ct))
                 .Union(await all.Where(l => l.Source != null).Select(l => l.Source!).Distinct().ToListAsync(ct)).Append(NoSource).ToList());
-        var towns = string.IsNullOrWhiteSpace(query.Town) ? null : asked.PickTyped("town", query.Town,
-            [.. await all.Where(l => l.City != null && l.City != "").Select(l => l.City!).Distinct().OrderBy(c => c).ToListAsync(ct), NoTown],
-            NoTown, "No lead has a town written down, so nobody can say who comes from there.");
+        // Every reason that a lead was lost for: one that is not among those left is not one that nobody knows.
+        var reasons = query.LossReason == null ? null : asked.PickTyped("reason", query.LossReason,
+            (await JudgedAsync(all.Where(l => !l.IsConverted), here, ct)).Where(l => l.State == "lost").Select(l => l.Reason ?? NoReason).Distinct().ToList(), NoReason, "No lead was lost here with a reason written down.");
+        // Few leads have a town of their own. The others are where their company is, and of the rest nobody can say.
+        var towns = Blank(query.Town) == null ? null : asked.PickTown(query.Town,
+            (await all.Select(l => new { l.City, Company = l.Company != null ? l.Company.Location : null }).Distinct().ToListAsync(ct)).Select(l => Blank(l.City) ?? Blank(l.Company)), "lead, and no lead's company,");
 
         var leads = all;
         if (asked.Ids(query.Ids) is { } ids) leads = leads.Where(l => ids.Contains(l.Id));
@@ -111,7 +119,7 @@ public sealed partial class AssistantWorkReads
         else if (state == "lost") leads = leads.Where(l => !l.IsConverted);
         if (query.From is DateOnly from) { var start = here.Start(from); leads = leads.Where(l => l.CreatedAtUtc >= start); }
         if (query.To is DateOnly to) { var end = here.Start(to.AddDays(1)); leads = leads.Where(l => l.CreatedAtUtc < end); }
-        if (query.QuietSince is DateOnly quietSince) { var start = here.Start(quietSince); leads = leads.Where(l => l.CreatedAtUtc < start && (l.LastContactedAt == null || l.LastContactedAt < start)); }
+        if (query.QuietSince is DateOnly since) { var start = here.Start(since); leads = leads.Where(l => l.CreatedAtUtc < start); }
         if (query.WaitingOnly == true) leads = leads.Where(l => !l.IsConverted && l.FirstResponseAtUtc == null && l.FirstResponseDueAtUtc != null);
         if (query.NotCalled == true) leads = NotCalled(leads);
 
@@ -131,21 +139,34 @@ public sealed partial class AssistantWorkReads
             && (steps?.Contains(MatchKeys.Fold(l.Step ?? NoStep)) ?? true)
             && (statuses?.Contains(MatchKeys.Fold(l.Status)) ?? true)
             && (sources?.Contains(MatchKeys.Fold(l.Source ?? NoSource)) ?? true)).ToList();
+        // Whom nobody spoke to is told by what was put down, so where the question is about that, all of them are read.
+        var spoken = query.QuietSince == null && sort != "last_contact" ? null : await LastTalks.OfLeadsAsync(_db, fitting.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
+        if (query.QuietSince is DateOnly quietSince) { var start = here.Start(quietSince); fitting = fitting.Where(l => !(spoken![l.Id].At >= start)).ToList(); }
+        DateTime AloneSince(LeadFacts l) => spoken![l.Id].At ?? l.CreatedAtUtc;
+
         bool InState(LeadFacts l) => state == "all" || l.State == state;
         bool InTown(LeadFacts l) => towns?.Contains(MatchKeys.Fold(l.Town ?? NoTown)) ?? true;
-        bool HasWords(LeadFacts l) => asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson, l.Owner);
-        var found = fitting.Where(l => InState(l) && InTown(l)).ToList();
-        var reasons = asked.PickTyped("reason", query.LossReason, found.Select(l => l.Reason ?? NoReason).Distinct().ToList(), NoReason, "No lead was lost here with a reason written down.");
-        if (asked.Refusal is { } unknown) return unknown;
-        if (reasons != null) found = found.Where(l => reasons.Contains(MatchKeys.Fold(l.Reason ?? NoReason))).ToList();
-        found = found.Where(HasWords).ToList();
-        var note = LookText.Join(" ", asked.Note, asked.Words.Left(found.Count));
-        if (towns is { Count: 0 }) note += $" Without \"town\", {fitting.Count(l => InState(l) && HasWords(l))} fit.";
+        // Not whose it is: "Lambert" is not everybody who was given to Sam Lambert.
+        bool HasWords(LeadFacts l) => asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson);
+        bool HasReason(LeadFacts l) => reasons?.Contains(MatchKeys.Fold(l.Reason ?? NoReason)) ?? true;
+        var inTown = fitting.Where(l => InState(l) && HasReason(l) && InTown(l)).ToList();
+        var found = inTown.Where(HasWords).ToList();
+        var nowhere = towns == null || towns.Contains(MatchKeys.Fold(NoTown)) ? [] : fitting.Where(l => InState(l) && HasReason(l) && l.Town == null && HasWords(l)).ToList();
+        // With a name to go by, those of whom nobody can say it are worth looking through.
+        var anyTown = found.Count == 0 && asked.Words.Any && nowhere.Count > 0;
+        if (anyTown) asked.Say($"None with this name is known to be from there. Listed {(nowhere.Count == 1 ? "is one" : $"are {nowhere.Count}")} of whom nobody wrote down the town or the company's: {(nowhere.Count == 1 ? "it may be the one" : "any of them may be")}.");
+        else if (nowhere.Count > 0) asked.Say($"Not in this list: {nowhere.Count} more of whom nobody wrote down the town or the company's.");
+        if (towns is { Count: > 0 } && found.Count == 0 && asked.Words.Any) asked.Say($"{(inTown.Count == 1 ? "1 lead is" : $"{inTown.Count} leads are")} from there, whatever the words.");
+        if (anyTown) found = nowhere;
+        asked.Say(asked.Words.Left(found.Count));
+        if (reasons != null && found.Count == 0 && asked.Note == null) asked.Say("Leads were lost for this reason, but none that the other filters leave.");
 
         var answer = new AssistantWorkList<AssistantLeadRow>(found.Count, asked.Page, null)
         {
-            State = state, Note = note,
-            OtherStates = state != "open" || towns is { Count: 0 } ? null : fitting.Where(l => !InState(l) && InTown(l) && HasWords(l)).GroupBy(l => l.State).ToDictionary(g => g.Key, g => g.Count()),
+            State = state, Note = asked.Note, NeverContacted = spoken == null ? null : found.Count(l => spoken[l.Id].At == null),
+            OtherStates = state != "open" ? null : fitting.Where(l => !InState(l) && (anyTown ? l.Town == null : InTown(l)) && HasWords(l)).GroupBy(l => l.State).ToDictionary(g => g.Key, g => g.Count()),
+            AllHave = AllHave(found, ("status", l => l.Status), ("step", l => l.Step), ("nextStep", l => l.Next?.Action), ("source", l => l.Source), ("owner", l => l.Owner ?? "nobody"),
+                ("lastContact", l => spoken?[l.Id].In(here.Zone))),
         };
         // What became of those who came can only be told where nobody is left out.
         var tell = groupBy is "source" or "owner" or "month" or "town" or "tag" && state == "all" ? await OutcomesAsync(found, userId, organizationId, here, ct) : null;
@@ -170,7 +191,7 @@ public sealed partial class AssistantWorkReads
             }, months: groupBy == "month", tell);
             answer = answer with { Groups = groups, MoreGroups = more, MonthOf = groupBy == "month" ? "came" : null };
         }
-        if (groupBy != null && query.Take == null) return answer;
+        if (groupBy != null && query.Take == null || asked.Take == 0) return answer;
 
         var page = PageOf(asked, (sort switch
         {
@@ -178,23 +199,23 @@ public sealed partial class AssistantWorkReads
             "waiting_longest" => found.OrderByDescending(l => l.Waits).ThenBy(l => l.CreatedAtUtc),
             "score" => found.OrderByDescending(l => l.Score ?? int.MinValue),
             "name" => found.OrderBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal),
-            // Those nobody has spoken to for longest first.
-            "last_contact" => found.OrderBy(l => l.LastContactedAt ?? DateTime.MinValue).ThenBy(l => l.CreatedAtUtc),
+            // Whom nobody has spoken to for longest first: whoever was never contacted has waited since they came.
+            "last_contact" => found.OrderBy(AloneSince),
             _ => found.OrderByDescending(l => l.CreatedAtUtc),
         }).ThenBy(l => l.Id));
         var stopped = await StoppedAsync(page, organizationId, ct);
-        var spoken = await LastTalks.OfLeadsAsync(_db, page.Select(l => l.Id).ToList(), userId, organizationId, ct);
+        var last = spoken ?? await LastTalks.OfLeadsAsync(_db, page.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
         return answer with
         {
             Items = page.Select(l => new AssistantLeadRow(
-                l.Id, l.Name, l.Company, l.Town, l.Phone, l.Email, l.State, l.Status, l.Step, l.Next?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
-                spoken.TryGetValue(l.Id, out var at) ? here.DayOf(at) : null, l.Score, l.Reason, stopped.Contains(l.Id))).ToList(),
+                l.Id, l.Name, l.Company, l.Town, l.TownIs, l.Phone, l.Email, l.State, l.Status, l.Step, l.Next?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
+                last[l.Id].In(here.Zone), spoken == null ? null : here.DayOf(AloneSince(l)), l.Score, l.Reason, stopped.Contains(l.Id))).ToList(),
         };
     }
 
     /// <summary>Those whom nobody of the team has phoned, as far as anybody put it down. Whom the tracker says they tried to reach is left out by <see cref="LeadFacts.Tried"/>.</summary>
     private IQueryable<Lead> NotCalled(IQueryable<Lead> leads) => leads.Where(l => !l.IsConverted
-        && !_db.Activities.Any(a => a.LeadId == l.Id && a.Type == "call" && (a.Direction != ActivityFacts.Inbound || a.Outcome == "connected")));
+        && !_db.Activities.Any(a => (a.LeadId == l.Id || (l.ConvertedToContactId != null && a.ContactId == l.ConvertedToContactId)) && a.Type == "call" && (a.Direction != ActivityFacts.Inbound || a.Outcome == "connected")));
 
     /// <summary>What became of the leads of a group: how many got how far, and what was won with them.</summary>
     private async Task<Func<AssistantWorkGroup, List<LeadFacts>, AssistantWorkGroup>> OutcomesAsync(IReadOnlyCollection<LeadFacts> leads, Guid userId, Guid organizationId, Place here, CancellationToken ct)
@@ -210,7 +231,7 @@ public sealed partial class AssistantWorkReads
             {
                 // As the app's own funnel counts them (LeadOpsService).
                 Outcome = new(of.Count(l => l.IsConverted || LeadStatusVocabulary.ReachedStage(l.Status, "Contract Pending")), of.Count(l => l.IsConverted), deals.Count,
-                    Sum(deals.Select(d => (string.IsNullOrWhiteSpace(d.Currency) ? here.Currency : d.Currency.Trim().ToUpperInvariant(), d.Amount)))),
+                    Sum(deals.Select(d => (here.CurrencyOf(d.Currency), d.Amount)))),
             };
         };
     }
@@ -226,8 +247,9 @@ public sealed partial class AssistantWorkReads
         var today = here.DayOf(here.Now);
         foreach (var lead in rows)
         {
-            if (string.IsNullOrWhiteSpace(lead.Town)) lead.Town = null;
-            if (string.IsNullOrWhiteSpace(lead.Source)) lead.Source = null;
+            lead.Town = Blank(lead.Town);
+            if (lead.Town == null && Blank(lead.CompanyTown) is { } place) (lead.Town, lead.TownIs) = (place, "their company's");
+            lead.Source = Blank(lead.Source);
             lead.State = lead.IsConverted ? "converted" : LeadStatusDerivation.IsLost(lead.Status, lead.PipelineState) ? "lost" : "open";
             if (lead.State == "open") lead.Step = LeadTracker.Steps[LeadPhases.Current(lead.PipelineState) - 1].Name;
             else if (LeadStatusDerivation.DeriveStage(LeadStatusDerivation.ParsePipeline(lead.PipelineState)) is { Terminal: true } said && lead.State == "lost")

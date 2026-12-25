@@ -74,8 +74,9 @@ public sealed record LookRelatedDto(string Kind, Guid Id, string Title, string? 
 /// <param name="Kind">With <paramref name="Id"/>, what to open to read all of it; null when this is all there is.</param>
 /// <param name="On">What it is on, and the contact of the deal it is on; in a record's history, what else than that record: of a company, which of its people or deals.</param>
 /// <param name="Direction">Of a call or an e-mail: inbound (from them), outbound (from us), or <see cref="NotKnown"/> when nobody put it down.</param>
+/// <param name="Entries">In a list with one entry of each person: how many that person has.</param>
 public sealed record LookHistoryDto(
-    DateTime When, string What, string? Who, string? Text, bool FromOutside = false, string? Kind = null, Guid? Id = null, IReadOnlyList<LookNameDto>? On = null, string? Direction = null)
+    DateTime When, string What, string? Who, string? Text, bool FromOutside = false, string? Kind = null, Guid? Id = null, IReadOnlyList<LookNameDto>? On = null, string? Direction = null, int? Entries = null)
 {
     public const string NotKnown = "not known";
 }
@@ -182,6 +183,9 @@ public sealed record LookListDto<T>(int Total, int Page, IReadOnlyList<T> Items)
 {
     /// <summary>When only one direction was asked for: how many are in the list because nobody put down which one they have.</summary>
     public int? DirectionNotKnown { get; init; }
+
+    /// <summary>When the list has one entry of each person: how many entries they are the newest of.</summary>
+    public int? Entries { get; init; }
 }
 
 /// <summary>What both lists can be narrowed by. A field with another name is refused, not passed over.</summary>
@@ -199,8 +203,12 @@ public record LookChangesQuery
 
     public LookRecordRef? Record { get; init; }
 
-    /// <summary>Of what record it is, what is said of it, and who did it, in words as the search takes them. Every word has to be there.</summary>
-    public string? Words { get; init; }
+    /// <summary>
+    /// Of what record it is, what is said of it, and who did it, in words as the search takes them. Every word has to be there.
+    /// One text, or up to six wordings of which one is enough: people write in their own language.
+    /// </summary>
+    [JsonConverter(typeof(WordingsConverter))]
+    public IReadOnlyList<string>? Words { get; init; }
 
     public int? Take { get; init; }
 
@@ -215,11 +223,15 @@ public sealed record LookActivityQuery : LookChangesQuery
 
     /// <summary>"inbound" for what customers wrote and calls they made, "outbound" for ours. One that nobody gave a direction is in both, and says so.</summary>
     public string? Direction { get; init; }
+
+    /// <summary>Of each person only the newest entry, with how many there are: the total then counts people.</summary>
+    public bool? PerPerson { get; init; }
 }
 
 public sealed record LookRecordRef(string? Kind, Guid Id);
 
-/// <param name="Action">created, updated, deleted, status_changed, assigned, email_sent, merged, converted or unconverted.</param>
+/// <summary>What one person saved on one record in one minute: it is one change to them, however many lines the app keeps of it.</summary>
+/// <param name="Action">created, updated, deleted, status_changed, assigned, email_sent, merged, converted or unconverted: of several the first.</param>
 /// <param name="Fields">For a lead, what each field was before and after.</param>
 public sealed record LookChangeDto(DateTime When, string? Who, string Action, string Kind, Guid? Id, string? Title, string Text, IReadOnlyList<AuditChange> Fields);
 
@@ -240,7 +252,7 @@ public sealed record LookKnownQuery(IReadOnlyList<LookSomebodyDto>? People, IRea
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LookSomebodyDto(string? Name, IReadOnlyList<string>? Emails, IReadOnlyList<string>? Phones);
 
-/// <param name="Known">For each of the people, in their order, who they are here: at most five, the surest first.</param>
+/// <param name="Known">For each of the people, in their order, who they are here: at most ten, the surest first.</param>
 /// <param name="Looked">The kinds that were looked through: not those of a module that is off.</param>
 public sealed record LookKnownDto(IReadOnlyList<IReadOnlyList<LookMatchDto>> Known, IReadOnlyList<string> Looked);
 

@@ -222,7 +222,7 @@ public class AssistantDealsTests
         await Leaves(new { ids = new[] { club, Guid.NewGuid() } }, "Summer party");
 
         var one = (await LookAsync(team.Rep, "deals", new { ids = new[] { club }, sort = "quiet" })).GetProperty("items")[0];
-        one.GetProperty("lastContact").GetString().Should().Be(Day(-4), "a note is not a talk");
+        one.GetProperty("lastContact").GetString().Should().Be($"{Day(-4)}, call, René Rep; last note on {Day(-1)}, René Rep", "a note is not a talk");
         one.GetProperty("quietSince").GetString().Should().Be(Day(-1), "but something happened");
         one.GetProperty("stage").GetString().Should().Be("Proposal");
     }
@@ -255,10 +255,10 @@ public class AssistantDealsTests
         var deals = all.GetProperty("items").EnumerateArray().ToDictionary(d => d.GetProperty("name").GetString()!);
         (deals["Birthday"].GetProperty("owner").GetString(), deals["Birthday"].GetProperty("madeBy").GetString()).Should().Be((null, "René Rep"));
         (deals["Company year"].GetProperty("owner").GetString(), deals["Company year"].GetProperty("madeBy").GetString()).Should().Be(("René Rep", null));
-        deals["Birthday"].GetProperty("lastContact").GetString().Should().Be(Day(-9), "with the contact; the e-mail is on somebody else's private deal");
-        deals["Summer party"].GetProperty("lastContact").GetString().Should().Be(Day(-6), "with the lead it came from");
-        deals["Alpine wedding"].GetProperty("lastContact").ValueKind.Should().Be(JsonValueKind.Null);
-        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be(Day(-3));
+        deals["Birthday"].GetProperty("lastContact").GetString().Should().Be($"{Day(-9)}, call, Olga Owner; last note on {Day(-1)}, Olga Owner", "with the contact; the e-mail is on somebody else's private deal");
+        deals["Summer party"].GetProperty("lastContact").GetString().Should().Be($"{Day(-6)}, meeting, Olga Owner", "with the lead it came from");
+        deals["Alpine wedding"].GetProperty("lastContact").GetString().Should().Be("no call, meeting or e-mail written down");
+        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be($"{Day(-3)}, e-mail, Olga Owner; last note on {Day(-1)}, Olga Owner");
     }
 
     [Fact]
@@ -270,6 +270,78 @@ public class AssistantDealsTests
 
     [SqlServerFact]
     public Task ADealSaysWhoseItIs_AndWhenSomebodyLastSpokeWithTheirCustomer_OnSqlServer() => OnSqlServerAsync(PeopleAsync);
+
+    /// <summary>On both hosts: the company of a deal's contact, since when a deal is where it is and by whom, and what closes after the days that were asked for.</summary>
+    private static async Task WholeAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            var bakery = new Company { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Boulangerie Seeblick", Location = "Neuchâtel", CreatedAtUtc = Now };
+            db.Companies.Add(bakery);
+            db.Contacts.Single().CompanyId = bakery.Id;
+            Moved("Alpine wedding", null, "Enquiry", 10, team.OwnerId);
+            Moved("Birthday", null, "Enquiry", 10, team.OwnerId);
+            Moved("Birthday", "Enquiry", "Tour", 6, team.RepId);
+
+            void Moved(string deal, string? from, string to, int daysAgo, Guid by) => db.DealStageChanges.Add(new DealStageChange
+            {
+                Id = Guid.NewGuid(), DealId = db.Deals.Single(d => d.Name == deal).Id, FromStageName = from, ToStageName = to, ToDealStageId = db.DealStages.Single(s => s.Name == to).Id, ChangedByUserId = by, ChangedAtUtc = Now.AddDays(-daysAgo),
+            });
+        });
+
+        var birthday = (await LookAsync(team.Rep, "deals", new { words = "neuchatel" })).GetProperty("items")[0];
+        birthday.GetProperty("name").GetString().Should().Be("Birthday");
+        (birthday.GetProperty("company").GetString(), birthday.GetProperty("companyIs").GetString(), birthday.GetProperty("town").GetString()).Should().Be(("Boulangerie Seeblick", "their contact's", "Neuchâtel"));
+        (birthday.GetProperty("inStageSince").GetString(), birthday.GetProperty("daysInStage").GetInt32(), birthday.GetProperty("movedBy").GetString()).Should().Be((Day(-6), 6, "René Rep"));
+        Names(await LookAsync(team.Rep, "deals", new { company = "Boulangerie Seeblick" })).Should().Equal("Birthday");
+        (await LookAsync(team.Rep, "deals", new { words = "company year" })).GetProperty("items")[0].GetProperty("companyIs").ValueKind.Should().Be(JsonValueKind.Null, "it names its company itself");
+
+        var yesterday = await LookAsync(team.Rep, "deals", new { closesTo = WorkspaceToday.AddDays(-1).ToString("yyyy-MM-dd"), currency = "CHF" });
+        yesterday.GetProperty("total").GetInt32().Should().Be(0);
+        var later = yesterday.GetProperty("later");
+        (later.GetProperty("count").GetInt32(), Sum(later)["CHF"], later.GetProperty("next").GetString()).Should().Be((1, 1000m, $"{WorkspaceToday.AddDays(3):yyyy-MM-dd}"));
+        (await LookAsync(team.Rep, "deals", new { take = 0 })).GetProperty("items").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task ADealSaysWithWhichCompanyItIs_AndSinceWhenItIsWhereItIs()
+    {
+        await using var team = await OpenAsync();
+        await WholeAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task ADealSaysWithWhichCompanyItIs_AndSinceWhenItIsWhereItIs_OnSqlServer() => OnSqlServerAsync(WholeAsync);
+
+    [Fact]
+    public async Task WhereNothingIsFound_ItSaysWhatIsNeverShown()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+        const string hidden = "A deal that a colleague marked as private is never shown or counted here.";
+        async Task<string?> Note(HttpClient who, object question) => (await LookAsync(who, "deals", question)).GetProperty("note").GetString();
+
+        // The same sentence whether there is one or not, or it would tell that there is.
+        (await Note(team.Rep, new { words = "secret" })).Should().Be(hidden);
+        (await Note(team.Rep, new { words = "nothing of the kind" })).Should().EndWith(hidden);
+        (await Note(team.Rep, new { })).Should().BeNull();
+        (await Note(team.Owner, new { words = "sauna" })).Should().BeNull("the owner sees all of them");
+        // A currency there is, which the other filters leave nobody with, is not one that nobody knows.
+        (await Note(team.Owner, new { currency = "EUR", state = "won" })).Should().Be("There are deals in this currency, but none that the other filters leave.");
+        (await RefusedAsync(team.Rep, "deals", new { currency = "GBP" })).Should().StartWith("There is no currency \"GBP\". Choose one of: CHF, EUR.");
+        (await Note(team.Owner, new { lossReason = "expensive", closedTo = Day(-5) })).Should().Be("There are deals that were lost for this reason, but none that the other filters leave.");
+    }
+
+    [Fact]
+    public async Task WhatIsCalledDifferentlyInEachLanguageIsAskedInSeveralWordings()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        Names(await LookAsync(team.Rep, "deals", new { words = new[] { "wedding", "Hochzeit", "birthday" } })).Should().BeEquivalentTo("Alpine wedding", "Birthday");
+        (await RefusedAsync(team.Rep, "deals", new { words = Enumerable.Repeat("wedding", 7) }, "invalid")).Should().Be("Give at most 6 wordings.");
+    }
 
     [Fact]
     public async Task ADealIsQuietWhenTheBoardSaysSo()

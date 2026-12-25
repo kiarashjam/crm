@@ -3,6 +3,7 @@ using ACI.Application.Interfaces;
 using ACI.Application.Services;
 using ACI.Domain.Common;
 using ACI.Infrastructure.Persistence;
+using Assistant.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACI.Infrastructure.Services.Assistant;
@@ -12,13 +13,16 @@ namespace ACI.Infrastructure.Services.Assistant;
 public sealed class AssistantKnown : IAssistantKnown
 {
     private const int MostPeople = 500;
-    private const int MostEach = 5;
+    private const int MostEach = 10;
     private const string ByEmail = "email", ByPhone = "phone", ByName = "name";
     private static readonly string[] Surest = [ByEmail, ByPhone, ByName];
     private static readonly string[] Kinds = [LookKinds.Member, LookKinds.Contact, LookKinds.Lead, LookKinds.Company];
 
     /// <summary>What stands behind a company's name for the law, and is often left out: "Hôtel du Lac SA" is "Hôtel du Lac". "S.à r.l." is read as "sa rl".</summary>
     private static readonly HashSet<string> LegalForms = ["sa", "ag", "gmbh", "sarl", "rl", "sas", "srl", "spa", "ltd", "limited", "llc", "inc", "corp", "plc", "kg", "ohg", "se", "bv", "nv"];
+
+    /// <summary>And for the family or the partners: "Weinhandlung Keller &amp; Söhne" can be what a bill calls "Weinhandlung Keller".</summary>
+    private static readonly HashSet<string> AndOthers = ["et", "und", "and", "sohn", "sohne", "fils", "sons", "cie", "co", "freres", "partner", "partners", "associes"];
 
     private readonly AppDbContext _db;
     private readonly IWorkspaceModules _modules;
@@ -39,7 +43,9 @@ public sealed class AssistantKnown : IAssistantKnown
         var there = LookKinds.In(await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct), await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct));
         var looked = Kinds.Where(k => there.Contains(k) && (query.Kinds is not { Count: > 0 } || query.Kinds.Contains(k))).ToList();
 
-        var here = await ReadAsync(looked, organizationId, ct);
+        var towns = !looked.Contains(LookKinds.Company) ? [] : (await _db.Companies.AsNoTracking().Where(c => c.OrganizationId == organizationId && c.Location != null).Select(c => c.Location!).Distinct().ToListAsync(ct)).Select(WordsOf).Where(t => t.Length > 0).ToList();
+        string? NameKey(string? name, bool company) => company ? CompanyKey(name, towns) : KeyOf(WordsOf(name));
+        var here = await ReadAsync(looked, userId, organizationId, ct);
         ILookup<string, Somebody> By(Func<Somebody, IEnumerable<string?>> keys) =>
             here.SelectMany(h => keys(h).OfType<string>().Distinct().Select(key => (key, h))).ToLookup(k => k.key, k => k.h);
         var (emails, phones, names) = (By(h => h.Emails.Select(MatchKeys.Email)), By(h => h.Phones.Select(MatchKeys.Phone)),
@@ -51,12 +57,14 @@ public sealed class AssistantKnown : IAssistantKnown
             .Concat(new[] { false, true }.Select(company => (company, key: NameKey(one.Name, company))).Where(n => n.key != null)
                 .SelectMany(n => names[n.key!].Where(h => h.Shown.Kind == LookKinds.Company == n.company)).Select(h => (h, by: ByName)))
             .DistinctBy(k => (k.h.Shown.Kind, k.h.Shown.Id))
-            .OrderBy(k => Array.IndexOf(Surest, k.by)).ThenBy(k => Array.IndexOf(Kinds, k.h.Shown.Kind)).ThenBy(k => k.h.Shown.Title, StringComparer.Ordinal)
+            .OrderBy(k => Array.IndexOf(Surest, k.by)).ThenBy(k => Array.IndexOf(Kinds, k.h.Shown.Kind))
+            // First the company that is called just so, then those that only begin like it.
+            .ThenBy(k => k.h.Shown.Kind == LookKinds.Company && MatchKeys.Fold(k.h.Shown.Title) != MatchKeys.Fold(one.Name)).ThenBy(k => k.h.Shown.Title, StringComparer.Ordinal)
             .Take(MostEach).Select(k => k.h.Shown with { By = k.by }).ToList();
         return new LookKnownDto(people.Select(KnownAs).ToList(), looked);
     }
 
-    private async Task<List<Somebody>> ReadAsync(IReadOnlyCollection<string> kinds, Guid org, CancellationToken ct)
+    private async Task<List<Somebody>> ReadAsync(IReadOnlyCollection<string> kinds, Guid userId, Guid org, CancellationToken ct)
     {
         var here = new List<Somebody>();
         void Add(string kind, Guid id, string? title, string? detail, string? state, string?[] emails, string?[] phones, params string?[] names) =>
@@ -90,16 +98,31 @@ public sealed class AssistantKnown : IAssistantKnown
                 .Select(m => new { m.Id, m.FirstName, m.LastName, m.Email, m.Phone, m.Tier, m.Status }).ToListAsync(ct))
                 Add(LookKinds.Member, m.Id, LookText.Join(" ", m.FirstName, m.LastName), m.Tier, LookText.Words(m.Status), [m.Email], [m.Phone]);
         if (kinds.Contains(LookKinds.Company))
+        {
+            // Whether a supplier is a client too is asked of its deals.
+            var deals = await _modules.IsOnAsync(org, WorkspaceModules.Sales, ct) ? await CompanyDeals.OfAsync(_db, null, userId, org, ct) : null;
             foreach (var c in await _db.Companies.AsNoTracking().Where(c => c.OrganizationId == org).Select(c => new { c.Id, c.Name, c.Location, c.Industry }).ToListAsync(ct))
-                Add(LookKinds.Company, c.Id, c.Name, LookText.Join(", ", c.Location, c.Industry), null, [], []);
+                Add(LookKinds.Company, c.Id, c.Name, LookText.Join(", ", c.Location, c.Industry, deals?.Invoke(c.Id).InWords()), null, [], []);
+        }
         return here;
     }
 
-    /// <summary>The words of a name in one order, without capitals and accents: "Zoë Martin" and "MARTIN Zoe" are one.</summary>
-    private static string? NameKey(string? name, bool company)
+    /// <summary>The words of a name as the search compares them: "Zoë" is "ZOE", and "Mueller" is "Müller".</summary>
+    private static string[] WordsOf(string? name) => LookWords.Compared(name?.Replace(".", ""));
+
+    /// <summary>In one order: "Zoë Martin" and "Martin Zoë" are one.</summary>
+    private static string? KeyOf(string[] words) => words.Length == 0 ? null : string.Join(' ', words.Order(StringComparer.Ordinal));
+
+    /// <summary>
+    /// What of a company's name is its own: not its legal form, nor "&amp; Söhne", nor the town behind it, as far as anything is
+    /// left that could be a name. Those that are the same then are told as similar, never as one.
+    /// </summary>
+    private static string? CompanyKey(string? name, IReadOnlyCollection<string[]> towns)
     {
-        var words = string.Concat(MatchKeys.Fold(name?.Replace(".", "")).Select(c => char.IsLetterOrDigit(c) ? c : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (company && words.Where(w => !LegalForms.Contains(w)).ToArray() is { Length: > 0 } known) words = known;
-        return words.Length == 0 ? null : string.Join(' ', words.Order(StringComparer.Ordinal));
+        var words = WordsOf(name);
+        foreach (var left in new[] { LegalForms, AndOthers })
+            if (words.Where(w => !left.Contains(w)).ToArray() is { Length: > 0 } own) words = own;
+        if (towns.FirstOrDefault(t => words.Length - t.Length >= 2 && words.AsSpan(words.Length - t.Length).SequenceEqual(t)) is { } town) words = words[..^town.Length];
+        return KeyOf(words);
     }
 }

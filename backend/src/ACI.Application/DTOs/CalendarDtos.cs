@@ -3,7 +3,7 @@ namespace ACI.Application.DTOs;
 /// <summary>
 /// One thing on the sales calendar.
 /// </summary>
-/// <param name="Kind">"task" (due then), "meeting" (a logged meeting, video call or demo) or "lead_meeting" (the meeting date on a lead's pipeline).</param>
+/// <param name="Kind">"task" (due then), "meeting" (a logged meeting, video call or demo) "lead_meeting" (the meeting date on a lead's pipeline) or "lead_follow_up" (the day it says to get in touch again).</param>
 /// <param name="StartUtc">When it starts; for an all-day entry, midnight UTC of <paramref name="Day"/>.</param>
 /// <param name="EndUtc">When a meeting with a duration ends.</param>
 /// <param name="AllDay">A date with no time: shown on <paramref name="Day"/> wherever the viewer is.</param>

@@ -56,6 +56,7 @@ public static class AssistantAddresses
         "POST /api/assistant/look/deals",
         "POST /api/assistant/look/leads",
         "POST /api/assistant/look/work",
+        "POST /api/assistant/look/companies",
         "POST /api/assistant/look/effects",
         // One task and one company as they are, so that a change to them can be taken back.
         "GET /api/tasks/{id:guid}",

@@ -30,7 +30,10 @@ public sealed record ColleagueLook(LookNameDto Who, DateTime From, DateTime? To,
 /// </param>
 /// <param name="Sum">What the deals are worth, by currency.</param>
 /// <param name="Latest">The newest ten.</param>
-public sealed record ColleagueDid(string What, int Count, IReadOnlyDictionary<string, decimal>? Sum, IReadOnlyList<ColleagueDidRow> Latest);
+/// <param name="Into">Of records that were moved: to which status or stage, how many and the first few by name.</param>
+public sealed record ColleagueDid(string What, int Count, IReadOnlyDictionary<string, decimal>? Sum, IReadOnlyList<ColleagueDidRow> Latest, IReadOnlyList<ColleagueMoves>? Into = null);
+
+public sealed record ColleagueMoves(string Key, int Count, IReadOnlyList<string> Names);
 
 public sealed record ColleagueDidRow(DateTime When, string Kind, Guid Id, string Title, string? Detail);
 
