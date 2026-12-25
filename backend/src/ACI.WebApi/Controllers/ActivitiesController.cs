@@ -255,21 +255,15 @@ public class ActivitiesController : ControllerBase
             request, 
             ct);
         
-        if (result.IsSuccess && AssistantSession.Of(User) != null) await TellHistoryAsync(userId.Value, result.Value);
+        if (result.IsSuccess && AssistantSession.Of(User) != null) await TellHistoryAsync(result.Value, "added");
         return result.ToActionResult();
     }
 
-    /// <summary>
-    /// An activity stands under the person's own name, whoever typed it. That it came through Claude
-    /// is kept as a line in the history of each record it was put on, by "Anna Muster (Claude)".
-    /// </summary>
-    private async Task TellHistoryAsync(Guid userId, ActivityDto activity)
+    /// <summary>What Claude did to an activity, in the history of each record it is on.</summary>
+    private async Task TellHistoryAsync(ActivityDto activity, string done)
     {
-        var added = $"{char.ToUpperInvariant(activity.Type[0])}{activity.Type[1..]} added";
         foreach (var (type, id, name) in new[] { ("lead", activity.LeadId, activity.LeadName), ("contact", activity.ContactId, activity.ContactName), ("deal", activity.DealId, activity.DealName) })
-            // The activity is saved by now, so the line is written also when the caller has gone.
-            if (id != null)
-                await _audit.RecordAsync(userId, _currentUser.UserName, _currentUser.CurrentOrganizationId, new RecordAuditEventRequest(type, id, name, "updated", added), CancellationToken.None);
+            if (id != null) await _audit.ClaudeChangedAsync(_currentUser, type, id.Value, name, $"{char.ToUpperInvariant(activity.Type[0])}{activity.Type[1..]} {done}");
     }
 
     /// <summary>
@@ -295,14 +289,16 @@ public class ActivitiesController : ControllerBase
     {
         var userId = _currentUser.UserId;
         if (userId == null) return Unauthorized();
+        var isClaude = AssistantSession.Of(User) != null;
         
         var result = await _activityService.UpdateAsync(
             id,
             userId.Value,
             _currentUser.CurrentOrganizationId,
-            request,
+            request with { OnlyOwn = isClaude },
             ct);
         
+        if (result.IsSuccess && isClaude) await TellHistoryAsync(result.Value, "changed");
         return result.ToActionResult();
     }
 

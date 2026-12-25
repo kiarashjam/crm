@@ -15,7 +15,7 @@ public interface ISequenceService
     Task<bool> DeleteAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
     Task<IReadOnlyList<EnrollmentDto>> EnrollmentsAsync(Guid? organizationId, Guid? sequenceId, CancellationToken ct = default);
     Task<Result<EnrollmentDto>> EnrollAsync(Guid userId, Guid? organizationId, EnrollRequest request, CancellationToken ct = default);
-    Task<Result> SetStatusAsync(Guid id, Guid? organizationId, string status, CancellationToken ct = default);
+    Task<Result<EnrollmentDto>> SetStatusAsync(Guid id, Guid? organizationId, string status, CancellationToken ct = default);
     Task<bool> UnenrollAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
     Task RunDueAsync(CancellationToken ct = default);
 }
@@ -180,7 +180,7 @@ public sealed class SequenceService : ISequenceService
         return ToDto(enrollment);
     }
 
-    public async Task<Result> SetStatusAsync(Guid id, Guid? organizationId, string status, CancellationToken ct = default)
+    public async Task<Result<EnrollmentDto>> SetStatusAsync(Guid id, Guid? organizationId, string status, CancellationToken ct = default)
     {
         var wanted = (status ?? "").Trim().ToLowerInvariant();
         if (!SettableStatuses.Contains(wanted))
@@ -191,7 +191,7 @@ public sealed class SequenceService : ISequenceService
             return new Error("Sequence.EnrollmentFinished", "That enrollment has finished and cannot be restarted.");
         row.Status = wanted;
         await _sequences.SaveEnrollmentAsync(row, ct);
-        return Result.Success();
+        return ToDto(row);
     }
 
     public Task<bool> UnenrollAsync(Guid id, Guid? organizationId, CancellationToken ct = default) =>

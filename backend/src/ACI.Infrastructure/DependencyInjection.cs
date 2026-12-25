@@ -241,6 +241,7 @@ public static class DependencyInjection
         services.AddScoped<IMorningBrief, ACI.Infrastructure.Services.Assistant.MorningBriefService>();
         services.AddScoped<IAssistantWorkReads, ACI.Infrastructure.Services.Assistant.AssistantWorkReads>();
         services.AddScoped<IAssistantEffects, AssistantEffects>();
+        services.AddScoped<IAssistantTags, AssistantTags>();
 
         services.AddDataProtection().SetApplicationName("ACI");
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();

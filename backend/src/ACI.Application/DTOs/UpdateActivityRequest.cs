@@ -55,4 +55,11 @@ public record UpdateActivityRequest
 
     /// <summary>Set to true to remove the direction.</summary>
     public bool? ClearDirection { get; init; }
+
+    /// <summary>
+    /// Whether only what the caller wrote down themselves may be changed. Set by the server for a session
+    /// of Claude's, never from the request body: in the app, a colleague's note can be put right.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool OnlyOwn { get; init; }
 }

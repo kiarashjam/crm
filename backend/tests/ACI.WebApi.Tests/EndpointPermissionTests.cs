@@ -67,6 +67,7 @@ public class EndpointPermissionTests
         ["AssistantSalesController.*"] = "reads only: the deals and leads the caller can see, a POST because of all they can be asked",
         ["AssistantWorkController.Work"] = "reads only, as the lists of AssistantSalesController do",
         ["AssistantWorkController.Effects"] = "changes nothing, and asks for the right that the change itself needs (AssistantEffects)",
+        ["AssistantWorkController.Tags"] = "TagService: the right to change the record, records.edit or for a member club.members",
     };
 
     private sealed record Endpoint(Type Controller, MethodInfo Action, string Verb)

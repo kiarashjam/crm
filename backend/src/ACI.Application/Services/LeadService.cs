@@ -539,6 +539,8 @@ public class LeadService : ILeadService
         if (request.Status != null) existing.Status = request.Status.Trim();
         if (request.LeadSourceId.HasValue) existing.LeadSourceId = request.LeadSourceId;
         if (request.LeadStatusId.HasValue) existing.LeadStatusId = request.LeadStatusId;
+        // Sent by its name alone: it does not keep the id of the status it no longer has.
+        else if (!string.Equals(previousStatus?.Trim(), existing.Status?.Trim(), StringComparison.OrdinalIgnoreCase)) existing.LeadStatusId = null;
         // A score only becomes manual when someone actually changes it. Both edit
         // dialogs pre-fill the current automatic score and send it back with every
         // save, so fixing a typo in a phone number used to freeze that lead's score

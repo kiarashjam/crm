@@ -93,6 +93,7 @@ public sealed class AssistantEffects : IAssistantEffects
         Result<Foreseen> foreseen;
         try
         {
+            if (NotForClaude(change, query, json) is { } inTheApp) return inTheApp;
             foreseen = change switch
             {
                 "lead_step" => await _leads.ForeseeUpdateAsync(id, userId, organizationId, Read<UpdateLeadRequest>(query, json), ct),
@@ -124,6 +125,16 @@ public sealed class AssistantEffects : IAssistantEffects
             foreseen.Value.Before, foreseen.Value.After, rules, told == null ? [] : [told],
             posted ? [.. foreseen.Value.Also, new("webhook")] : foreseen.Value.Also);
     }
+
+    /// <summary>What the change's own address refuses to Claude, it is refused when it asks as well (AssistantWorkChanges).</summary>
+    private static Error? NotForClaude(string change, AssistantEffectsQuery query, JsonSerializerOptions json) => change switch
+    {
+        "lead_step" => Read<UpdateLeadRequest>(query, json).NotForClaude(),
+        "new_lead" => Read<CreateLeadRequest>(query, json).NotForClaude(),
+        "deal" when query.Id != null => Read<UpdateDealRequest>(query, json).NotForClaude(),
+        "task_day" => Read<UpdateTaskRequest>(query, json).NotForClaude(),
+        _ => null,
+    };
 
     private sealed record MeetingAnswer(string? Answer);
 

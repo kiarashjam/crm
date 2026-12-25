@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
@@ -116,11 +117,15 @@ public class LeadMeetingsController : ControllerBase
 {
     private readonly IMeetingBookingService _meetings;
     private readonly ICurrentUserService _currentUser;
+    private readonly IWorkspaceRecords _records;
+    private readonly IAuditService _audit;
 
-    public LeadMeetingsController(IMeetingBookingService meetings, ICurrentUserService currentUser)
+    public LeadMeetingsController(IMeetingBookingService meetings, ICurrentUserService currentUser, IWorkspaceRecords records, IAuditService audit)
     {
         _meetings = meetings;
         _currentUser = currentUser;
+        _records = records;
+        _audit = audit;
     }
 
     /// <summary>The lead's meetings from the website, the latest asked for first.</summary>
@@ -144,7 +149,13 @@ public class LeadMeetingsController : ControllerBase
     private async Task<ActionResult<MeetingDecisionDto>> Decide(Guid id, bool approve, CancellationToken ct)
     {
         if (_currentUser.UserId is not { } userId || _currentUser.CurrentOrganizationId is not { } org) return Unauthorized();
-        return (await _meetings.DecideAsync(org, userId, id, approve, ct)).ToActionResult();
+        var decided = await _meetings.DecideAsync(org, userId, id, approve, ct);
+        if (AssistantSession.Of(User) != null && decided is { IsSuccess: true, Value: { Already: false, Meeting.LeadId: var lead } })
+        {
+            var names = await _records.NamesAsync("lead", [lead], userId, org, CancellationToken.None);
+            await _audit.ClaudeChangedAsync(_currentUser, "lead", lead, names.GetValueOrDefault(lead), approve ? "Meeting approved" : "Meeting declined");
+        }
+        return decided.ToActionResult();
     }
 }
 

@@ -305,7 +305,7 @@ public sealed class MeetingBookingService : IMeetingBookingService
         var asked = await RequestAsync(organizationId, userId, id, approve, ct);
         if (asked.IsFailure) return asked.Error;
         var (booking, _, site, secret) = asked.Value;
-        if (site == null) return new MeetingDecisionDto(ToDto(booking), false);
+        if (site == null) return new MeetingDecisionDto(ToDto(booking), Emailed: false, Already: true);
         var wanted = Answer(approve);
 
         // The website first: it holds the slot and writes to the person. Nothing changes here

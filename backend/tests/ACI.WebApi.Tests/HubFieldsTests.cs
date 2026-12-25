@@ -236,6 +236,51 @@ public class HubFieldsTests
         missing.Should().BeEmpty();
     }
 
+    /// <summary>What a change sends has to come back: a field with another name here would be dropped without a word.</summary>
+    [Fact]
+    public async Task Every_field_that_a_change_of_the_sales_work_sends_is_still_there()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var (stage, day, missing) = (Guid.NewGuid(), "2099-05-04T00:00:00Z", new List<string>());
+        await team.App.ChangeAsync(db =>
+        {
+            var pipeline = new Pipeline { Id = Guid.NewGuid(), OrganizationId = team.Org, Name = "Memberships" };
+            db.Pipelines.Add(pipeline);
+            db.DealStages.AddRange(new DealStage { Id = stage, PipelineId = pipeline.Id, Name = "Enquiry", DisplayOrder = 1 }, new DealStage { Id = Guid.NewGuid(), PipelineId = pipeline.Id, Name = "Signed", DisplayOrder = 2, IsWon = true });
+        });
+        async Task<JsonElement> Sends(string address, object body, string alsoReads = "id")
+        {
+            var (method, path) = (address.Split(' ')[0], address.Split(' ')[1]);
+            using var answer = await ClaudeDoor.JsonAsync(await team.Rep.SendAsync(new HttpRequestMessage(new HttpMethod(method), path) { Content = Body(body) }));
+            var fields = JsonSerializer.SerializeToElement(body, Json).EnumerateObject().Select(sent => sent.Name).Concat(alsoReads.Split(' '));
+            missing.AddRange(fields.Where(field => !Has(answer.RootElement, field) || answer.RootElement.GetProperty(field.Split('.')[0]).ValueKind == JsonValueKind.Null).Select(field => $"{address}: {field}"));
+            return answer.RootElement.Clone();
+        }
+        static string At(string place, JsonElement record) => $"PUT /api/{place}/{record.GetProperty("id")}";
+
+        var company = await Sends("POST /api/companies", new { name = "Alpine Tours", domain = "alpine.example.com", industry = "Travel", size = "11-50", description = "Walks", website = "https://alpine.example.com", location = "Zug" }, "id version");
+        await Sends(At("companies", company), new { location = "Baar", version = company.GetProperty("version") });
+        var contact = await Sends("POST /api/contacts", new { name = "Nora Novak", email = "nora@example.com", phone = "+41 44 000 00 00", jobTitle = "Director", companyId = company.GetProperty("id"), description = "Sails" }, "id version");
+        await Sends(At("contacts", contact), new { preferredContactMethod = "phone", doNotContact = true, version = contact.GetProperty("version") });
+        var lead = await Sends("POST /api/leads", new { name = "Otto Oberli", email = "otto@example.com", phone = "1", status = "New", source = "Website", companyId = company.GetProperty("id"), description = "Sails", jobTitle = "Director", language = "de" }, "id version");
+        lead = await Sends(At("leads", lead), new { pipelineState = "{\"outreachStatus\":\"contacted\"}", status = "New", version = lead.GetProperty("version") }, "isConverted");
+        await Sends(At("leads", lead) + "/assign", new { assignedToUserId = team.OwnerId }, "assignedToName");
+        var deal = await Sends("POST /api/deals", new { name = "Otto's membership", amount = 25000, currency = "CHF", dealStageId = stage, companyId = company.GetProperty("id"), contactId = contact.GetProperty("id"), assigneeId = team.OwnerId, expectedCloseDateUtc = day, description = "Gold" }, "id version pipelineId");
+        await Sends(At("deals", deal), new { isWon = true, closedReason = "The terrace", version = deal.GetProperty("version") }, "dealStageId dealStageName closedAtUtc");
+        var task = await Sends("POST /api/tasks", new { title = "Call Otto", dueDateUtc = day, leadId = lead.GetProperty("id") });
+        await Sends(At("tasks", task), new { title = "Call Nora", dueDateUtc = day, reminderDateUtc = day, priority = "high", dealId = deal.GetProperty("id"), contactId = contact.GetProperty("id") });
+        await Sends($"PATCH /api/tasks/{task.GetProperty("id")}/assign", new { assigneeId = team.OwnerId }, "assigneeName");
+        await Sends($"PATCH /api/tasks/{task.GetProperty("id")}/status", new { status = "completed" }, "completedAtUtc");
+        await Sends($"POST /api/tasks/{task.GetProperty("id")}/comments", new { body = "She called" }, "id authorName createdAtUtc");
+        var call = await Sends("POST /api/activities", new { type = "call", subject = "Called", leadId = lead.GetProperty("id") });
+        await Sends(At("activities", call), new { type = "call", subject = "Called twice", body = "Will come", occurredAtUtc = "2026-01-05T09:00:00Z", outcome = "connected", durationMinutes = 5, direction = "outbound" });
+        (await team.Rep.PostAsync("/api/tags", Body(new { name = "VIP" }))).EnsureSuccessStatusCode();
+        using var tagged = await ClaudeDoor.JsonAsync(await team.Rep.PostAsync("/api/assistant/tags", Body(new { record = new { kind = "lead", id = lead.GetProperty("id") }, add = new[] { "VIP" } })));
+        missing.AddRange("record.kind record.id record.name tags added removed".Split(' ').Where(field => !Has(tagged.RootElement, field)).Select(field => $"tags: {field}"));
+
+        missing.Should().BeEmpty();
+    }
+
     /// <summary>Whether the answer has this field, such as "items.name". In a list, one entry with it is enough.</summary>
     private static bool Has(JsonElement element, string field)
     {

@@ -26,7 +26,7 @@ public class AssistantEffectsTests
     private readonly TestClock _clock = new();
 
     /// <summary>The club's website, which takes every answer to a meeting.</summary>
-    private sealed class Website : IWebhookTransport
+    internal sealed class Website : IWebhookTransport
     {
         public Task<WebhookPostResult> PostAsync(Uri url, string body, IReadOnlyDictionary<string, string> headers, CancellationToken ct = default)
         {
@@ -100,7 +100,7 @@ public class AssistantEffectsTests
         // Lost, and back: a rule runs once for the same lead and status, so the first one is not named again.
         Rules(await ComesTrueAsync(team, team.Rep, "lead_step", ueli, new { pipelineState = """{"stillInterested":false,"dropoutReason":"not_within_budget"}""" }))
             .Should().Equal(first);
-        Rules(await ComesTrueAsync(team, team.Rep, "lead_step", ueli, new { status = "Contacted", pipelineState = "" }))
+        Rules(await ComesTrueAsync(team, team.Rep, "lead_step", ueli, new { status = "Contacted", pipelineState = """{"outreachStatus":null,"stillInterested":null,"dropoutReason":null}""" }))
             .Should().Equal("Back from lost: task They came back > René Rep");
     }
 
