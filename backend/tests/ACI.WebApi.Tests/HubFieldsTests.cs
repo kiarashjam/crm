@@ -232,6 +232,8 @@ public class HubFieldsTests
             "found.kind found.id found.title found.detail found.date found.fit found.score found.matched found.quote counts.note words looked");
         await Reads("activity", anna.PostAsync("/api/assistant/look/activity", Body(new { })),
             "total page directionNotKnown items.when items.what items.who items.text items.fromOutside items.kind items.id items.on.kind items.on.id items.on.name items.direction");
+        await Reads("known", anna.PostAsync("/api/assistant/look/known", Body(new { people = new[] { new { name = "Käthi Keller", emails = new[] { "kaethi@example.com" }, phones = new[] { "1" } } }, kinds = new[] { "lead" } })),
+            "known.kind known.id known.title known.detail known.state known.by looked");
         await Reads("changes", anna.PostAsync("/api/assistant/look/changes", Body(new { })),
             "total page items.when items.who items.action items.kind items.id items.title items.text items.fields.field items.fields.from items.fields.to");
         missing.Should().BeEmpty();

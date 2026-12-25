@@ -248,6 +248,7 @@ public static class DependencyInjection
         services.AddScoped<IAssistantSearch, ACI.Infrastructure.Services.Assistant.AssistantSearch>();
         services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchMemory>();
         services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchFreshness>();
+        services.AddScoped<IAssistantKnown, ACI.Infrastructure.Services.Assistant.AssistantKnown>();
         services.AddScoped<IAssistantWorkReads, ACI.Infrastructure.Services.Assistant.AssistantWorkReads>();
         services.AddScoped<IAssistantEffects, AssistantEffects>();
         services.AddScoped<IAssistantTags, AssistantTags>();

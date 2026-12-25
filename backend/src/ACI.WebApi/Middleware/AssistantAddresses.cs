@@ -50,6 +50,7 @@ public static class AssistantAddresses
         "GET /api/assistant/look/people",
         "GET /api/assistant/look/choices",
         "POST /api/assistant/look/search",
+        "POST /api/assistant/look/known",
         "POST /api/assistant/look/activity",
         "POST /api/assistant/look/changes",
         // POST because of all they can be asked; they change nothing (AssistantSalesController, AssistantWorkController).

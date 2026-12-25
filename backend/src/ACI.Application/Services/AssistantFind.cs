@@ -222,3 +222,27 @@ public sealed record LookRecordRef(string? Kind, Guid Id);
 /// <param name="Action">created, updated, deleted, status_changed, assigned, email_sent, merged, converted or unconverted.</param>
 /// <param name="Fields">For a lead, what each field was before and after.</param>
 public sealed record LookChangeDto(DateTime When, string? Who, string Action, string Kind, Guid? Id, string? Title, string Text, IReadOnlyList<AuditChange> Fields);
+
+/// <summary>
+/// Whom of a list from somewhere else this workspace knows already. People are the same by e-mail or phone; a name
+/// alone says no more than that somebody is called so.
+/// </summary>
+public interface IAssistantKnown
+{
+    Task<Result<LookKnownDto>> KnownAsync(LookKnownQuery query, Guid userId, Guid organizationId, CancellationToken ct = default);
+}
+
+/// <param name="People">At most 500, people or companies.</param>
+/// <param name="Kinds">Any of lead, contact, member and company; all of them when nothing is asked.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record LookKnownQuery(IReadOnlyList<LookSomebodyDto>? People, IReadOnlyList<string>? Kinds);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record LookSomebodyDto(string? Name, IReadOnlyList<string>? Emails, IReadOnlyList<string>? Phones);
+
+/// <param name="Known">For each of the people, in their order, who they are here: at most five, the surest first.</param>
+/// <param name="Looked">The kinds that were looked through: not those of a module that is off.</param>
+public sealed record LookKnownDto(IReadOnlyList<IReadOnlyList<LookMatchDto>> Known, IReadOnlyList<string> Looked);
+
+/// <param name="By">What is the same: email, phone or name. A member's e-mail and phone find them and are never told.</param>
+public sealed record LookMatchDto(string Kind, Guid Id, string Title, string? Detail, string? State, string By);
