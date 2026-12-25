@@ -126,7 +126,7 @@ public sealed class DealBoardService : IDealBoardService
         if (layoutResult.IsFailure) return layoutResult.Error;
         var layout = layoutResult.Value;
         var now = DateTime.UtcNow;
-        var today = RegionalSettings.TodayIn(layout.Zone, now).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var today = TodayOf(layout, now);
         var take = Math.Clamp(query.Take, 1, DealBoardQuery.MaxTake);
 
         var onBoard = _db.Deals.AsNoTracking().VisibleTo(_db, userId, organizationId).Where(layout.InBoard);
@@ -142,7 +142,7 @@ public sealed class DealBoardService : IDealBoardService
         var columns = new List<DealBoardColumnDto>();
         foreach (var column in layout.Columns.Append(Unset))
         {
-            var mine = groups.Where(g => ColumnOf(layout, g.StageId, g.Legacy) == column && !(query.StaleOnly && column.Closes)).ToList();
+            var mine = groups.Where(g => ColumnOf(layout, g.StageId, g.Legacy) == column && !(query.OpenOnly && column.Closes)).ToList();
             var count = mine.Sum(g => g.Count);
             // The last column is only there when some deal is in none of the stages.
             if (column == Unset && count == 0) continue;
@@ -179,13 +179,16 @@ public sealed class DealBoardService : IDealBoardService
 
         var now = DateTime.UtcNow;
         var take = Math.Clamp(query.Take, 1, DealBoardQuery.MaxTake);
-        if (query.StaleOnly && wanted.Closes) return new DealBoardColumnPageDto(wanted.Key, Array.Empty<DealDto>(), false);
+        if (query.OpenOnly && wanted.Closes) return new DealBoardColumnPageDto(wanted.Key, Array.Empty<DealDto>(), false);
         var onBoard = _db.Deals.AsNoTracking().VisibleTo(_db, userId, organizationId).Where(layout.InBoard);
         var plan = await FlexQueryable.PlanAsync(_db, RecordTypes.Deal, query.Flex(), ct);
         var shown = Narrowed(onBoard, query, userId, organizationId, layout, now, plan);
         var (cards, hasMore) = await PageAsync(shown, layout, wanted, query.Sort, Math.Max(0, skip), take, userId, organizationId, now, ct);
         return new DealBoardColumnPageDto(wanted.Key, cards, hasMore);
     }
+
+    /// <summary>The workspace's day, as the day somebody picked is stored: its UTC midnight.</summary>
+    private static DateTime TodayOf(Layout layout, DateTime now) => RegionalSettings.TodayIn(layout.Zone, now).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 
     private static bool SortIsKnown(string? sort) =>
         string.IsNullOrWhiteSpace(sort) || Sorts.Contains(sort.Trim().ToLowerInvariant());
@@ -303,6 +306,11 @@ public sealed class DealBoardService : IDealBoardService
             deals = layout.StaleAfterDays > 0
                 ? deals.Where(d => d.IsWon == null).IdleSince(_db, now.AddDays(-layout.StaleAfterDays), userId, organizationId)
                 : deals.Where(d => false);
+        }
+        if (query.OverdueOnly)
+        {
+            var today = TodayOf(layout, now);
+            deals = deals.Where(d => d.IsWon == null && d.ExpectedCloseDateUtc < today);
         }
         return deals;
     }

@@ -57,6 +57,13 @@ describe('the demo board', () => {
     expect(board.summary.won).toBe(1);
     expect(board.summary.winRate).toBe(1);
     expect(demoBoard(deals, { staleOnly: true }, 'CHF', 'me', NOW).count).toBe(1);
+    const late = [
+      deal({ name: 'Past its day', expectedCloseDateUtc: '2026-11-08T00:00:00Z' }),
+      deal({ name: 'Due today', expectedCloseDateUtc: '2026-11-09T00:00:00Z' }),
+      deal({ name: 'Won since', stage: 'Closed Won', expectedCloseDateUtc: '2026-11-01T00:00:00Z' }),
+    ];
+    expect(demoBoard(late, { overdueOnly: true }, 'CHF', 'me', NOW).columns.flatMap((c) => c.deals).map((d) => d.name)).toEqual(['Past its day']);
+    expect(demoBoard(late, {}, 'CHF', 'me', NOW).summary.overdue).toBe(1);
     expect(demoBoard(deals, { minAmount: 900, maxAmount: 2500 }, 'CHF', 'me', NOW).count).toBe(2);
   });
 
