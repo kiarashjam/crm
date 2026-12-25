@@ -285,6 +285,13 @@ public class AssistantHistoryTests
         (Total(once), once.GetProperty("entries").GetInt32()).Should().Be((2, 3));
         once.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("entries").GetInt32()).Should().Equal(2, 1);
         Lines(await Asked(new { words = "Novak", perPerson = true, take = 1, page = 2 })).Should().Equal("deal: Deal created");
+
+        Lines(await Asked(new { words = "Novak", of = "deal" })).Should().Equal("deal: Deal created");
+        var contacts = Lines(await Asked(new { words = "Novak", of = "contact" })).ToList();
+        contacts.Should().OnlyContain(l => l.StartsWith("contact: "));
+        string.Join("; ", contacts).Should().Contain("Contact created", "asked for contacts, the one that came with a lead was made too").And.Contain("Updated job title");
+        var everything = await Asked(new { of = "deal", take = 100 });
+        (Total(everything), Lines(everything).All(l => l.StartsWith("deal: "))).Should().Be((Lines(await Asked(new { take = 100 })).Count(l => l.StartsWith("deal: ")), true));
     }
 
     [Fact]
@@ -336,6 +343,18 @@ public class AssistantHistoryTests
         (await Asked(new { words = "Dupont" })).Should().Equal("lead Zara Dupont");
         var res = await world.Anna.Client.PostAsync("/api/assistant/look/changes", Workspaces.Body(new { words = new string('a', 101) }));
         await res.ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+    }
+
+    [Fact]
+    public async Task ChangesOfAKindThatIsNotThereAreRefused_AndCallsAndNotesHaveTypes()
+    {
+        await using var world = await OpenAsync();
+        async Task<HttpResponseMessage> Asked(string address, object question) => await world.Anna.Client.PostAsync($"/api/assistant/look/{address}", Workspaces.Body(question));
+
+        var member = await Asked("changes", new { of = "member" });
+        await member.ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "unknown_choice");
+        (await member.Content.ReadAsStringAsync()).Should().Contain("lead, deal, contact, company, task");
+        await (await Asked("activity", new { of = "deal" })).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
     }
 
     [Fact]

@@ -37,6 +37,7 @@ public sealed class AssistantHistory : IAssistantHistory
         if (asked.IsFailure) return asked.Error;
         var (who, from, to, skip, take, page) = asked.Value;
         if (Unknown("type", query.Types, ActivityService.ValidActivityTypes) is { } noType) return noType;
+        if (query.Of != null) return DomainErrors.AssistantFind.Invalid("\"of\" is for the changes. This list is asked by \"types\".");
         if (Unknown("direction", query.Direction == null ? null : [query.Direction], ActivityFacts.Directions) is { } noDirection) return noDirection;
 
         var entries = _db.TimelineOf(userId, organizationId);
@@ -82,6 +83,11 @@ public sealed class AssistantHistory : IAssistantHistory
         var (who, from, to, skip, take, page) = asked.Value;
 
         var kinds = WithHistory.Where(k => sales || k is not (LookKinds.Lead or LookKinds.Deal)).ToList();
+        if (query.Of is { } of)
+        {
+            if (Unknown("kind", [of], kinds) is { } noSuchKind) return noSuchKind;
+            kinds = [of];
+        }
         var deals = _db.Deals.VisibleTo(_db, userId, organizationId);
         var tasks = _db.TaskItems.VisibleTo(_db, userId, organizationId);
         var seesAll = await _db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).AnyAsync(DealVisibility.SeesAllDeals, ct);

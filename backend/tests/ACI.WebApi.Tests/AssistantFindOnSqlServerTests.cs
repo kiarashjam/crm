@@ -32,6 +32,7 @@ public class AssistantFindOnSqlServerTests
             ("activity", _ => new { words = new[] { "boat dock", "visit", "morning" }, perPerson = true }),
             ("changes", w => new { who = w.Ben.Id, from = "2020-01-01T00:00:00Z", to = "2050-01-01" }),
             ("changes", _ => new { words = "Keller membership" }),
+            ("changes", _ => new { of = "contact" }),
             ("known", _ => new { people = new object[] { new { name = "Käthi Keller" }, new { emails = new[] { "KAETHI@example.com" } }, new { name = "Garage Perret" } } }),
             ("companies", _ => new { words = "perret" }),
         };

@@ -70,7 +70,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events, who comes and how many the room holds, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, which bookings were cancelled in a period and by whom, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
-| Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once | `activity`, `changes` |
+| Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once or one kind of record | `activity`, `changes` |
 | The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
 
 The same words mean the same in all of them, and what is not known is said to be not known:

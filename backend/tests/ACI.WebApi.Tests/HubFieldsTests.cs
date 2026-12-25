@@ -247,6 +247,7 @@ public class HubFieldsTests
             "known.kind known.id known.title known.detail known.state known.by looked");
         await Reads("changes", anna.PostAsync("/api/assistant/look/changes", Body(new { })),
             "total page items.when items.who items.action items.kind items.id items.title items.text items.fields.field items.fields.from items.fields.to");
+        await Reads("changes of one kind", anna.PostAsync("/api/assistant/look/changes", Body(new { of = "deal" })), "total items.kind");
         await Reads("changes, each person once", anna.PostAsync("/api/assistant/look/changes", Body(new { perPerson = true })), "total entries items.entries");
         missing.Should().BeEmpty();
     }
