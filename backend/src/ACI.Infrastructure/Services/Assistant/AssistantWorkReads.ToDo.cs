@@ -202,8 +202,13 @@ public sealed partial class AssistantWorkReads
         if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
 
+        var judged = await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct);
+        var notBegun = judged.Where(l => l.Next?.Kind == ContractStand.FirstCall).ToList();
+        var talks = await LastTalks.OfLeadsAsync(_db, notBegun.Select(l => l.Id).ToList(), scope.UserId, scope.OrganizationId, here.Zone, ct);
+        foreach (var lead in notBegun) lead.Next = NextOf(lead, talks[lead.Id], here);
+
         static string Kind(LeadFacts lead) => lead.Next!.Kind.Replace('_', ' ');
-        var found = (await JudgedAsync(leads, here, ct))
+        var found = judged
             .Where(l => l.Next != null && (calls == null || CallSteps.Contains(l.Next.Kind) == calls) && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson, Kind(l), l.Next.Action)).ToList();
         // Most of them often weigh the same. Then whoever still waits for an answer goes first, and after them the most promising.
         var inOrder = found.OrderByDescending(l => l.Next!.Priority).ThenBy(l => l.Waits ? l.CreatedAtUtc : DateTime.MaxValue).ThenByDescending(l => l.Score ?? int.MinValue)
@@ -244,19 +249,20 @@ public sealed partial class AssistantWorkReads
     }
 
     /// <summary>The contracts this person may see: one is as hidden as the private deal it belongs to.</summary>
-    private IQueryable<Contract> ContractsIn(Scope scope)
+    private IQueryable<Contract> ContractsIn(Guid userId, Guid organizationId)
     {
-        var deals = _db.Deals.VisibleTo(_db, scope.UserId, scope.OrganizationId);
-        return _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == scope.OrganizationId && (c.DealId == null || deals.Any(d => d.Id == c.DealId)));
+        var deals = _db.Deals.VisibleTo(_db, userId, organizationId);
+        return _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId && (c.DealId == null || deals.Any(d => d.Id == c.DealId)));
     }
 
     private async Task<Result<object>> ContractsOutAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
     {
         var deals = _db.Deals.VisibleTo(_db, scope.UserId, scope.OrganizationId);
         // Those that are over are read as well when somebody asks about one, to say what became of it. Drafts wait for nobody.
-        var contracts = asked.Words.Any || scope.Record != null
-            ? ContractsIn(scope).Where(c => c.Status != ContractStatuses.Draft)
-            : ContractsIn(scope).Where(c => c.Status == ContractStatuses.Sent || c.Status == ContractStatuses.SignedByClient);
+        var contracts = ContractsIn(scope.UserId, scope.OrganizationId);
+        contracts = asked.Words.Any || scope.Record != null
+            ? contracts.Where(c => c.Status != ContractStatuses.Draft)
+            : contracts.Where(c => c.Status == ContractStatuses.Sent || c.Status == ContractStatuses.SignedByClient);
         if (scope.Whose is Guid person) contracts = contracts.Where(c => (c.SentByUserId ?? c.CreatedByUserId) == person);
         if (scope.From is DateTime start) contracts = contracts.Where(c => c.SentAtUtc >= start);
         if (scope.Before is DateTime end) contracts = contracts.Where(c => c.SentAtUtc < end);

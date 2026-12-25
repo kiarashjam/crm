@@ -115,7 +115,7 @@ public class AssistantDealsTests
 
         groups.Select(g => g.GetProperty("key").GetString()!.Split(' ')[0]).Except(["No"]).Should().BeEquivalentTo(known.Split(' '));
         groups.Count(g => g.GetProperty("key").GetString() == without).Should().Be(without == null ? 0 : 1);
-        groups.Select(g => g.GetProperty("count").GetInt32()).Should().BeInDescendingOrder();
+        if (groupBy != "stage") groups.Select(g => g.GetProperty("count").GetInt32()).Should().BeInDescendingOrder();
         foreach (var group in groups)
         {
             var question = new Dictionary<string, object?> { ["state"] = state, [filter] = group.GetProperty("id").GetString() ?? group.GetProperty("key").GetString() };
@@ -126,13 +126,25 @@ public class AssistantDealsTests
     }
 
     [Fact]
-    public async Task TheGroupsWithTheMostMoneyCanComeFirst()
+    public async Task StagesStandInTheOrderOfThePipeline_UnlessTheMostMoneyShouldComeFirst()
     {
         await using var team = await OpenAsync();
         await SeedAsync(team);
 
-        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage" })).Should().Equal("Enquiry", "No stage", "Proposal", "Tour");
-        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage", sort = "amount" })).Should().Equal("Enquiry", "Proposal", "Tour", "No stage");
+        var board = await LookAsync(team.Owner, "deals", new { groupBy = "stage", state = "all" });
+        Keys(board).Should().Equal("Enquiry", "Tour", "Signed", "Declined", "Proposal", "No stage");
+        board.GetProperty("order").GetString().Should().StartWith("The groups stand in the order of the pipeline.");
+        var rich = await LookAsync(team.Owner, "deals", new { groupBy = "stage", sort = "amount" });
+        Keys(rich).Should().Equal("Enquiry", "Proposal", "Tour", "No stage");
+        rich.GetProperty("order").ValueKind.Should().Be(JsonValueKind.Null);
+
+        // Without a pipeline of its own a workspace has the stages that CadenceE begins with.
+        await team.App.ChangeAsync(db =>
+        {
+            foreach (var deal in db.Deals) (deal.PipelineId, deal.DealStageId, deal.Stage) = (null, null, deal.Stage switch { "Tour" => "Qualification", "Proposal" => "Proposal", "Whatever" => null, _ => "Negotiation" });
+            db.Pipelines.RemoveRange(db.Pipelines);
+        });
+        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage", state = "open" })).Should().Equal("Qualification", "Proposal", "Negotiation", "No stage");
     }
 
     [Fact]

@@ -309,6 +309,8 @@ public class AssistantToDoTests
             Meeting(Lead("Meets us", -5), MeetingBookingStatuses.Booked);
             Lead("In a month", -40, $$"""{"outreachStatus":"contacted","contactOutcome":"follow_up","meetingDate":"{{Day(30)}}"}""");
             Lead("Outcome not written down", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(-30)}}"}""");
+            Contract(Lead("We sign next", -60), ContractStatuses.SignedByClient, c => c.ClientSignedAtUtc = At(-2));
+            Lead("Reached today", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(0)}}","contactOutcome":"follow_up"}""");
             var stop = Lead("Asked us to stop", -7);
             db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "The same person", Email = stop.Email.ToUpperInvariant(), DoNotContact = true, CreatedAtUtc = Now });
             db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Title = "Rappeler", LeadId = Lead("Has a task", -7).Id, CreatedAtUtc = Now });
@@ -341,7 +343,7 @@ public class AssistantToDoTests
             "Has it by the tracker", "Has our contract", "Wants to meet", "Wrote to us", "Hear from us again", "Not reached", "Waits for an answer", "Never, came yesterday", "Never, two weeks here", "Long ago");
 
         calls.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("why").GetString()).Should().Equal(
-            "the tracker says that our contract is with them and not signed",
+            $"has had our contract since 2026-01-12 ({RegionalSettings.TodayIn(Zone, Now).DayNumber - new DateOnly(2026, 1, 12).DayNumber} days), by the tracker, and has not signed",
             $"has had our contract since {Day(-8)} (8 days), opened it on {Day(-6)}, and has not signed",
             $"asked on the website for a meeting on {Day(3)} at {TimeZoneInfo.ConvertTimeFromUtc(Start(3).AddHours(14), Zone):HH:mm}, and nobody has answered",
             $"wrote on {Day(-4)} (4 days), and nobody has been in touch since",
@@ -354,7 +356,7 @@ public class AssistantToDoTests
         calls.GetProperty("groups").EnumerateArray().Select(g => $"{g.GetProperty("key")} {g.GetProperty("count")}").Should().Equal(
             "has our contract, not signed 2", "asked for something 3", "tried, not reached 1", "waits for a first answer 1", "never contacted 2", "longest without contact 1");
         calls.GetProperty("order").GetString().Should().StartWith("First whoever has our contract and has not signed, then who asked for something");
-        calls.GetProperty("notListed").GetString()!.Split("; ").Should().BeEquivalentTo("signed already: Signed", "contract declined or voided: Declined, Voided", "asked not to be contacted: Asked us to stop", "meeting planned: Meets us",
+        calls.GetProperty("notListed").GetString()!.Split("; ").Should().BeEquivalentTo("signed already: Signed", "signed, and waits for our signature: We sign next", "spoken to today already: Reached today", "contract declined or voided: Declined, Voided", "asked not to be contacted: Asked us to stop", "meeting planned: Meets us",
             "to be contacted again later: In a month", "a call to them is a task already: Has a task", "something other than a call comes next: 1");
 
         var rows = calls.GetProperty("items").EnumerateArray().ToDictionary(c => c.GetProperty("name").GetString()!);
@@ -364,7 +366,7 @@ public class AssistantToDoTests
         rows["Wrote to us"].GetProperty("lastEntry").ValueKind.Should().Be(JsonValueKind.Null);
         rows["Wrote to us"].GetProperty("lastContact").GetString().Should().Be($"{Day(-9)}, call, Olga Owner; they wrote on {Day(-4)}");
         rows["Not reached"].GetProperty("lastContact").GetString().Should().Be($"{Day(-6)}, tried, nobody answered (from the tracker)");
-        rows["Has our contract"].GetProperty("lastContact").GetString().Should().Be("no call, meeting or e-mail written down", "a contract that is out does not say that anybody spoke to them");
+        rows["Has our contract"].GetProperty("lastContact").GetString().Should().Be($"{Day(-8)}, contract sent, Olga Owner");
         rows["Waits for an answer"].GetProperty("lastContact").ValueKind.Should().Be(JsonValueKind.Null, "the reason says it");
 
         // The pages hold everybody once, in the same order.
@@ -411,7 +413,7 @@ public class AssistantToDoTests
         var named = await LeavesAsync(team.Rep, "contracts_out", new { words = "aebischer" }, "person", "Shirin Aebischer");
         var shirin = named.GetProperty("items")[0];
         shirin.GetProperty("phone").GetString().Should().Be("+41 44 555 03 03");
-        shirin.GetProperty("lastContact").GetString().Should().Be($"{Day(-30)}, meeting, René Rep; last note on {Day(-12)}, Olga Owner");
+        shirin.GetProperty("lastContact").GetString().Should().Be($"{Day(-20)}, contract sent, Olga Owner; last note on {Day(-12)}, Olga Owner");
         shirin.GetProperty("lastEntry").GetString().Should().Be($"{Day(-12)}, note, Olga Owner: Wants to read it with her lawyer.");
         named.GetProperty("notListed").GetString()!.Split("; ").Should().BeEquivalentTo(
             $"Kathrin Aebischer: declined on {Day(-10)}, a reason is written on the contract in CadenceE", $"Noah Aebischer: voided on {Day(-10)}", $"Lina Aebischer: countersigned on {Day(-45)}");

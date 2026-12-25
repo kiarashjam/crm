@@ -191,6 +191,84 @@ public class AssistantLeadsTests
     [SqlServerFact]
     public Task WhomNobodyPhonedYet_AndWhatBecameOfTheLeadsOfASource_OnSqlServer() => OnSqlServerAsync(SourcesAsync);
 
+    /// <summary>On both hosts: how our contract with a lead stands, by the contract itself or by the tracker, and that nobody who has it or was met is to be called for the first time.</summary>
+    private static async Task ContractsAsync(ClubTeam team)
+    {
+        await team.App.ChangeAsync(db =>
+        {
+            foreach (var (name, order) in new[] { ("New", 1), ("Contacted", 2), ("Contract Pending", 3), ("Awaiting Signature", 4), ("Signed", 5), ("Lost / Not Interested", 6) })
+                db.LeadStatuses.Add(new LeadStatus { Id = Guid.NewGuid(), OrganizationId = team.Org, Name = name, DisplayOrder = order });
+            var secret = new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Secret", IsPrivate = true, CreatedAtUtc = Now };
+            db.Deals.Add(secret);
+            // CadenceE writes the contract on the tracker, whose first steps nobody filled in.
+            string onTracker(int day) => $$"""{"contractStatus":"yes","contractSentDate":"{{Day(day)}}","contractSigned":"pending"}""";
+
+            Contract(Lead("Has it", "Awaiting Signature", onTracker(0)), ContractStatuses.Sent, -20, c => c.SentByUserId = team.RepId);
+            Contract(Lead("Signed it", "Awaiting Signature", onTracker(-9)), ContractStatuses.SignedByClient, -9, c => c.ClientSignedAtUtc = Now.AddDays(-6));
+            Contract(Lead("Both signed", "Signed", $$"""{"contractStatus":"yes","contractSentDate":"{{Day(-9)}}","contractSigned":"yes","signatureDate":"{{Day(-7)}}"}"""), ContractStatuses.Countersigned, -9, c => (c.ClientSignedAtUtc, c.CounterSignedAtUtc) = (Now.AddDays(-8), Now.AddDays(-7)));
+            Contract(Lead("Was voided", "Awaiting Signature", onTracker(-30)), ContractStatuses.Voided, -30, c => c.UpdatedAtUtc = Now.AddDays(-28));
+            Contract(Lead("On a private deal", "New", null), ContractStatuses.Sent, -9, c => c.DealId = secret.Id);
+            Lead("Has it by the tracker", "New", onTracker(-12));
+            Lead("Comes today", "Connected", $$"""{"outreachStatus":"contacted","contactOutcome":"meeting_scheduled","meetingDate":"{{Day(0)}}","contractStatus":"yes","contractSentDate":"{{Day(-3)}}","contractSigned":"pending"}""");
+            Lead("Gets it", "Contract Pending", """{"outreachStatus":"contacted","contactOutcome":"meeting_scheduled","meetingDate":"2026-01-10","meetingAttended":true,"stillInterested":true,"contractStatus":"to_be_sent"}""");
+            Talk(Lead("Was met", "Qualified", null), "meeting", -30, null);
+            Talk(Lead("Not reached", "Contacted", null), "call", -25, "no_answer");
+            Talk(Lead("Only an e-mail", "Contacted", null), "email", -26, null);
+
+            Lead Lead(string name, string status, string? tracker) => db.Leads.Add(new Lead
+            {
+                Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = status, PipelineState = tracker, CreatedAtUtc = Now.AddDays(-60),
+            }).Entity;
+            void Contract(Lead lead, string status, int sent, Action<Contract> more)
+            {
+                var contract = new Contract { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = lead.Id, Title = "Membership", CounterpartyName = lead.Name, CounterpartyEmail = lead.Email, Body = "The whole text", Status = status, SentAtUtc = Now.AddDays(sent), CreatedByUserId = team.OwnerId, CreatedAtUtc = Now, UpdatedAtUtc = Now, SigningTokenHash = $"{Guid.NewGuid():N}" };
+                more(contract);
+                db.Contracts.Add(contract);
+            }
+            void Talk(Lead lead, string type, int day, string? outcome) => db.Activities.Add(new Activity
+            {
+                Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, LeadId = lead.Id, Type = type, Direction = type == "meeting" ? null : "outbound", Outcome = outcome, OccurredAtUtc = Now.AddDays(day), CreatedAtUtc = Now,
+            });
+        });
+
+        const string firstCall = "Make the first call and log whether they answered.", nothing = "no call, meeting or e-mail written down";
+        async Task<Dictionary<string, (string? Contract, string? NextStep, string? LastContact)>> Said(HttpClient by) =>
+            (await LookAsync(by, "leads", new { })).GetProperty("items").EnumerateArray().ToDictionary(l => l.GetProperty("name").GetString()!, l => (l.GetProperty("contract").GetString(), l.GetProperty("nextStep").GetString(), l.GetProperty("lastContact").GetString()));
+        var leads = await Said(team.Rep);
+        leads["Has it"].Should().Be(($"has had our contract since {Day(-20)} (20 days) and has not signed", "Follow up on the signature. It is still pending.", $"{Day(-20)}, contract sent, René Rep"), "the tracker says today, and the contract knows better");
+        leads["Signed it"].Should().Be(($"they signed on {Day(-6)}, waits for our signature", "Countersign the contract. They have signed it.", $"{Day(-9)}, contract sent, Olga Owner; they signed our contract on {Day(-6)}"));
+        leads["Both signed"].Should().Be(($"signed by both, by us on {Day(-7)}", "Ask for the deposit.", $"{Day(-9)}, contract sent, Olga Owner; they signed our contract on {Day(-8)}"));
+        leads["Was voided"].Should().Be(($"voided on {Day(-28)}", "Record the contract decision: send it, reject the profile, or mark them as no longer interested.", $"{Day(-30)}, contract sent, Olga Owner"), "the tracker still says that it is with them");
+        leads["Has it by the tracker"].Should().Be(($"has had our contract since {Day(-12)} (12 days), by the tracker, and has not signed", "Follow up on the signature. It is still pending.", $"{Day(-12)}, contract sent (from the tracker)"));
+        leads["Was met"].Should().Be((null, "Record what they said: meeting, follow-up, or not interested.", $"{Day(-30)}, meeting, Olga Owner"));
+        leads["Not reached"].Should().Be((null, "Call again at a different time of day. The last attempt had no answer.", $"{Day(-25)}, call, nobody answered, Olga Owner"));
+        leads["Only an e-mail"].Should().Be((null, firstCall, $"{Day(-26)}, e-mail, Olga Owner"), "an e-mail is no call");
+        leads["On a private deal"].Should().Be((null, firstCall, nothing), "a contract is as hidden as its deal");
+        (await Said(team.Owner))["On a private deal"].Contract.Should().Be($"has had our contract since {Day(-9)} (9 days) and has not signed");
+
+        // Whom nobody has contacted: how many of each status, and first whoever is close to a contract.
+        var alone = await LookAsync(team.Rep, "leads", new { quietSince = Day(-8) });
+        Names(alone).Should().Equal("Signed it", "Has it", "Has it by the tracker", "Gets it", "Was voided", "Both signed", "On a private deal", "Was met", "Only an e-mail", "Not reached");
+        alone.GetProperty("order").GetString().Should().StartWith("First whoever has signed and waits for our signature, then who has our contract");
+        Groups(alone).Select(g => $"{g.Key} {g.Value}").Should().Equal(["New 2", "Contacted 2", "Contract Pending 1", "Qualified 1", "Awaiting Signature 3", "Signed 1"], "one that the workspace has no more stands beside the one that took its place");
+        Names(await LookAsync(team.Rep, "leads", new { quietSince = Day(-15) })).Should().Equal(["Has it", "Gets it", "Was voided", "On a private deal", "Was met", "Only an e-mail", "Not reached"], "a contract that went out is a contact");
+        Groups(await LookAsync(team.Rep, "leads", new { groupBy = "step" })).Keys.Should().Equal("Outreach", "Meeting", "Contract");
+
+        // The same on the list of what to do next, and when the lead is opened.
+        var steps = (await LookAsync(team.Rep, "work", new { what = "next_steps", who = "team" })).GetProperty("items").EnumerateArray().Select(l => $"{l.GetProperty("name")}: {l.GetProperty("step")}");
+        steps.Should().Equal("Comes today: hold meeting", "Signed it: countersign", "Both signed: ask deposit", "Has it: chase signature", "Has it by the tracker: chase signature", "Gets it: send contract", "Was voided: decide contract", "On a private deal: start outreach", "Only an e-mail: start outreach", "Not reached: try again", "Was met: record outcome");
+    }
+
+    [Fact]
+    public async Task ALeadSaysHowItsContractStands_AndWhoHasOneIsNotToBeCalledForTheFirstTime()
+    {
+        await using var team = await OpenAsync();
+        await ContractsAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task ALeadSaysHowItsContractStands_AndWhoHasOneIsNotToBeCalledForTheFirstTime_OnSqlServer() => OnSqlServerAsync(ContractsAsync);
+
     /// <summary>On both hosts: where a lead comes from, by itself or by its company, and what is said when nobody knows.</summary>
     private static async Task TownsAsync(ClubTeam team)
     {

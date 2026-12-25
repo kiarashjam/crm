@@ -61,9 +61,9 @@ public class AssistantFindTests
         lead.GetProperty("strangers").GetProperty("message").GetString().Should().Be("Is there a berth for our boat?", "they typed it, so it must not pass for the team's words");
         lead.GetProperty("facts").GetProperty("tracker").EnumerateArray().Select(t => t.GetString())
             .Should().Equal("Outreach: Contacted (2026-11-02), Meeting scheduled (2026-11-09)", "Meeting: They came");
-        (Fact(lead, "step"), Fact(lead, "nextStep")).Should().Be(("Meeting", "Record whether they are still interested after the meeting."));
+        (Fact(lead, "step"), Fact(lead, "nextStep")).Should().Be(("Meeting", "Ask them to sign the contract."), "it is out already, whatever nobody put on the tracker");
         Fact(lead, "owner").Should().Be("Anna Meier");
-        Fact(lead, "contract").Should().Be("Sent");
+        Fact(lead, "contract").Should().Be($"has had our contract since {Day(Now.AddDays(-8))} (8 days) and has not signed");
         Fact(lead, "emailSequence").Should().Be($"Welcome, step 2 of 3, next on {Day(Now.AddDays(3))}");
         Fact(lead, "tags").Should().Contain("Sailor");
         Fact(lead, "ownFields").Should().Contain("Sailing, Wine");

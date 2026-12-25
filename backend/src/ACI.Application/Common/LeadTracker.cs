@@ -92,18 +92,26 @@ public static class LeadTracker
 
     /// <summary>
     /// The newest day on which the tracker says that somebody reached them, tried to, or met them, and which of these; null
-    /// when it names none up to <paramref name="today"/>. What has no day of its own, such as a contract, is not asked.
+    /// when it names none up to <paramref name="today"/>. When our contract went to them is told by <see cref="Contract"/>.
     /// </summary>
-    public static (DateOnly Day, string How)? LastContact(string? json, DateOnly today)
+    public static (DateOnly Day, string How, bool Reached)? LastContact(string? json, DateOnly today)
     {
         var fields = Read(json);
-        (DateOnly Day, string How)? On(string field, string how) => DayIn(fields, field) is DateOnly day && day <= today ? (day, how) : null;
+        (DateOnly Day, string How, bool Reached)? On(string field, string how, bool reached = true) => DayIn(fields, field) is DateOnly day && day <= today ? (day, how, reached) : null;
         return new[]
         {
             fields.GetValueOrDefault("meetingAttended") == "true" && !IsFollowUp(fields) ? On("meetingDate", "they came to the meeting") : null,
-            fields.GetValueOrDefault("outreachStatus") switch { "contacted" => On("outreachDate", "reached"), "attempted_no_answer" => On("outreachDate", "tried, nobody answered"), _ => null },
+            fields.GetValueOrDefault("outreachStatus") switch { "contacted" => On("outreachDate", "reached"), "attempted_no_answer" => On("outreachDate", "tried, nobody answered", false), _ => null },
         }.MaxBy(c => c?.Day);
     }
+
+    /// <param name="Sent">The day it went to them, where that was written down.</param>
+    public sealed record TrackedContract(DateOnly? Sent, bool Signed, DateOnly? SignedOn);
+
+    /// <summary>What the tracker says of our contract with them; null when it says of none, or that they did not sign it.</summary>
+    public static TrackedContract? Contract(string? json) =>
+        Read(json) is var fields && fields.GetValueOrDefault("contractStatus") == "yes" && fields.GetValueOrDefault("contractSigned") != "no"
+            ? new(DayIn(fields, "contractSentDate"), fields.GetValueOrDefault("contractSigned") == "yes", DayIn(fields, "signatureDate")) : null;
 
     /// <summary>The day to get in touch again, which the tracker keeps in the field of the meeting.</summary>
     public static DateOnly? FollowUpDay(string? json) => Read(json) is var fields && IsFollowUp(fields) ? DayIn(fields, "meetingDate") : null;

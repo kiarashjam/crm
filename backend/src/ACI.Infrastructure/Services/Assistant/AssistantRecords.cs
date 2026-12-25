@@ -134,16 +134,19 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("queue", l.QueueName);
         page.Fact("score", l.LeadScore);
         page.Fact("created", who.Day(l.CreatedAtUtc));
-        page.Fact("lastContact", (await LastTalks.OfLeadsAsync(_db, [id], who.UserId, who.Org, who.Zone, ct))[id].In(who.Zone));
+        var talk = (await LastTalks.OfLeadsAsync(_db, [id], who.UserId, who.Org, who.Zone, ct))[id];
+        page.Fact("lastContact", talk.In(who.Zone));
         page.Fact("converted", who.Day(l.ConvertedAtUtc));
         page.Fact("tracker", LeadTracker.Describe(l.PipelineState));
         // Where it stands, or was lost. The tracker of one lost by its status alone is empty, and would say to call them for the first time.
         var said = LeadStatusDerivation.DeriveStage(LeadStatusDerivation.ParsePipeline(l.PipelineState));
         int? step = l.IsConverted ? null : said.Terminal ? said.Phase : LeadStatusVocabulary.IsLost(l.Status) ? null : LeadPhases.Current(l.PipelineState);
+        var contract = ContractStand.Of(await ContractsIn(who).Where(c => c.LeadId == id).Select(ContractDays.Of).ToListAsync(ct), l.PipelineState, who.Zone);
         if (step is int at)
         {
             page.Fact("step", LeadTracker.Steps[at - 1].Name);
-            page.Fact("nextStep", LeadNextStep.For(l.PipelineState, false, l.LastContactedAt is DateTime spoke ? RegionalSettings.TodayIn(who.Zone, spoke) : null, who.Today)?.Action);
+            var last = l.LastContactedAt is DateTime spoke ? RegionalSettings.TodayIn(who.Zone, spoke) : (DateOnly?)null;
+            page.Fact("nextStep", (said.Terminal ? LeadNextStep.For(l.PipelineState, false, last, who.Today) : ContractStand.NextStep(l.PipelineState, contract, talk, last, who.Today))?.Action);
             page.Fact("lossReason", LeadTracker.LossReason(l.PipelineState));
         }
         page.Fact("emailSequence", await SequenceAsync("lead", id, who, ct));
@@ -154,6 +157,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         await CompaniesAsync(page, c => c.Id == l.CompanyId || c.Id == l.ConvertedToCompanyId, who, ct);
         await DealsAsync(page, d => d.Id == l.ConvertedToDealId, who, ct);
         await ContractsAsync(page, c => c.LeadId == id, who, ct);
+        page.Fact("contract", contract?.In(who.Zone));
         await MeetingRequestsAsync(page, id, who, ct);
         await TasksAsync(page, t => t.LeadId == id, who, ct);
         await MembersAsync(page, m => m.LeadId == id, who, ct);

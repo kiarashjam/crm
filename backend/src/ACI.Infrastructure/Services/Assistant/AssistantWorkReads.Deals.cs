@@ -173,6 +173,7 @@ public sealed partial class AssistantWorkReads
         if (groupBy != null)
         {
             var monthOf = state switch { "open" => "closes", "all" => "created", _ => "closedOn" };
+            var byStage = groupBy == "stage" && sort != "amount";
             var (groups, more) = Grouped(asked, found, d => groupBy switch
             {
                 "stage" => (d.StageId, StageOf(d)),
@@ -183,8 +184,9 @@ public sealed partial class AssistantWorkReads
                 "loss_reason" => (null, d.Reason),
                 _ => (null, MonthOf(monthOf switch { "closes" => ClosesOn(d), "created" => here.DayOf(d.CreatedAtUtc), _ => ClosedOn(d) })),
             }, months: groupBy == "month", (group, of) => group with { Sum = Money(of), GivenToNobody = groupBy == "owner" ? of.Count(d => d.OwnerId == null) : null },
-                worth: sort == "amount" && groupBy != "month" ? Worth : null);
-            answer = answer with { Groups = groups, MoreGroups = more, MonthOf = groupBy == "month" ? monthOf : null };
+                worth: sort == "amount" && groupBy != "month" ? Worth : null,
+                inOrder: byStage ? (id, name) => stages.TakeWhile(s => s.Id != id || (id == null && !DealStageMoves.SameName(s.Name, name))).Count() : null);
+            answer = answer with { Groups = groups, MoreGroups = more, MonthOf = groupBy == "month" ? monthOf : null, Order = byStage && groups.Count > 1 ? StageOrder : null };
             if (query.Take == null) return answer;
         }
         if (asked.Take == 0) return answer;
@@ -217,6 +219,9 @@ public sealed partial class AssistantWorkReads
             }).ToList(),
         };
     }
+
+    // "Offer sent 10, Date held 6" was read as if ten of them had an offer.
+    private const string StageOrder = "The groups stand in the order of the pipeline. A deal at a later stage is past the earlier ones: how many had an offer, for example, is that stage and all after it.";
 
     /// <param name="QuietDays">After how many days its deals go quiet, when it does not go by the workspace's.</param>
     private sealed record BoardPipeline(Guid Id, string Name, int? QuietDays);

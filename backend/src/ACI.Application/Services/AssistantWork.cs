@@ -210,7 +210,7 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     /// <summary>status, source, owner, month, step, loss_reason, town or tag.</summary>
     public string? GroupBy { get; init; }
 
-    /// <summary>newest, oldest, waiting_longest, score, name or last_contact.</summary>
+    /// <summary>newest, oldest, waiting_longest, score, name, last_contact or closest_to_contract, which <see cref="QuietSince"/> has by itself.</summary>
     public string? Sort { get; init; }
 }
 
@@ -218,14 +218,15 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
 /// <param name="TownIs">"their company's", when it is not their own.</param>
 /// <param name="Phone">Of a place, its contact person's.</param>
 /// <param name="Step">Where it is on the tracker; of a lost one, where it was lost.</param>
-/// <param name="NextStep">What the tracker says to do next.</param>
+/// <param name="NextStep">What to do next, by the tracker, the contract and the talks.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
 /// <param name="LastContact">When the team last spoke or wrote to them, and how, in words. This tells whether they were contacted, and not the status, which somebody can leave as it was.</param>
 /// <param name="AloneSince">In the order of the last contact: the day of it, or else the day they came.</param>
 /// <param name="DoNotContact">They have asked not to be contacted, whatever there is to do next.</param>
+/// <param name="Contract">How our contract with them stands, and since when, in words; null when there is none.</param>
 public sealed record AssistantLeadRow(
     Guid Id, string Name, string? Company, string? Town, string? TownIs, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
-    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact);
+    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact, string? Contract);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantCompanyQuery : AssistantWorkQuery
