@@ -395,7 +395,7 @@ public class AssistantClubTests
         Items(answer)[0].EnumerateObject().Select(p => p.Name).Should().Equal("memberId", "name", "level", "tier", "lastVisit", "cameSince", "renews");
         Items(answer)[0].GetProperty("lastVisit").GetDateTime().Should().Be(Day(-12, 18));
         Items(answer)[1].GetProperty("lastVisit").ValueKind.Should().Be(JsonValueKind.Null, "she never came");
-        Items(answer).Select(m => m.GetProperty("cameSince").GetString()).Should().Equal([null, $"event: Concert, {Named(-9)}"], "but to an event");
+        Items(answer).Select(m => m.GetProperty("cameSince").GetString()).Should().Equal([null, $"once: Concert (event), {Named(-9)}"], "but to an event");
         Names(await LookAsync(owner, new { what = "at_risk", take = 1, page = 2 })).Should().Equal("Anna Keller");
         Names(await LookAsync(owner, new { what = "at_risk", state = "watch" })).Should().Equal("Beat Keller");
         foreach (var preset in MemberPermissions.Presets.Where(p => p.Key != "owner"))
@@ -452,7 +452,7 @@ public class AssistantClubTests
 
         var answer = await LookAsync(owner, new { what = "not_seen" });
 
-        string carla = $"Carla Keller, never, , renews {Named(10)}, in 10 days", ines = $"Ines Keller, {Named(-45)}, booking: Dining room, {Named(-1)}, renews {Named(60)}", anna = $"Anna Keller, {Named(-50)}, event: Concert, {Named(-9)}, renews {Named(90)}";
+        string carla = $"Carla Keller, never, , renews {Named(10)}, in 10 days", ines = $"Ines Keller, {Named(-45)}, 2 times, last: Dining room (booking), {Named(-1)}, renews {Named(60)}", anna = $"Anna Keller, {Named(-50)}, 2 times, last: Concert (event), {Named(-9)}, renews {Named(90)}";
         Said(answer).Should().Equal([carla, ines, anna], "nobody came to a booking that was cancelled, missed or never marked");
         Groups(answer).Should().Be("No event and no booking either 1, Came to an event or a booking 2");
         answer.GetProperty("from").GetDateTime().Should().Be(RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(Zurich, Now).AddMonths(-1), Zurich), "left out, it is a month");
@@ -604,7 +604,7 @@ public class AssistantClubTests
         Groups(await LookAsync(owner, new { what = "visits", from = Named(-7) })).Should().Be("Lounge 5, Bar 1");
         var annas = await LookAsync(owner, new { what = "visits", member = anna, take = 1 });
         (annas.GetProperty("total").GetInt32(), Items(annas)[0].GetProperty("when").GetDateTime()).Should().Be((2, Day(-1, 23.5)));
-        annas.GetProperty("cameSince").GetString().Should().Be($"booking: Sauna, {Named(0)}", "her last visit is not when she was last here");
+        annas.GetProperty("cameSince").GetString().Should().Be($"once: Sauna (booking), {Named(0)}", "her last visit is not when she was last here");
         foreach (var other in new[] { await LookAsync(owner, new { what = "visits", member = beat }), today }) other.TryGetProperty("cameSince", out _).Should().BeFalse();
         annas.GetRawText().Should().NotContain("bad mood");
     }
@@ -622,7 +622,7 @@ public class AssistantClubTests
         Items(await LookAsync(owner, new { what = "circles" })).Take(2).Select(c => $"{c.GetProperty("name")} {c.GetProperty("members")}").Should().Equal("Wine 2", "Golf 1");
         await app.ChangeAsync(db => db.ClubReservations.Add(Booked(club, db.ClubMembers.Single(m => m.FirstName == "Beat").Id, "Sauna", Day(-3, 10))));
         Items(await LookAsync(owner, new { what = "circles", circle = "wine" })).Select(m => $"{m.GetProperty("name")}, {m.GetProperty("cameSince")}")
-            .Should().Equal("Anna Keller, ", $"Beat Keller, booking: Sauna, {Named(-3)}");
+            .Should().Equal("Anna Keller, ", $"Beat Keller, once: Sauna (booking), {Named(-3)}");
         await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "circles", circle = "Chess boxing" }))).ShouldSayAsync(HttpStatusCode.BadRequest, "Golf");
     }
 

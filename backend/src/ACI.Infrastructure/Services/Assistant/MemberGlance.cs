@@ -43,7 +43,7 @@ internal static class MemberGlance
             var soon = m.Status is "Active" or "Paused" && LookText.DaysSince(m.RenewsAtUtc, zone) is >= -RenewalMarks.SoonDays and <= 0;
             var coming = next[m.Id].OrderBy(n => n.At).ThenBy(n => n.What).ToList();
             return LookText.Join(", ",
-                came.TryGetValue(m.Id, out var since) ? $"last here for {since}" : m.LastVisit is DateTime visit ? $"last here {LookText.Day(visit, zone)}" : "never checked in",
+                came.TryGetValue(m.Id, out var later) ? $"last here for {later.Last}" : m.LastVisit is DateTime visit ? $"last here {LookText.Day(visit, zone)}" : "never checked in",
                 coming.Count == 0 ? null : "next: " + string.Join(" and ", coming.Take(MostNext).Select(n => $"{n.What} {LookText.Day(n.At, zone)} {LookText.Time(n.At, zone)}{Mark(n.Status)}")) + (coming.Count > MostNext ? $" and {coming.Count - MostNext} more" : ""),
                 soon ? $"renews: {RenewalMarks.Renews(m.RenewsAtUtc, renewing.Contains(m.Id), zone)}" : null,
                 m.Id == members[0] ? Reach(m.Phone, m.Email) : null);

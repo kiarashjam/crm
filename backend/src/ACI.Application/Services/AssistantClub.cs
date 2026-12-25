@@ -151,7 +151,7 @@ public sealed record ClubRenewalLook(
 
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
 /// <param name="LastVisit">None for somebody who never came.</param>
-/// <param name="CameSince">The last event or booking they came to on a later day, which is not a visit: "event: Concert, 2026-12-19".</param>
+/// <param name="CameSince">The events and bookings they came to on later days, which are no visits: "3 times, last: Concert (event), 2026-12-19".</param>
 /// <param name="Renews">The day, or "no, it ends on …" when it was marked as not renewing; within 30 days with how soon: "2027-01-12, in 18 days".</param>
 public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, string? CameSince, string Renews);
 

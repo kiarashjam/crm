@@ -387,7 +387,7 @@ public class AssistantFindTests
     }
 
     [Fact]
-    public async Task AMemberWhoCameToAnEventOrABookingHasItBesideTheLastVisit_TheLastOneOnly()
+    public async Task AMemberWhoCameToAnEventOrABookingHasItBesideTheLastVisit_AndHowOften()
     {
         await using var world = await OpenAsync((w, db) =>
         {
@@ -402,14 +402,43 @@ public class AssistantFindTests
 
         var facts = await FactsAsync();
         facts.GetProperty("lastVisit").GetDateTime().Should().BeCloseTo(Now.AddDays(-4), TimeSpan.FromSeconds(1));
-        facts.GetProperty("cameSince").GetString().Should().Be($"event: Carols by the fire, {Workspaces.WorkspaceToday.AddDays(-3):yyyy-MM-dd}");
+        facts.GetProperty("cameSince").GetString().Should().Be($"once: Carols by the fire (event), {Workspaces.WorkspaceToday.AddDays(-3):yyyy-MM-dd}", "the regatta was before the last visit");
 
         await world.App.ChangeAsync(db => db.ClubReservations.Add(new ClubReservation
         {
             Id = Guid.NewGuid(), OrganizationId = world.Club, MemberId = world.Ids["member"], MemberName = "Bruno Aebi", ResourceId = Guid.NewGuid(), ResourceName = "Salon Bleu", PartySize = 6,
             StartAtUtc = Now.AddDays(-1), EndAtUtc = Now.AddDays(-1).AddHours(2), Status = ReservationStatuses.Completed, CreatedAtUtc = Now, UpdatedAtUtc = Now,
         }));
-        (await FactsAsync()).GetProperty("cameSince").GetString().Should().Be($"booking: Salon Bleu, {Workspaces.WorkspaceToday.AddDays(-1):yyyy-MM-dd}");
+        (await FactsAsync()).GetProperty("cameSince").GetString().Should().Be($"2 times, last: Salon Bleu (booking), {Workspaces.WorkspaceToday.AddDays(-1):yyyy-MM-dd}");
+    }
+
+    [Fact]
+    public async Task TheHistoryOfAMemberHasTheirBookingsAndEvents_WithWhatBecameOfEach_AndTheOpenTasksThatNameThem()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            foreach (var (what, days, people, status) in new[] { ("Wine cellar", -20, 14, ReservationStatuses.Completed), ("Padel court", -9, 4, ReservationStatuses.Cancelled), ("Sauna", -7, 1, ReservationStatuses.NoShow), ("Terrace", -6, 2, ReservationStatuses.Confirmed) })
+                db.ClubReservations.Add(new ClubReservation
+                {
+                    Id = Guid.NewGuid(), OrganizationId = w.Club, MemberId = w.Ids["member"], MemberName = "Bruno Aebi", ResourceId = Guid.NewGuid(), ResourceName = what, PartySize = people,
+                    StartAtUtc = Now.AddDays(days), EndAtUtc = Now.AddDays(days).AddHours(2), Status = status, Notes = Secret, CreatedAtUtc = Now, UpdatedAtUtc = Now,
+                });
+            foreach (var (name, days, status, held) in new[] { ("Regatta", -12, RegistrationStatuses.CheckedIn, ClubEventStatuses.Completed), ("Advent market", -11, RegistrationStatuses.NoShow, ClubEventStatuses.Completed), ("Night walk", -10, RegistrationStatuses.Cancelled, ClubEventStatuses.Published), ("Called off", -8, RegistrationStatuses.Reserved, ClubEventStatuses.Cancelled) })
+            {
+                var ev = new ClubEvent { Id = Guid.NewGuid(), OrganizationId = w.Club, Name = name, Status = held, StartAtUtc = Now.AddDays(days), EndAtUtc = Now.AddDays(days).AddHours(2), CreatedAtUtc = Now, UpdatedAtUtc = Now };
+                db.ClubEvents.Add(ev);
+                db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = w.Club, EventId = ev.Id, MemberId = w.Ids["member"], Name = "Bruno Aebi", Status = status, RegisteredAtUtc = Now.AddDays(-30) });
+            }
+            foreach (var (title, status) in new[] { ("Member at risk: Bruno Aebi", ACI.Domain.Enums.TaskStatus.Todo), ("Thank Bruno Aebi", ACI.Domain.Enums.TaskStatus.Completed), ("Call Bruno", ACI.Domain.Enums.TaskStatus.Todo) })
+                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, AssigneeId = w.Anna.Id, Title = title, Status = status, DueDateUtc = Now.AddDays(2), CreatedAtUtc = Now });
+        });
+
+        var member = await world.RecordAsync(world.Vera.Client, "member");
+
+        member.GetProperty("history").EnumerateArray().Select(h => $"{h.GetProperty("what")}: {h.GetProperty("text")}").Should().Equal(
+            "visit: Bar, with 2 guests", "booking: Terrace, 2 people, nobody marked whether they came", "booking: Sauna, 1 person, did not come", "booking: Padel court, 4 people, cancelled", "event: Night walk, cancelled",
+            "event: Advent market, did not come", "event: Regatta", "booking: Wine cellar, 14 people");
+        Related(member).Where(r => r.Item1 == "task").Should().Equal(("task", "Member at risk: Bruno Aebi"));
     }
 
     [Fact]

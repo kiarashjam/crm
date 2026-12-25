@@ -177,7 +177,7 @@ public class AssistantSearchTests
             db.ClubEvents.Add(carols);
             db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = world.Club, EventId = carols.Id, MemberId = world.Ids["member"], Name = "Bruno Aebi", Status = RegistrationStatuses.CheckedIn, RegisteredAtUtc = Now });
         });
-        (await DetailAsync()).Should().Be($"Gold, Active, last here for event: Carols, {On(-2)[..10]}, next: Salon Bleu {On(5)} (not confirmed) and Summer concert {On(12)}, renews: {Workspaces.WorkspaceToday.AddDays(12):yyyy-MM-dd}, in 12 days, {reach}");
+        (await DetailAsync()).Should().Be($"Gold, Active, last here for Carols (event), {On(-2)[..10]}, next: Salon Bleu {On(5)} (not confirmed) and Summer concert {On(12)}, renews: {Workspaces.WorkspaceToday.AddDays(12):yyyy-MM-dd}, in 12 days, {reach}");
 
         // Said once, of the one who fits best.
         await world.App.ChangeAsync(db => db.ClubMembers.Add(new ClubMember

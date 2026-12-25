@@ -50,8 +50,13 @@ public sealed partial class AssistantRecords
         await MembersAsync(page, x => x.Id == m.ReferredByMemberId, who, ct, _ => "introduced them");
         var now = DateTime.UtcNow;
         await BookingsAsync(page, b => b.MemberId == id && b.EndAtUtc >= now && ReservationStatuses.Holding.Contains(b.Status), who, ct, sayNext: true);
+        await PastBookingsAsync(page, id, now, who, ct);
         await SignUpsAsync(page, id, now, who, ct);
         await VisitsAsync(page, id, who, ct);
+        // A task has no member of its own: the ones that CadenceE makes for a member at risk have the name in the title.
+        var name = $"{m.FirstName} {m.LastName}";
+        var named = !string.IsNullOrWhiteSpace(m.FirstName) && !string.IsNullOrWhiteSpace(m.LastName);
+        await TasksAsync(page, t => (m.ContactId != null && t.ContactId == m.ContactId) || (named && t.Title.Contains(name)), who, ct);
         return page;
     }
 
@@ -64,21 +69,40 @@ public sealed partial class AssistantRecords
         return CustomFieldValues.Options(field).Where(o => chosen.Contains(o, StringComparer.OrdinalIgnoreCase)).ToList();
     }
 
-    /// <summary>The events they are down for are related to them, those they came to are history.</summary>
+    /// <summary>The bookings that are over, and what became of each: whoever came to one was here, visit or not.</summary>
+    private async Task PastBookingsAsync(Page page, Guid memberId, DateTime now, Asker who, CancellationToken ct)
+    {
+        var past = _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == who.Org && b.MemberId == memberId && b.EndAtUtc < now);
+        var last = await past.OrderByDescending(b => b.StartAtUtc).Take(Page.MaxHistory).Select(b => new { b.Id, b.ResourceName, b.PartySize, b.StartAtUtc, b.Status }).ToListAsync(ct);
+        page.Happened(last.Select(b => new LookHistoryDto(LookText.Utc(b.StartAtUtc), "booking", null,
+                LookText.Join(", ", b.ResourceName, LookText.Count(b.PartySize, "person", "people"), BecameOf(b.Status)), Kind: LookKinds.Booking, Id: b.Id)),
+            last.Count < Page.MaxHistory ? 0 : await past.CountAsync(ct) - last.Count);
+    }
+
+    /// <summary>What became of a booking or a place at an event that is over; null when they came.</summary>
+    private static string? BecameOf(string status) => status switch
+    {
+        ReservationStatuses.CheckedIn or ReservationStatuses.Completed => null,
+        ReservationStatuses.NoShow => "did not come",
+        ReservationStatuses.Pending or ReservationStatuses.Confirmed or RegistrationStatuses.Reserved => "nobody marked whether they came",
+        RegistrationStatuses.Waitlisted => "stayed on the waiting list",
+        _ => LookText.Words(status)?.ToLowerInvariant(),
+    };
+
+    /// <summary>The events they are down for are related to them, those that are over are history.</summary>
     private async Task SignUpsAsync(Page page, Guid memberId, DateTime now, Asker who, CancellationToken ct)
     {
         var all = await (
             from r in _db.ClubEventRegistrations.AsNoTracking()
             join e in _db.ClubEvents.AsNoTracking() on r.EventId equals e.Id
             where r.OrganizationId == who.Org && r.MemberId == memberId
-                && (r.Status == RegistrationStatuses.CheckedIn
-                    || (e.EndAtUtc >= now && e.Status != ClubEventStatuses.Cancelled && r.Status != RegistrationStatuses.Cancelled))
+                && (r.Status == RegistrationStatuses.CheckedIn || (e.Status != ClubEventStatuses.Cancelled && (e.EndAtUtc < now || r.Status != RegistrationStatuses.Cancelled)))
             orderby e.StartAtUtc
-            select new { e.Id, e.Name, e.StartAtUtc, r.Status, r.CheckedInAtUtc }).ToListAsync(ct);
-        page.Fact("nextEvents", all.Where(e => e.Status != RegistrationStatuses.CheckedIn).Take(3)
+            select new { e.Id, e.Name, e.StartAtUtc, r.Status, r.CheckedInAtUtc, IsHistory = r.Status == RegistrationStatuses.CheckedIn || e.EndAtUtc < now }).ToListAsync(ct);
+        page.Fact("nextEvents", all.Where(e => !e.IsHistory).Take(3)
             .Select(e => new { eventId = e.Id, name = e.Name, starts = LookText.Utc(e.StartAtUtc), state = LookText.Words(e.Status) }).ToList());
         foreach (var e in all)
-            if (e.Status == RegistrationStatuses.CheckedIn) page.Happened(e.CheckedInAtUtc ?? e.StartAtUtc, "event", null, e.Name, LookKinds.Event, e.Id);
+            if (e.IsHistory) page.Happened(e.CheckedInAtUtc ?? e.StartAtUtc, "event", null, LookText.Join(", ", e.Name, BecameOf(e.Status)), LookKinds.Event, e.Id);
             else page.Relate(LookKinds.Event, e.Id, e.Name, LookText.Join(", ", who.Time(e.StartAtUtc), LookText.Words(e.Status)), e.StartAtUtc);
     }
 
@@ -88,7 +112,7 @@ public sealed partial class AssistantRecords
         var last = await visits.OrderByDescending(v => v.VisitedAtUtc).Take(Page.MaxHistory).Select(v => new { v.VisitedAtUtc, v.Venue, v.GuestCount }).ToListAsync(ct);
         var seen = last.FirstOrDefault()?.VisitedAtUtc;
         page.Fact("lastVisit", seen);
-        page.Fact("cameSince", (await CameToo.SinceAsync(_db, who.Org, new Dictionary<Guid, DateTime?> { [memberId] = seen }, who.Zone, ct)).GetValueOrDefault(memberId));
+        page.Fact("cameSince", (await CameToo.SinceAsync(_db, who.Org, new Dictionary<Guid, DateTime?> { [memberId] = seen }, who.Zone, ct)).GetValueOrDefault(memberId)?.ToString());
         page.Happened(
             last.Select(v => new LookHistoryDto(LookText.Utc(v.VisitedAtUtc), "visit", null, LookText.Join(", ", v.Venue, v.GuestCount > 0 ? $"with {LookText.Count(v.GuestCount, "guest", "guests")}" : null))),
             last.Count < Page.MaxHistory ? 0 : await visits.CountAsync(ct) - last.Count);
