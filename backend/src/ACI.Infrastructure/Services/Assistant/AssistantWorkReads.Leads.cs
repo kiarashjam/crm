@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
+using ACI.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACI.Infrastructure.Services.Assistant;
@@ -146,22 +147,28 @@ public sealed partial class AssistantWorkReads
         }
         if (groupBy != null && query.Take == null) return answer;
 
+        var page = PageOf(asked, (sort switch
+        {
+            "oldest" => found.OrderBy(l => l.CreatedAtUtc),
+            "waiting_longest" => found.OrderByDescending(l => l.Waits).ThenBy(l => l.CreatedAtUtc),
+            "score" => found.OrderByDescending(l => l.Score ?? int.MinValue),
+            "name" => found.OrderBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal),
+            // Those nobody has spoken to for longest first.
+            "last_contact" => found.OrderBy(l => l.LastContactedAt ?? DateTime.MinValue).ThenBy(l => l.CreatedAtUtc),
+            _ => found.OrderByDescending(l => l.CreatedAtUtc),
+        }).ThenBy(l => l.Id));
+        var stopped = await StoppedAsync(page, organizationId, ct);
         return answer with
         {
-            Items = (sort switch
-            {
-                "oldest" => found.OrderBy(l => l.CreatedAtUtc),
-                "waiting_longest" => found.OrderByDescending(l => l.Waits).ThenBy(l => l.CreatedAtUtc),
-                "score" => found.OrderByDescending(l => l.Score ?? int.MinValue),
-                "name" => found.OrderBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal),
-                // Those nobody has spoken to for longest first.
-                "last_contact" => found.OrderBy(l => l.LastContactedAt ?? DateTime.MinValue).ThenBy(l => l.CreatedAtUtc),
-                _ => found.OrderByDescending(l => l.CreatedAtUtc),
-            }).ThenBy(l => l.Id).Skip((asked.Page - 1) * asked.Take).Take(asked.Take).Select(l => new AssistantLeadRow(
+            Items = page.Select(l => new AssistantLeadRow(
                 l.Id, l.Name, l.Company, l.Town, l.State, l.Status, l.Step, l.Next?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
-                l.LastContactedAt is DateTime at ? here.DayOf(at) : null, l.Score, l.Reason)).ToList(),
+                l.LastContactedAt is DateTime at ? here.DayOf(at) : null, l.Score, l.Reason, stopped.Contains(l.Id))).ToList(),
         };
     }
+
+    /// <summary>Those of them who have asked not to be contacted.</summary>
+    private Task<HashSet<Guid>> StoppedAsync(IEnumerable<LeadFacts> leads, Guid organizationId, CancellationToken ct) =>
+        DoNotContactRules.LeadsAsync(_db, organizationId, leads.Select(l => l.Id).ToList(), ct);
 
     /// <summary>These leads, with what their status and tracker say together: whether each is lost, where it is, and what to do next.</summary>
     private static async Task<List<LeadFacts>> JudgedAsync(IQueryable<Lead> leads, Place here, CancellationToken ct)

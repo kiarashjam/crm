@@ -153,7 +153,7 @@ public sealed partial class AssistantWorkReads
         }
 
         var pace = await deals.PaceOf(_db, userId, organizationId).ToDictionaryAsync(p => p.DealId, ct);
-        var page = (sort switch
+        var page = PageOf(asked, (sort switch
         {
             "amount" => found.OrderByDescending(d => d.Amount ?? decimal.MinValue),
             "newest" => found.OrderByDescending(d => d.CreatedAtUtc),
@@ -162,7 +162,7 @@ public sealed partial class AssistantWorkReads
             // The last ones that were won or lost, else the next ones that should be.
             _ when state is "won" or "lost" => found.OrderByDescending(d => d.ClosedAtUtc ?? DateTime.MinValue),
             _ => found.OrderBy(d => d.ExpectedCloseDateUtc ?? DateTime.MaxValue),
-        }).ThenBy(d => d.Id).Skip((asked.Page - 1) * asked.Take).Take(asked.Take).ToList();
+        }).ThenBy(d => d.Id));
 
         var shown = page.Select(d => (Guid?)d.Id).ToList();
         var spoken = await _db.Activities.AsNoTracking()

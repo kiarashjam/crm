@@ -70,7 +70,9 @@ public sealed partial class AssistantWorkReads
 
     /// <summary>The page that was asked for, of rows in their order.</summary>
     private static AssistantWorkList<TRow> PageOf<T, TRow>(Asked asked, Scope scope, IReadOnlyCollection<T> found, IEnumerable<T> inOrder, Func<T, TRow> row) =>
-        new(found.Count, asked.Page, inOrder.Skip((asked.Page - 1) * asked.Take).Take(asked.Take).Select(row).ToList()) { Who = scope.Who };
+        new(found.Count, asked.Page, PageOf(asked, inOrder).Select(row).ToList()) { Who = scope.Who };
+
+    private static List<T> PageOf<T>(Asked asked, IEnumerable<T> inOrder) => inOrder.Skip((asked.Page - 1) * asked.Take).Take(asked.Take).ToList();
 
     // ── Tasks ────────────────────────────────────────────────────────────────
 
@@ -155,8 +157,9 @@ public sealed partial class AssistantWorkReads
         var found = (await JudgedAsync(leads, here, ct))
             .Where(l => l.Next != null && asked.WordsAreIn(l.Name, l.Company, l.Town, l.ContactPerson, l.Owner, Kind(l), l.Next.Action)).ToList();
         var inOrder = found.OrderByDescending(l => l.Next!.Priority).ThenBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal).ThenBy(l => l.Id);
+        var stopped = await StoppedAsync(PageOf(asked, inOrder), scope.OrganizationId, ct);
         return PageOf(asked, scope, found, inOrder, l => new AssistantNextStepRow(
-            l.Id, l.Name, l.Company, l.Status, Kind(l), l.Next!.Action, l.Next.Because, l.Owner, l.LastContactedAt is DateTime at ? here.DayOf(at) : null)) with
+            l.Id, l.Name, l.Company, l.Status, Kind(l), l.Next!.Action, l.Next.Because, l.Owner, l.LastContactedAt is DateTime at ? here.DayOf(at) : null, stopped.Contains(l.Id))) with
         {
             GivenToNobody = found.Count(l => l.OwnerId == null),
             Groups = Grouped(found, l => (null, Kind(l)), months: false).Groups,

@@ -136,6 +136,34 @@ public class AssistantLeadsTests
             .GetProperty("nextStep").ValueKind.Should().Be(JsonValueKind.Null, "its tracker is empty, but nobody has to call somebody who is lost");
     }
 
+    [Fact]
+    public async Task WhoAskedNotToBeContactedIsMarked_HoweverTheClubKnowsThem()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            Lead Named(string name) => db.Leads.Single(l => l.Name == name);
+            Stopped("Made from the lead", team.Org, c => c.ConvertedFromLeadId = Named("Called twice").Id);
+            Stopped("With the same address", team.Org, c => c.Email = $" {Named("Imported").Email.ToUpperInvariant()}");
+            Stopped("Of another workspace", Guid.NewGuid(), c => c.Email = Named("Said yes").Email);
+
+            void Stopped(string name, Guid workspace, Action<Contact> how)
+            {
+                var contact = new Contact { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = workspace, Name = name, Email = "stopped@example.com", DoNotContact = true, CreatedAtUtc = Now };
+                how(contact);
+                db.Contacts.Add(contact);
+            }
+        });
+
+        var claude = await team.App.ClaudeAsync(team.Rep, team.Org);
+        Marked(await LookAsync(claude, "leads", new { })).Should().BeEquivalentTo("Called twice", "Imported");
+        Marked(await LookAsync(claude, "work", new { what = "next_steps", who = "team" })).Should().BeEquivalentTo("Called twice", "Imported");
+
+        static IEnumerable<string> Marked(JsonElement answer) =>
+            answer.GetProperty("items").EnumerateArray().Where(l => l.GetProperty("doNotContact").GetBoolean()).Select(l => l.GetProperty("name").GetString()!);
+    }
+
     [Theory]
     [InlineData("""{"statuses":["New","Hot"]}""", "There is no status \"Hot\". Choose one of: New, Contacted, Contract Pending, Lost / Not Interested, Signed.")]
     [InlineData("""{"sources":["Radio"]}""", "There is no source \"Radio\". Choose one of: Fair, ")]

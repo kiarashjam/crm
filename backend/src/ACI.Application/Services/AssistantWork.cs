@@ -154,9 +154,10 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
 /// <param name="Step">Where it is on the tracker; of a lost one, where it was lost.</param>
 /// <param name="NextStep">What the tracker says to do next.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
+/// <param name="DoNotContact">They have asked not to be contacted, whatever there is to do next.</param>
 public sealed record AssistantLeadRow(
     Guid Id, string Name, string? Company, string? Town, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
-    DateOnly Came, int? WaitingDays, DateOnly? LastContact, int? Score, string? LossReason);
+    DateOnly Came, int? WaitingDays, DateOnly? LastContact, int? Score, string? LossReason, bool DoNotContact);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantToDoQuery : AssistantWorkQuery
@@ -199,7 +200,7 @@ public sealed record AssistantTaskRow(
 /// <param name="Id">The lead.</param>
 /// <param name="Step">What kind of step it is, in two or three words.</param>
 public sealed record AssistantNextStepRow(
-    Guid Id, string Name, string? Company, string Status, string Step, string Action, string Because, string? Owner, DateOnly? LastContact);
+    Guid Id, string Name, string? Company, string Status, string Step, string Action, string Because, string? Owner, DateOnly? LastContact, bool DoNotContact);
 
 /// <param name="How">video, address, hotel, in person or phone.</param>
 /// <param name="Place">What the person typed on the website.</param>
