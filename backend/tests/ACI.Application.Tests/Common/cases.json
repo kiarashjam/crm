@@ -94,6 +94,8 @@
   {"say":"The same with its country","words":["+33.6.12.34.56.78"],"find":[["m3","exact",1.02,null,null]],"counts":{"member":1}},
   {"say":"A day in numbers","words":["meeting 30.12.2026"],"find":[["g1","close",0.945,null,null]],"counts":{"meeting":1}},
   {"say":"Of a long question the name at the end is not cut off","words":["can you please tell me what the phone number of this man Philippe de Weck is"],"find":[["c2","exact",1.13,"philippe weck",null]],"counts":{"contact":1}},
-  {"say":"oe for ö, in a legal form","words":["Hofer & Soehne"],"find":[["k1","exact",1.05,"hofer",null],["v1","exact",1.043,"hofer",null],["c3","exact",1.005,"hofer","company: Weinhandlung Hofer & Söhne"]],"counts":{"company":1,"private_event":1,"contact":1}}
+  {"say":"oe for ö, in a legal form","words":["Hofer & Soehne"],"find":[["k1","exact",1.05,"hofer",null],["v1","exact",1.043,"hofer",null],["c3","exact",1.005,"hofer","company: Weinhandlung Hofer & Söhne"]],"counts":{"company":1,"private_event":1,"contact":1}},
+  {"say":"A family by its name","words":["la famille Jaquet"],"find":[["l1","exact",1.05,"jaquet",null],["d1","exact",1.05,"jaquet",null],["n1","exact",1.005,"jaquet","about: Mariage Jaquet"]],"counts":{"lead":1,"deal":1,"note":1}},
+  {"say":"The title of a person says nothing","words":["Mme Prof. Jaquet"],"find":[["l1","exact",1.05,"jaquet",null],["d1","exact",1.05,"jaquet",null],["n1","exact",1.005,"jaquet","about: Mariage Jaquet"]],"counts":{"lead":1,"deal":1,"note":1}}
  ]
 }
