@@ -518,6 +518,10 @@ public class AssistantEffectsTests
             steps.Select(s => Step(Text(s, "do"), Text(s, "what"), Text(s, "who") ?? did.Worker)).Should().Equal(did.Steps.Select(s => s.What));
             steps.Select(s => Text(s, "at") is null ? now : s.GetProperty("at").GetDateTime()).Zip(did.Steps).Should().OnlyContain(x => (x.First - x.Second.AtUtc).Duration() < TimeSpan.FromSeconds(1), "each comes when it was said to");
             rule.GetProperty("writesToPerson").GetBoolean().Should().Be(did.Wrote);
+            // Two colleagues can have one name, and whoever asks is told "you" by the id.
+            var people = await team.App.Services.Read(db => db.Users.ToDictionary(u => u.Id.ToString(), u => u.Name));
+            steps.Where(s => Text(s, "do") is "task" or "tell" or "assign" && Text(s, "who") != null).Should().OnlyContain(s => people[Text(s, "whoId")!] == Text(s, "who"));
+            steps.Where(s => Text(s, "do") is "email" or "sequence").Should().OnlyContain(s => Text(s, "whoId") == null, "it goes to the lead or the member");
         }
         return said;
     }

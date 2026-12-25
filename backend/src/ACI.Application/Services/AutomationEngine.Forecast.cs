@@ -14,7 +14,8 @@ public sealed record AutomationForecast(string Name, bool WritesToPerson, IReadO
 /// <param name="Who">Whom it reaches; null for a task of whoever works the record by then.</param>
 /// <param name="At">When it comes; null at once.</param>
 /// <param name="Only">What is still to be decided by then: "if status is Signed"; null when nothing is.</param>
-public sealed record AutomationForecastStep(string Do, string? What, string? Who, DateTime? At, string? Only);
+/// <param name="WhoId">The colleague it reaches, whom somebody else may share the name with; null for the lead or the member.</param>
+public sealed record AutomationForecastStep(string Do, string? What, string? Who, DateTime? At, string? Only, Guid? WhoId = null);
 
 /// <summary>What the rules would do, before anything happens.</summary>
 /// <remarks>
@@ -48,7 +49,7 @@ public sealed partial class AutomationEngine
             if (Record is Deal deal) deal.AssigneeId = owner;
         }
 
-        public string NameOf(Guid person) => People.GetValueOrDefault(person) ?? "somebody";
+        public string? NameOf(Guid? person) => person is Guid id ? People.GetValueOrDefault(id) ?? "somebody" : null;
     }
 
     /// <summary>How far one rule has been followed.</summary>
@@ -65,7 +66,7 @@ public sealed partial class AutomationEngine
         public bool Given { get; set; }
 
         /// <summary>Who works the record, or gets what nobody is named for; null when it may be anybody by then.</summary>
-        public required string? Worker { get; set; }
+        public required Guid? Worker { get; set; }
 
         public bool Writes { get; set; }
 
@@ -120,7 +121,7 @@ public sealed partial class AutomationEngine
                 Hours = SendWindows.Parse(rule.SendWindowJson),
                 AtUtc = start,
                 Later = atUtc != null,
-                Worker = atUtc != null && HasOwner(run) ? null : prospect.NameOf(prospect.Owner ?? run.ActorUserId),
+                Worker = atUtc != null && HasOwner(run) ? null : prospect.Owner ?? run.ActorUserId,
             };
             await FollowAsync(prospect, walk, AutomationSteps.Parse(run.StepsJson), null, ct);
             if (walk.Steps.Count > 0) starting.Add(new AutomationForecast(run.RuleName, walk.Writes, walk.Steps));
@@ -176,7 +177,7 @@ public sealed partial class AutomationEngine
             {
                 if (type == AutomationStepTypes.SendEmail) walk.WaitUntil(SendWindows.NextOpening(walk.Hours, prospect.Zone, walk.AtUtc));
                 if (await ForeseeAsync(prospect, walk, type, config, only != null, ct) is not { } foreseen) continue;
-                walk.Steps.Add(new AutomationForecastStep(foreseen.Do, foreseen.What, foreseen.Who, walk.Later ? walk.AtUtc : null, only));
+                walk.Steps.Add(new AutomationForecastStep(foreseen.Do, foreseen.What, foreseen.Who ?? prospect.NameOf(foreseen.WhoId), walk.Later ? walk.AtUtc : null, only, foreseen.WhoId));
                 walk.Writes |= foreseen.Writes;
             }
         }
@@ -193,7 +194,7 @@ public sealed partial class AutomationEngine
     }
 
     /// <summary>What an action would do, and whether the person gets email by it; null when it would do nothing.</summary>
-    private async Task<(string Do, string? What, string? Who, bool Writes)?> ForeseeAsync(
+    private async Task<(string Do, string? What, string? Who, Guid? WhoId, bool Writes)?> ForeseeAsync(
         Prospect prospect, Walk walk, string type, IReadOnlyDictionary<string, string> config, bool perhaps, CancellationToken ct)
     {
         var run = walk.Run;
@@ -204,17 +205,17 @@ public sealed partial class AutomationEngine
         {
             case AutomationStepTypes.CreateTask:
                 var title = Value(config, "title");
-                return ("task", string.IsNullOrWhiteSpace(title) ? "Follow up" : title.Trim(), Chosen("assigneeId") is Guid chosen ? prospect.NameOf(chosen) : walk.Worker, false);
+                return ("task", string.IsNullOrWhiteSpace(title) ? "Follow up" : title.Trim(), null, Chosen("assigneeId") ?? walk.Worker, false);
 
             case AutomationStepTypes.Notify:
-                return ("tell", null, prospect.NameOf(Chosen("userId") ?? run.AssigneeId ?? run.ActorUserId), false);
+                return ("tell", null, null, Chosen("userId") ?? run.AssigneeId ?? run.ActorUserId, false);
 
             case AutomationStepTypes.Assign:
                 if (Chosen("userId") is not Guid next || !HasOwner(run)) return null;
                 if (!walk.Later && !perhaps) prospect.Give(next);
                 walk.Given = true;
-                walk.Worker = prospect.NameOf(next);
-                return ("assign", null, walk.Worker, false);
+                walk.Worker = next;
+                return ("assign", null, null, next, false);
 
             case AutomationStepTypes.SendEmail:
                 var subject = Value(config, "subject");
@@ -223,8 +224,8 @@ public sealed partial class AutomationEngine
                     ? (prospect.View.MemberName, prospect.View.MemberEmail, PurposeOf(config))
                     : (prospect.Lead.Name, prospect.Lead.Email, null);
                 if (string.IsNullOrWhiteSpace(address) || await RefusesAsync(address.Trim(), purpose)) return null;
-                var values = MergeFields.For(name, address, prospect.Lead.CompanyName, walk.Worker ?? prospect.NameOf(prospect.Owner ?? run.ActorUserId), prospect.Workspace);
-                return ("email", MergeFields.Fill(subject, values).Trim(), name, true);
+                var values = MergeFields.For(name, address, prospect.Lead.CompanyName, prospect.NameOf(walk.Worker ?? prospect.Owner ?? run.ActorUserId), prospect.Workspace);
+                return ("email", MergeFields.Fill(subject, values).Trim(), name, null, true);
 
             case AutomationStepTypes.AddToSequence:
                 if (run.LeadId is not Guid lead || !Guid.TryParse(Value(config, "sequenceId"), out var sequenceId)
@@ -233,7 +234,7 @@ public sealed partial class AutomationEngine
                     || await _targets.FindOpenEnrollmentAsync(sequence.Id, lead, ct) != null
                     || SequenceService.StopReason(prospect.Lead) != null
                     || (prospect.Lead.Email is { Length: > 0 } theirs && await RefusesAsync(theirs, null))) return null;
-                return ("sequence", sequence.Name, prospect.Lead.Name,
+                return ("sequence", sequence.Name, prospect.Lead.Name, null,
                     !string.IsNullOrWhiteSpace(prospect.Lead.Email) && sequence.Steps.Any(s => string.Equals(s.Type.Trim(), "email", StringComparison.OrdinalIgnoreCase)));
 
             default:
