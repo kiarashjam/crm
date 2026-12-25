@@ -74,6 +74,8 @@ public static class AssistantAddresses
         "POST /api/events/{eventId:guid}/attendees",
         "PUT /api/events/{eventId:guid}/attendees/{attendeeId:guid}",
         "POST /api/renewals/stage",
+        // An application's next step, never the yes, and a note for the committee without theirs being shown (IAssistantApplications).
+        "POST /api/assistant/applications/{id:guid}/step",
         // The sales work and its tasks: less than the person may (AssistantWorkChanges), and a task's answer without who owes what.
         "PUT /api/tasks/{id:guid}",
         "POST /api/tasks/{id:guid}/comments",

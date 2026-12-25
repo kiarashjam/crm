@@ -92,6 +92,8 @@ The same words mean the same in all of them, and what is not known is said to be
 - deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
 - answer a meeting request; stop or continue the emails of a sequence
 - book, move or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
+- move an application under review, onto the waiting list, to a no, or open it again (`applications/{id}/step`). The
+  applicant gets no message. What the person says with it is added below the committee's notes, which are not shown
 - check a member in, with the number of guests. The loyalty points follow, as in the app. Whoever may delete
   records can take a check-in back for a day (`POST /api/visits/{id}/take-back`), and the points go with it
 
@@ -103,7 +105,7 @@ about there too: what the person's role or Claude may not do is refused before a
 
 **What stays in the app**, although the person may do it there: deleting, merging, archiving and
 converting; contracts, signatures and deposits; sending an email; charges and payments; who came to a
-booking or an event, and no-shows; renewing or ending a membership; deciding on an application; publishing
+booking or an event, and no-shows; renewing or ending a membership; the yes to an application; publishing
 an event; imports, exports, settings, users and rules. `AssistantWorkChanges` and `AssistantClubChanges`
 say which fields of an open address Claude may not touch.
 

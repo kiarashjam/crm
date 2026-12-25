@@ -224,7 +224,8 @@ public class HubFieldsTests
         await Reads("a member", anna.GetAsync($"/api/assistant/look/record/member/{world.Ids["member"]}"), "facts.tier facts.joined facts.renews facts.onlyInTheApp facts.lastVisit "
             + "facts.nextBooking.bookingId facts.nextBooking.space facts.nextBooking.starts facts.nextBooking.people facts.nextBooking.state facts.nextEvents.eventId facts.nextEvents.name facts.nextEvents.starts facts.nextEvents.state");
         await world.App.ChangeAsync(db => db.ClubApplications.Single(a => a.Id == world.Ids["applicant"]).Status = ApplicationStatuses.Submitted);
-        await Reads("an applicant", anna.GetAsync($"/api/assistant/look/record/applicant/{world.Ids["applicant"]}"), "emails facts.tier facts.applied facts.waitingDays");
+        await Reads("an applicant", anna.GetAsync($"/api/assistant/look/record/applicant/{world.Ids["applicant"]}"), "emails facts.tier facts.applied facts.waitingDays version");
+        await Reads("a step of an application", anna.PostAsync($"/api/assistant/applications/{world.Ids["applicant"]}/step", Body(new { state = "under review", note = "Called" })), "state");
         await Reads("people", anna.GetAsync("/api/assistant/look/people"), "items.id items.name items.team items.mayGetWork");
         await Reads("choices", anna.GetAsync("/api/assistant/look/choices"), "leadStatuses leadSources leadLossReasons.id leadLossReasons.name leadLossReasons.whose dealLossReasons.id dealLossReasons.name "
             + "trackerSteps.name trackerSteps.questions.field trackerSteps.questions.dayField trackerSteps.questions.choices.id trackerSteps.questions.choices.name pipelines.id pipelines.name "

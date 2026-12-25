@@ -253,6 +253,7 @@ public static class DependencyInjection
         services.AddScoped<IAssistantLeadOwners, ACI.Infrastructure.Services.Assistant.AssistantLeadOwners>();
         services.AddScoped<IAssistantEffects, AssistantEffects>();
         services.AddScoped<IAssistantTags, AssistantTags>();
+        services.AddScoped<IAssistantApplications, AssistantApplications>();
 
         services.AddDataProtection().SetApplicationName("ACI");
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
