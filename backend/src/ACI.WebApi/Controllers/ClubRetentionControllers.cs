@@ -1,4 +1,5 @@
 using ACI.Application.Common;
+using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
 using ACI.Domain.Common;
@@ -200,11 +201,13 @@ public class RenewalsController : ControllerBase
 {
     private readonly IClubRenewals _renewals;
     private readonly ICurrentUserService _user;
+    private readonly IAuditService _audit;
 
-    public RenewalsController(IClubRenewals renewals, ICurrentUserService user)
+    public RenewalsController(IClubRenewals renewals, ICurrentUserService user, IAuditService audit)
     {
         _renewals = renewals;
         _user = user;
+        _audit = audit;
     }
 
     /// <summary>The renewals ending in the window, by stage.</summary>
@@ -232,13 +235,19 @@ public class RenewalsController : ControllerBase
     public async Task<ActionResult<RenewalCardDto>> SetStage([FromBody] RenewalStageRequest request, CancellationToken ct)
     {
         if (_user.UserId is not { } userId || _user.CurrentOrganizationId is not Guid org) return Unauthorized();
+        var isClaude = AssistantSession.Of(User) != null;
+        if (isClaude && request.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
         var (version, versionError) = Request.ExpectedVersion(request.Version);
         if (versionError != null) return versionError.ToProblemResult();
         request.Version = version;
         var result = await _renewals.SetStageAsync(org, userId, request, ct);
         if (!result.IsSuccess) return result.Error.ToProblemResult();
         if (result.Value.Version is Guid saved) Response.SetETag(saved);
-        return Ok(result.Value);
+        if (!isClaude) return Ok(result.Value);
+        // The mark keeps the person's name; that it came through Claude is a line in the member's history.
+        var (name, stage) = (result.Value.Name, LookInput.Plain(result.Value.Stage));
+        await _audit.RecordAsync(userId, _user.UserName, org, new RecordAuditEventRequest("member", request.MemberId, name, "updated", $"Renewal marked {stage.ToLowerInvariant()}"), CancellationToken.None);
+        return Ok(new { result.Value.MemberId, name, stage, result.Value.Version });
     }
 }
 

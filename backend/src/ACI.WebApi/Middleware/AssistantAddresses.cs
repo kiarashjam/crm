@@ -49,6 +49,12 @@ public static class AssistantAddresses
     {
         "POST /api/activities",
         "POST /api/tasks",
+        // A booking, a place at an event and a renewal's mark: less than the person may (AssistantClubChanges).
+        "POST /api/reservations",
+        "PUT /api/reservations/{id:guid}",
+        "POST /api/events/{eventId:guid}/attendees",
+        "PUT /api/events/{eventId:guid}/attendees/{attendeeId:guid}",
+        "POST /api/renewals/stage",
     };
 
     /// <summary>The address a request found, as the lists name it; null when it found none.</summary>
