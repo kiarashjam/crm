@@ -419,6 +419,14 @@ public class AssistantToDoTests
             $"Kathrin Aebischer: declined on {Day(-10)}, a reason is written on the contract in CadenceE", $"Noah Aebischer: voided on {Day(-10)}", $"Lina Aebischer: countersigned on {Day(-45)}");
         named.ToString().Should().NotContain("stays-in-the-app").And.NotContain("Not sent");
         (await LeavesAsync(team.Rep, "contracts_out", new { }, "person", "Shirin Aebischer")).GetProperty("notListed").ValueKind.Should().Be(JsonValueKind.Null, "who asks what is out does not ask what is over");
+
+        // Who said no is a question of its own, and nobody waits for them any more.
+        var no = await LeavesAsync(team.Rep, "contracts_out", new { status = "declined" }, "person", "Kathrin Aebischer");
+        var kathrin = no.GetProperty("items")[0];
+        (kathrin.GetProperty("declinedOn").GetString(), kathrin.GetProperty("sent").GetString(), kathrin.GetProperty("reasonWritten").GetBoolean()).Should().Be((Day(-10), Day(-30), true));
+        foreach (var waits in new[] { "waitsFor", "since", "waitingDays" }) kathrin.GetProperty(waits).ValueKind.Should().Be(JsonValueKind.Null);
+        no.ToString().Should().NotContain("stays-in-the-app");
+        (await LeavesAsync(team.Rep, "contracts_out", new { status = "declined", words = "aebischer" }, "person", "Kathrin Aebischer")).GetProperty("notListed").GetString().Should().Contain($"Shirin Aebischer: sent on {Day(-20)}");
     }
 
     [Fact]
@@ -519,7 +527,8 @@ public class AssistantToDoTests
     [InlineData("""{"what":"tasks","record":{"kind":"member","id":"3f2504e0-4f89-11d3-9a0c-0305e82c3301"}}""", "unknown_choice", "There is no kind \"member\". Choose one of: lead, deal, contact, company.")]
     [InlineData("""{"what":"tasks","status":"completed","late":true}""", "invalid", "Only open tasks can be late.")]
     [InlineData("""{"what":"next_steps","from":"2026-01-01"}""", "invalid", "\"from\" is only for tasks, meeting_requests, contracts_out.")]
-    [InlineData("""{"what":"contracts_out","status":"open"}""", "invalid", "\"status\" is only for tasks.")]
+    [InlineData("""{"what":"next_steps","status":"open"}""", "invalid", "\"status\" is only for tasks, contracts_out.")]
+    [InlineData("""{"what":"contracts_out","status":"completed"}""", "unknown_choice", "There is no status \"completed\". Choose one of: open, declined.")]
     [InlineData("""{"what":"contracts_out","calls":true}""", "invalid", "\"calls\" is only for tasks, next_steps.")]
     [InlineData("""{"what":"tasks","from":"2026-02-01","to":"2026-01-01"}""", "invalid", "\"from\" and \"to\" are the wrong way round.")]
     public async Task WhatAListCannotBeAskedIsRefused_NotLeftOut(string question, string errorType, string words)

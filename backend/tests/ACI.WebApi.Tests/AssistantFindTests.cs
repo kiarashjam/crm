@@ -167,6 +167,24 @@ public class AssistantFindTests
         Named(await AskAsync(world.Anna.Client, "search", new { words = new[] { "Hirt Vevey" }, kinds = new[] { "lead", "contact" } }), "found").Select(f => f.Kind).Should().BeEquivalentTo(["lead", "contact"]);
     }
 
+    /// <summary>An answer was promised, and only the refusal at the end said that nobody can give one here.</summary>
+    [Fact]
+    public async Task ARequestForAMeetingSaysWhenNobodyCanAnswerItHere()
+    {
+        await using var world = await OpenAsync();
+        async Task<(string? Line, string? Who)> SaidAsync() => (
+            (await AskAsync(world.Anna.Client, "search", new { words = new[] { "harbour" }, kinds = new[] { "meeting" } })).GetProperty("found")[0].GetProperty("detail").GetString(),
+            Fact(await world.RecordAsync(world.Anna.Client, "meeting"), "whoCanAnswer"));
+
+        var (line, who) = await SaidAsync();
+        line.Should().EndWith(", from them, can only be answered on the website");
+        who.Should().StartWith("nobody in CadenceE").And.EndWith("an administrator of the website can");
+
+        await world.App.ChangeAsync(db => db.OnboardingSettings.Add(new OnboardingSettings { Id = Guid.NewGuid(), OrganizationId = world.Club, WebhookUrl = "https://club.example/hook", WebhookSecret = Secret, UpdatedAtUtc = Now }));
+        (line, who) = await SaidAsync();
+        (line!.EndsWith(", from them"), who).Should().Be((true, null));
+    }
+
     private static Lead LeadOf(FindWorld world, string name, Action<Lead>? more = null)
     {
         var lead = new Lead { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = "New", CreatedAtUtc = Now };

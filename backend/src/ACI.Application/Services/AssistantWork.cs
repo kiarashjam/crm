@@ -272,7 +272,7 @@ public sealed record AssistantToDoQuery : AssistantWorkQuery
     /// <summary>Only tasks whose day has passed, or with false only the others.</summary>
     public bool? Late { get; init; }
 
-    /// <summary>Of tasks: open, todo, in_progress, completed, cancelled or all.</summary>
+    /// <summary>Of tasks: open, todo, in_progress, completed, cancelled or all. Of contracts: open or declined.</summary>
     public string? Status { get; init; }
 
     /// <summary>Of tasks: none, low, medium or high.</summary>
@@ -329,13 +329,14 @@ public sealed record AssistantMeetingRequestRow(
 
 /// <param name="Person">Who signs it for the other side.</param>
 /// <param name="Phone">Of the person, from their lead or the contact of the deal.</param>
-/// <param name="WaitsFor">"them" to sign, or "us" to countersign.</param>
+/// <param name="WaitsFor">"them" to sign, or "us" to countersign; null of one that was declined, like <paramref name="Since"/>.</param>
 /// <param name="Since">The day it was sent, or the day they signed.</param>
 /// <param name="Opened">The day they first opened it.</param>
 /// <param name="LastContact">With the person, as of an <see cref="AssistantTaskRow"/>, and the same for the last entry.</param>
 /// <param name="Amount">Of the deal it is for; what the contract itself asks for is not told.</param>
+/// <param name="ReasonWritten">Why they declined it is written on the contract, and stays there.</param>
 public sealed record AssistantContractRow(
-    Guid Id, string Title, string Person, string? Phone, string WaitsFor, DateOnly Since, int WaitingDays, DateOnly? Sent, DateOnly? Opened, string? SentBy,
+    Guid Id, string Title, string Person, string? Phone, string? WaitsFor, DateOnly? Since, int? WaitingDays, DateOnly? DeclinedOn, bool ReasonWritten, DateOnly? Sent, DateOnly? Opened, string? SentBy,
     string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId);
 
 /// <summary>Somebody to whom a sequence writes.</summary>

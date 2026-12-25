@@ -354,7 +354,10 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("minutes", m.DurationMinutes);
         page.Fact("how", LookText.Words(m.MeetingType));
         page.Fact("askedOn", who.Day(m.CreatedAtUtc));
-        page.Fact("waitsForAnswer", m.Status == MeetingBookingStatuses.Requested ? true : null);
+        var waits = m.Status == MeetingBookingStatuses.Requested;
+        page.Fact("waitsForAnswer", waits ? true : null);
+        page.Fact("whoCanAnswer", waits && !await AssistantWorkReads.AnswersRequestsAsync(_db, who.Org, ct)
+            ? "nobody in CadenceE, which is not connected to the website that writes to the person: an administrator of the website can" : null);
         page.Fact("answeredOn", who.Day(m.DecidedAtUtc));
         page.Fact("answeredBy", await NameAsync(m.DecidedByUserId, ct));
         page.Stranger("place", m.Place);

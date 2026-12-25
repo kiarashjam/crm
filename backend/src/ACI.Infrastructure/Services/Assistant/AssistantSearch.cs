@@ -76,9 +76,14 @@ public sealed class AssistantSearch : IAssistantSearch
                 && ((t.LeadId != null && leads.Contains(t.LeadId.Value)) || (t.ContactId != null && contacts.Contains(t.ContactId.Value)) || (t.DealId != null && deals.Contains(t.DealId.Value))))
             .Select(t => new { t.Title, t.DueDateUtc, t.LeadId, t.ContactId, t.DealId }).ToListAsync(ct))
             .SelectMany(t => new[] { t.LeadId, t.ContactId, t.DealId }.OfType<Guid>().Select(on => (On: on, t.Title, Due: t.DueDateUtc!.Value))).OrderBy(t => t.Due).ToLookup(t => t.On);
+        // Whoever promises an answer to a request that nobody can answer here is refused only at the end.
+        var meetings = Of(LookKinds.Meeting);
+        var there = meetings.Count == 0 || await AssistantWorkReads.AnswersRequestsAsync(_db, organizationId, ct) ? []
+            : await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == organizationId && m.Status == MeetingBookingStatuses.Requested && meetings.Contains(m.Id)).Select(m => m.Id).ToListAsync(ct);
         string? Detail(SearchHit h)
         {
             var id = Guid.Parse(h.Id);
+            if (there.Contains(id)) return LookText.Join(", ", h.Detail, "can only be answered on the website");
             return !talks.TryGetValue(h.Kind, out var last) ? h.Detail : LookText.Join(", ",
                 [h.Detail, .. late[id].Take(2).Select(t => $"task \"{LookText.Clip(t.Title, FirstWords)}\" late since {LookText.Day(t.Due, zone)}"), $"last contact: {last[id].In(zone)}"]);
         }
