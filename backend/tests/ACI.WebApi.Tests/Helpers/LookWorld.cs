@@ -81,6 +81,7 @@ public static class LookWorld
         })));
         var (library, salon) = (await SpaceAsync(owner, "Library", 8, deposit: 25), await SpaceAsync(owner, "Salon", 80));
         await AnswerAsync(await BookAsync(owner, library, Day(1, 10), Day(1, 12), 2, anna));
+        await AnswerAsync(await owner.PutAsync($"/api/reservations/{await IdAsync(BookAsync(owner, salon, Day(1, 14), Day(1, 15)))}", Body(new { status = "Cancelled" })));
         var gala = await IdAsync(owner.PostAsync("/api/events", Body(new { name = "Gala", location = "In the Salon", startAtUtc = Day(5, 18), endAtUtc = Day(5, 21), capacity = 1, memberPrice = 40, status = "Published" })));
         await AnswerAsync(await owner.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = anna })));
         await AnswerAsync(await owner.PostAsync($"/api/events/{gala}/attendees", Body(new { memberName = "Tom", email = mail, ticketTier = "Guest", hostMemberId = anna })));
@@ -155,7 +156,7 @@ public static class LookWorld
             (look + "club", new { what = "private_events" }, page + " mayChange" + groups + period + Each("items.", "id title state starts ends for companyId contactId people spaces named arrived holds holdsInOne menuEntered depositAsked remarkWritten")),
             (look + "club", new { what = "counts" }, "from to start.day start.members start.perhapsMore end.day end.members end.perhapsMore beginLater members.key members.count activeByTier.key activeByTier.count months.month months.joined months.left leftUnknownWhen"
                 + Each("events.", "events limitedEvents capacity seatsTaken fillRate ended checkedIn noShows notMarked noShowRate") + " visits.checkIns visits.byVenue.name visits.byVenue.count"),
-            (look + "news", new { since = Named(0) }, "since until counts.new_bookings counts.deals_lost mine.new_bookings" + Each("items.", "when what kind id title detail who fromOutside text")),
+            (look + "news", new { since = Named(0) }, "since until counts.new_bookings counts.deals_lost mine.new_bookings" + Each("items.", "when what kind id title detail who fromOutside text") + Each("own.", "when what kind id title detail who fromOutside")),
             (look + "colleague", new { from = Named(-1) }, "who.id who.name from to" + Each("items.", "what count sum latest.when latest.kind latest.id latest.title latest.detail")),
             (look + "recap", new { every = "day", from = Named(0) }, "every from to beforeFrom beforeTo stillRunning openLeads.key openLeads.count newMembers.now newMembers.before"
                 + Each("sales.", "newLeads.now newLeads.before sources otherSources referred referrers lost invitations meetingsBooked meetingsHeld meetingsCancelled contractsSent contractsSigned deposits depositAmounts converted won wonValue wonWithoutValue")

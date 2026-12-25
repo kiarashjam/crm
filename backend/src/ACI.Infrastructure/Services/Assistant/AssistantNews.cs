@@ -3,6 +3,7 @@ using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
+using ACI.Infrastructure.Services.Retention;
 using Microsoft.EntityFrameworkCore;
 using TaskStatus = ACI.Domain.Enums.TaskStatus;
 
@@ -18,6 +19,7 @@ public sealed class AssistantNews : IAssistantNews
     private const int DaysBack = 31;
     private const int FirstLetters = 300; // of what somebody wrote
     private const int OfTheRest = 8;
+    private const int OfTheirOwn = 5; // of each sort
 
     /// <summary>What the news is about, in the order it is told.</summary>
     private enum Part { ForThem, Done, People, Rest }
@@ -36,6 +38,9 @@ public sealed class AssistantNews : IAssistantNews
         ("new_application", "new_applications", Part.People), ("new_member", "new_members", Part.People), ("event_signup", "event_signups", Part.People),
         ("new_lead", "new_leads", Part.Rest), ("new_deal", "new_deals", Part.Rest), ("booking_cancelled", "bookings_cancelled", Part.Rest), ("new_booking", "new_bookings", Part.Rest),
     ];
+
+    /// <summary>What this person did themselves and may want to go back to, in the order it is told. The rest of it is only counted.</summary>
+    private static readonly string[] OwnSorts = ["application_decided", "member_not_renewing", "membership_renewed", "deal_won", "deal_lost", "booking_cancelled"];
 
     private readonly AppDbContext _db;
 
@@ -72,9 +77,11 @@ public sealed class AssistantNews : IAssistantNews
         public Dictionary<string, int> Mine { get; } = new();
         public List<(string What, string Kind, Row Row, string? Detail)> Items { get; } = new();
 
+        /// <summary>What this person did, of the <see cref="OwnSorts"/>.</summary>
+        public List<(string What, string Kind, Row Row, string? Detail)> Own { get; } = new();
+
         /// <param name="counted">How many there were and how many of them this person's, when that is not the number of <paramref name="rows"/>.</param>
-        /// <param name="own">With what this person did themselves, for what has to be named whoever did it.</param>
-        public async Task AddAsync(string what, string kind, IQueryable<Row> rows, Func<Row, string?> detail, (int All, int Mine)? counted = null, bool own = false)
+        public async Task AddAsync(string what, string kind, IQueryable<Row> rows, Func<Row, string?> detail, (int All, int Mine)? counted = null)
         {
             rows = rows.Where(r => r.When >= Since && r.When < Until);
             var (count, mine) = counted ?? (await rows.CountAsync(Ct), await rows.CountAsync(r => r.By == UserId, Ct));
@@ -82,9 +89,11 @@ public sealed class AssistantNews : IAssistantNews
             var word = Sorts.First(s => s.What == what).Count;
             Counts[word] = Counts.GetValueOrDefault(word) + count;
             if (mine > 0) Mine[word] = mine;
+            async Task TellAsync(List<(string, string, Row, string?)> to, IQueryable<Row> of, int most) =>
+                to.AddRange((await of.OrderByDescending(r => r.When).ThenBy(r => r.Id).Take(most).ToListAsync(Ct)).Select(r => (what, kind, r, detail(r))));
             // What this person did they know.
-            var told = await rows.Where(r => own || r.By != UserId).OrderByDescending(r => r.When).ThenBy(r => r.Id).Take(Most).ToListAsync(Ct);
-            Items.AddRange(told.Select(r => (what, kind, r, detail(r))));
+            await TellAsync(Items, rows.Where(r => r.By != UserId), Most);
+            if (mine > 0 && OwnSorts.Contains(what)) await TellAsync(Own, rows.Where(r => r.By == UserId), OfTheirOwn);
         }
 
         public string At(DateTime? utc, string format = "ddd d MMM, HH:mm") =>
@@ -119,11 +128,13 @@ public sealed class AssistantNews : IAssistantNews
         // Of the rest a few of each sort: two hundred new leads are a number, not news.
         var few = once[Part.Rest].GroupBy(i => i.What).SelectMany(sort => sort.Select((item, place) => (item, place))).OrderBy(i => i.place).Take(OfTheRest).Select(i => i.item);
         var told = new[] { once[Part.ForThem], once[Part.Done], once[Part.People], few }.SelectMany(part => part.OrderByDescending(i => i.Row.When)).Take(size).ToList();
-        var ids = told.Select(i => i.Row.By).OfType<Guid>().Distinct().ToList();
+        var own = news.Own.OrderBy(i => Array.IndexOf(OwnSorts, i.What)).DistinctBy(i => (i.Kind, i.Row.Id)).ToList();
+        var ids = told.Concat(own).Select(i => i.Row.By).OfType<Guid>().Distinct().ToList();
         var names = await _db.Users.Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
-        return new NewsAnswer(start, question.Until == null ? null : end, news.Counts, news.Mine.Count == 0 ? null : news.Mine, told.Select(i => new NewsItem(
+        List<NewsItem> Lines(IEnumerable<(string What, string Kind, Row Row, string? Detail)> of) => of.Select(i => new NewsItem(
             i.Row.When!.Value, i.What, i.Kind, i.Row.Id, i.Row.Title, string.IsNullOrWhiteSpace(i.Detail) ? null : i.Detail,
-            i.Row.ByName ?? (i.Row.By is Guid by ? names.GetValueOrDefault(by) : null), i.Row.Outside, LookText.Clip(i.Row.Wrote, FirstLetters))).ToList());
+            i.Row.ByName ?? (i.Row.By is Guid by ? names.GetValueOrDefault(by) : null), i.Row.Outside, LookText.Clip(i.Row.Wrote, FirstLetters))).ToList();
+        return new NewsAnswer(start, question.Until == null ? null : end, news.Counts, news.Mine.Count == 0 ? null : news.Mine, Lines(told)) { Own = own.Count == 0 ? null : Lines(own) };
     }
 
     private IQueryable<AuditEvent> History(Gathering news, string type, string action) =>
@@ -289,21 +300,29 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("new_member", "member",
             members.Where(m => !applications.Any(a => a.MemberId == m.Id)).Select(m => new Row { Id = m.Id, When = m.JoinedAtUtc, By = null, Title = m.FirstName + " " + m.LastName, Text = m.Tier }),
             r => r.Text, (await members.CountAsync(news.Ct), 0));
+        // As the board has it today: a mark that the member's date or status has overtaken is no news, and one on a locker or a berth says nothing of the membership.
+        var marks = (await (from r in _db.ClubRenewals
+                            join m in _db.ClubMembers.OnTheBoard(_db) on r.MemberId equals m.Id
+                            where r.OrganizationId == news.OrganizationId && r.Source == RenewalSources.Membership && r.SubscriptionId == null
+                                && r.StageSetAtUtc >= news.Since && r.StageSetAtUtc < news.Until
+                            select new { r.Id, r.Source, r.Stage, r.EndsAtUtc, m.Status, m.RenewsAtUtc }).ToListAsync(news.Ct))
+            .Where(r => (RenewalMarks.StageByMember(r.Source, r.EndsAtUtc, r.Status, r.RenewsAtUtc) ?? r.Stage) == r.Stage).Select(r => r.Id).ToList();
         // Each has a number of its own: one that counts both would tell a loss as a success.
         IQueryable<Row> Renewals(string stage) =>
             from r in _db.ClubRenewals
             join m in _db.ClubMembers on r.MemberId equals m.Id
-            where r.OrganizationId == news.OrganizationId && m.ErasedAtUtc == null && r.Stage == stage
+            where marks.Contains(r.Id) && r.Stage == stage
             select new Row
             {
                 Id = m.Id, When = r.StageSetAtUtc, By = r.StageSetByUserId, ByName = r.StageSetByName,
                 Title = m.FirstName + " " + m.LastName, Ends = stage == RenewalStages.Renewed ? r.RenewedUntilUtc : null,
             };
-        await news.AddAsync("member_not_renewing", "member", Renewals(RenewalStages.Lapsed), _ => "will not renew", own: true);
+        await news.AddAsync("member_not_renewing", "member", Renewals(RenewalStages.Lapsed), _ => "will not renew");
         await news.AddAsync("membership_renewed", "member", Renewals(RenewalStages.Renewed), r => r.Ends == null ? "renewed" : $"renewed until {news.At(r.Ends, "d MMM yyyy")}");
 
-        // Who cancelled is kept by name only, with a mark behind it when it was done through Claude.
+        // Who cancelled is kept by name only, with a mark behind it when it was done through Claude. A name that a colleague has too does not say which of them it was.
         var me = await _db.Users.Where(u => u.Id == news.UserId).Select(u => u.Name).FirstAsync(news.Ct);
+        var alone = !await _db.OrganizationMembers.AnyAsync(m => m.OrganizationId == news.OrganizationId && m.UserId != news.UserId && m.User.Name == me, news.Ct);
         // A private event's hold on a space is no booking anybody made.
         var bookings = _db.ClubReservations.Where(b => b.OrganizationId == news.OrganizationId && b.PrivateEventId == null);
         string Booking(Row r) =>
@@ -317,7 +336,7 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("booking_cancelled", "booking",
             bookings.Select(b => new Row
             {
-                Id = b.Id, When = b.CancelledAtUtc, By = b.CancelledByName == me || b.CancelledByName == me + " (Claude)" ? news.UserId : null,
+                Id = b.Id, When = b.CancelledAtUtc, By = alone && (b.CancelledByName == me || b.CancelledByName == me + " (Claude)") ? news.UserId : null,
                 ByName = b.CancelledByName, Title = b.MemberName,
                 Text = b.ResourceName, State = b.Status, Starts = b.StartAtUtc, Ends = b.EndAtUtc, People = b.PartySize,
             }), Booking);

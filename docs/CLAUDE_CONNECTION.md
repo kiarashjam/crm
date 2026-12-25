@@ -80,6 +80,10 @@ The same words mean the same in all of them, and what is not known is said to be
   owner's name. Only the list of next steps counts it for whoever made it, as My Work does.
 - **Days left** of a membership are days of the workspace's calendar: one that ends today has none left and has
   not lapsed, on the renewals page too (`ClubRenewalService`).
+- **Who will not renew and who renewed** is news of the membership itself, not of a locker or a berth, and only while
+  the renewals page still says so: a date that moved on, or a member who left, outranks the mark (`RenewalMarks`).
+- **What somebody did themselves** is a number in their news. The decisions on applications, the renewals, the deals won
+  and lost and the bookings cancelled are named too, apart from what others did, the newest five of each.
 - **Words** narrow a list with numbers to what has each of them as it is written, "Mueller" being "Müller" too
   (`LookWords`). Names that only sound alike are not in it, and the answer names them. In what was said and
   changed the words count as they sound, as in the search, without "de" or "with". Several wordings can be given,

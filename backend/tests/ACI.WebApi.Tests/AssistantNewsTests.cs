@@ -17,7 +17,12 @@ public class AssistantNewsTests
         await AnswerAsync(await person.PostAsync("/api/assistant/look/news", Body(new { since = since ?? Named(0), until, take })));
 
     /// <summary>One line for each thing told: "deal_won Villa: CHF 20,000 (sales_rep)".</summary>
-    private static List<string> Told(JsonElement news) => Items(news).Select(i =>
+    private static List<string> Told(JsonElement news) => Lines(news.GetProperty("items"));
+
+    /// <summary>The same of what this person did themselves; empty when there is no such list.</summary>
+    private static List<string> Own(JsonElement news) => news.TryGetProperty("own", out var own) ? Lines(own) : [];
+
+    private static List<string> Lines(JsonElement of) => of.EnumerateArray().Select(i =>
         $"{i.GetProperty("what")} {i.GetProperty("title")}{(i.GetProperty("detail").GetString() is { } detail ? $": {detail}" : "")}{(i.GetProperty("who").GetString() is { } who ? $" ({who.Split('@')[0]})" : "")}").ToList();
 
     private static string Counts(JsonElement news, string which = "counts") =>
@@ -200,10 +205,141 @@ public class AssistantNewsTests
         Told(news)[1].Should().Match("member_not_renewing Anna Keller: will not renew (*").And.Subject.Should().NotContain("renewed");
         Told(news)[0].Should().Match("membership_renewed Beat Keller: renewed until * (*");
         Counts(news).Should().Be("members_not_renewing 1, memberships_renewed 1");
-        // The person's own are counted in the same two numbers. Whoever leaves the club is named to them too.
+        // The person's own are counted in the same two numbers, and named apart from what others did.
         var own = await NewsAsync(team.Owner);
         Counts(own, "mine").Should().Be("members_not_renewing 1, memberships_renewed 1");
-        Told(own).Should().ContainSingle().Which.Should().StartWith("member_not_renewing Anna Keller: will not renew (Olga Owner");
+        Told(own).Should().BeEmpty();
+        Own(own).Should().HaveCount(2);
+        Own(own)[0].Should().Be("member_not_renewing Anna Keller: will not renew (Olga Owner)");
+        Own(own)[1].Should().Match("membership_renewed Beat Keller: renewed until * (Olga Owner)");
+    }
+
+    private static async Task MarkAsync(ClubTeam team, Guid member, string stage, Guid? subscription = null, object? ends = null) =>
+        await AnswerAsync(await team.Owner.PostAsync("/api/renewals/stage", Body(new
+        {
+            memberId = member, source = subscription == null ? "membership" : "subscription", subscriptionId = subscription, endsAtUtc = ends ?? await EndAsync(team.Owner, member), stage,
+        })));
+
+    [Fact]
+    public async Task ALockerThatIsGivenBackIsNoMemberWhoLeaves()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var (anna, beat, carl) = (await MemberAsync(team.Owner, "Anna"), await MemberAsync(team.Owner, "Beat"), await MemberAsync(team.Owner, "Carl", Now.AddDays(10)));
+        var (locker, berth, due) = (Guid.NewGuid(), Guid.NewGuid(), Now.Date.AddDays(12));
+        await team.App.ChangeAsync(db =>
+        {
+            foreach (var (id, member, name) in new[] { (locker, anna, "Locker 12"), (berth, beat, "Berth 4") })
+                db.ClubSubscriptions.Add(new ClubSubscription
+                {
+                    Id = id, OrganizationId = team.Org, MemberId = member, MemberName = name, Name = name, Amount = 240, Currency = "CHF", Cadence = "Annual", Status = "Active",
+                    StartedAtUtc = due.AddYears(-1), NextChargeAtUtc = due, CreatedAtUtc = Now,
+                });
+        });
+        await MarkAsync(team, anna, "lapsed", locker, due);
+        await MarkAsync(team, beat, "renewed", berth, due);
+        await MarkAsync(team, carl, "lapsed");
+
+        var news = await NewsAsync(team.Rep);
+
+        Told(news).Should().Equal(["member_not_renewing Carl Keller: will not renew (Olga Owner)"], "the memberships of the two others go on for most of a year");
+        Counts(news).Should().Be("members_not_renewing 1");
+        Own(await NewsAsync(team.Owner)).Should().Equal(Told(news));
+    }
+
+    [Fact]
+    public Task AMarkThatTheMemberHasOvertakenIsNoNews_AsOnTheBoard() => OvertakenAsync();
+
+    [SqlServerFact]
+    public Task AMarkThatTheMemberHasOvertakenIsNoNews_AlsoOnSqlServer() => ClubTeam.OnSqlServerAsync(OvertakenAsync);
+
+    private static async Task OvertakenAsync()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        await OvertakenAsync(team);
+    }
+
+    private static async Task OvertakenAsync(ClubTeam team)
+    {
+        var members = new Dictionary<string, Guid>();
+        foreach (var (first, stage) in new[] { ("Anna", "lapsed"), ("Beat", "renewed"), ("Carl", "lapsed"), ("Dora", "renewed"), ("Emil", "lapsed") })
+        {
+            members[first] = await MemberAsync(team.Owner, first, Now.AddDays(10));
+            await MarkAsync(team, members[first], stage);
+        }
+        Counts(await NewsAsync(team.Rep)).Should().Be("members_not_renewing 3, memberships_renewed 2");
+
+        // Anna changes her mind and gets a new date on her page, Beat resigns after all, and so does Carl. Emil comes with his company from now on.
+        async Task ChangeAsync(string who, object to) => await AnswerAsync(await team.Owner.PutAsync($"/api/members/{members[who]}", Body(to)));
+        await ChangeAsync("Anna", new { renewsAtUtc = Now.AddDays(375) });
+        await ChangeAsync("Beat", new { status = "Resigned" });
+        await ChangeAsync("Carl", new { status = "Resigned" });
+        var company = await IdAsync(team.Owner.PostAsync("/api/companies", Body(new { name = "Acme" })));
+        var seats = await IdAsync(team.Owner.PostAsync("/api/corporate-memberships", Body(new { companyId = company, name = "Seats", seats = 3, startsAtUtc = Day(-30), termMonths = 12 })));
+        await AnswerAsync(await team.Owner.PostAsync($"/api/corporate-memberships/{seats}/nominees", Body(new { memberId = members["Emil"] })));
+
+        var news = await NewsAsync(team.Rep);
+
+        Counts(news).Should().Be("members_not_renewing 1, memberships_renewed 1");
+        Told(news).Should().HaveCount(2).And.Contain("member_not_renewing Carl Keller: will not renew (Olga Owner)").And.ContainMatch("membership_renewed Dora Keller: renewed until *");
+        Own(await NewsAsync(team.Owner)).Should().BeEquivalentTo(Told(news));
+        // The board says the same of each of them.
+        var board = await AnswerAsync(await team.Owner.GetAsync("/api/renewals?days=30&pastDays=30"));
+        board.GetProperty("columns").EnumerateArray().SelectMany(c => c.GetProperty("cards").EnumerateArray()).Select(c => $"{c.GetProperty("name")} {c.GetProperty("stage")}")
+            .Should().BeEquivalentTo("Anna Keller renewed", "Beat Keller lapsed", "Carl Keller lapsed", "Dora Keller renewed");
+    }
+
+    [Fact]
+    public async Task WhatIDidMyselfIsNamedApart_InItsOrder_TheNewestFiveOfEach()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        await team.App.ChangeAsync(db => db.Users.Single(u => u.Id == team.OwnerId).Name = "owner@example.com"); // as the booking has it from the sign-in
+        var steps = await PipelineAsync(team.Owner);
+        var (room, anna) = (await SpaceAsync(team.Owner, "Boardroom", 10, "Shared"), await MemberAsync(team.Owner, "Anna", Now.AddDays(10)));
+        for (var people = 1; people <= 6; people++)
+        {
+            var booking = await IdAsync(BookAsync(team.Owner, room, Day(1, 10), Day(1, 11), people, anna));
+            await AnswerAsync(await team.Owner.PutAsync($"/api/reservations/{booking}", Body(new { status = "Cancelled" })));
+        }
+        foreach (var (name, change) in new[] { ("Barn", (object)new { isWon = false, closedReason = "Too far away" }), ("Villa", new { dealStageId = steps.Won, isPrivate = true }), ("Loft", new { dealStageId = steps.Second }) })
+        {
+            var deal = await IdAsync(team.Owner.PostAsync("/api/deals", Body(new { name, amount = 100, currency = "CHF", pipelineId = steps.Pipeline, dealStageId = steps.First })));
+            await AnswerAsync(await team.Owner.PutAsync($"/api/deals/{deal}", Body(change)));
+        }
+        await MarkAsync(team, anna, "lapsed");
+        var applicant = await IdAsync(team.Owner.PostAsync("/api/applications", Body(new { firstName = "Carla", lastName = "Blanc", email = "carla@example.com", requestedTier = "Gold" })));
+        await AnswerAsync(await team.Owner.PostAsync($"/api/applications/{applicant}/status", Body(new { status = "Waitlisted", reviewerNotes = "knows nobody" })));
+
+        var news = await NewsAsync(team.Owner);
+
+        Own(news).Should().Equal(
+        [
+            "application_decided Carla Blanc: Gold, waitlisted (owner)", "member_not_renewing Anna Keller: will not renew (owner)",
+            "deal_won Villa: CHF 100 (owner)", "deal_lost Barn: CHF 100, Too far away (owner)",
+            .. Enumerable.Range(2, 5).Reverse().Select(people => $"booking_cancelled Anna Keller: Boardroom, {Said(1)}, 10:00 to 11:00, {people} people, cancelled (owner)"),
+        ], "a deal that only moved is a number, and so is the oldest of six bookings");
+        news.GetProperty("own")[0].GetProperty("id").GetGuid().Should().Be(applicant);
+        Counts(news, "mine").Should().Contain("bookings_cancelled 6").And.Contain("deals_moved 1").And.Contain("deals_won 1");
+        Told(news).Should().Equal(["new_application Carla Blanc: Gold, waitlisted"], "an application comes from outside, and nobody else did anything");
+        // The others have it among what others did, and the private deal not at all.
+        var others = await NewsAsync(team.Rep);
+        others.TryGetProperty("own", out _).Should().BeFalse("they did nothing");
+        Told(others).Should().Contain("deal_lost Barn: CHF 100, Too far away (owner)").And.NotContainMatch("*Villa*");
+    }
+
+    [Fact]
+    public async Task ABookingCancelledUnderANameThatTwoColleaguesHaveIsNotSaidToBeMine()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var (room, anna) = (await SpaceAsync(team.Owner, "Boardroom", 10), await MemberAsync(team.Owner, "Anna"));
+        await team.App.ChangeAsync(db => db.Users.Where(u => u.Id == team.OwnerId || u.Id == team.RepId).ToList().ForEach(u => u.Name = "owner@example.com"));
+        await AnswerAsync(await team.Owner.PutAsync($"/api/reservations/{await IdAsync(BookAsync(team.Owner, room, Day(1, 10), Day(1, 11), 2, anna))}", Body(new { status = "Cancelled" })));
+
+        foreach (var person in new[] { team.Owner, team.Rep })
+        {
+            var news = await NewsAsync(person);
+            Own(news).Should().BeEmpty();
+            Told(news).Should().ContainSingle(n => n.StartsWith("booking_cancelled Anna Keller")).Which.Should().EndWith("(owner)");
+        }
     }
 
     [Fact]
@@ -219,7 +355,8 @@ public class AssistantNewsTests
 
         Told(news).Should().BeEmpty();
         Counts(news, "mine").Should().Be("bookings_cancelled 1, new_bookings 1");
-        Told(await NewsAsync(team.Rep)).Should().ContainSingle().Which.Should().StartWith("booking_cancelled Anna Keller").And.EndWith("(Olga Owner (Claude))");
+        Own(news).Should().ContainSingle().Which.Should().StartWith("booking_cancelled Anna Keller").And.EndWith("(Olga Owner (Claude))");
+        Told(await NewsAsync(team.Rep)).Should().Equal(Own(news));
     }
 
     private static async Task<string?> EndAsync(HttpClient person, Guid member) =>
