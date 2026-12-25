@@ -32,7 +32,7 @@ public sealed class ClubRenewalService : IClubRenewals
     /// A member who has left the club, as the privacy settings count former members: their
     /// renewal is lapsed whatever else the records say, and it is not marked renewed here.
     /// </summary>
-    private static readonly string[] LeftStatuses = ["Lapsed", "Cancelled", "Resigned"];
+    internal static readonly string[] LeftStatuses = ["Lapsed", "Cancelled", "Resigned"];
 
     private static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
     {

@@ -8,10 +8,11 @@ namespace ACI.Infrastructure.Services.Assistant;
 
 /// <inheritdoc cref="IAssistantClub"/>
 /// <remarks>
-/// Every answer comes from the service behind the page that shows the same, so the two cannot disagree:
-/// what is free is worked out by the rule a booking is checked against, a renewal's stage by the board.
+/// Answers come from the services behind the club's pages, so that the two cannot disagree: what is free is
+/// worked out by the rule a booking is checked against, a renewal's stage by the board. Only visits, which have
+/// none, and company memberships and private events, whose services read the money of each, are read here.
 /// </remarks>
-public sealed class AssistantClub : IAssistantClub
+public sealed partial class AssistantClub : IAssistantClub
 {
     /// <summary>What can be asked, and what each question takes beside a page.</summary>
     private static readonly Dictionary<string, string[]> Questions = new()
@@ -22,6 +23,13 @@ public sealed class AssistantClub : IAssistantClub
         ["free"] = ["day", "from", "to", "minutes", "people", "space"],
         ["bookings"] = ["from", "to", "space", "member", "state"],
         ["renewals"] = ["from", "to", "stage"],
+        ["at_risk"] = ["state"],
+        ["applications"] = ["from", "to", "state"],
+        ["visits"] = ["from", "to", "member"],
+        ["circles"] = ["circle"],
+        ["company_memberships"] = ["from", "to", "state"],
+        ["private_events"] = ["from", "to", "state"],
+        ["counts"] = ["from", "to"],
     };
 
     /// <summary>Where somebody stands with an event, in the order they are listed: on its guest list, or only invited.</summary>
@@ -33,9 +41,15 @@ public sealed class AssistantClub : IAssistantClub
     private readonly IEventInvitations _invitations;
     private readonly IClubReservations _reservations;
     private readonly IClubRenewals _renewals;
+    private readonly IClubRetention _retention;
+    private readonly IClubApplications _applications;
+    private readonly IClubCircles _circles;
+    private readonly IClubReports _reports;
+    private readonly IPermissionService _permissions;
 
     public AssistantClub(AppDbContext db, IClubAssistantReads club, IClubEvents events, IEventInvitations invitations,
-        IClubReservations reservations, IClubRenewals renewals)
+        IClubReservations reservations, IClubRenewals renewals, IClubRetention retention, IClubApplications applications,
+        IClubCircles circles, IClubReports reports, IPermissionService permissions)
     {
         _db = db;
         _club = club;
@@ -43,6 +57,11 @@ public sealed class AssistantClub : IAssistantClub
         _invitations = invitations;
         _reservations = reservations;
         _renewals = renewals;
+        _retention = retention;
+        _applications = applications;
+        _circles = circles;
+        _reports = reports;
+        _permissions = permissions;
     }
 
     public async Task<Result<object>> LookAsync(Guid organizationId, Guid userId, ClubQuestion question, CancellationToken ct = default)
@@ -59,7 +78,14 @@ public sealed class AssistantClub : IAssistantClub
             "spaces" => await SpacesAsync(organizationId, question, ct),
             "free" => await FreeAsync(organizationId, question, zone, ct),
             "bookings" => await BookingsAsync(organizationId, question, zone, ct),
-            _ => await RenewalsAsync(organizationId, userId, question, zone, ct),
+            "renewals" => await RenewalsAsync(organizationId, userId, question, zone, ct),
+            "at_risk" => await AtRiskAsync(organizationId, userId, question, ct),
+            "applications" => await ApplicationsAsync(organizationId, question, zone, ct),
+            "visits" => await VisitsAsync(organizationId, question, zone, ct),
+            "circles" => await CirclesAsync(organizationId, question, ct),
+            "company_memberships" => await CompanyMembershipsAsync(organizationId, question, zone, ct),
+            "private_events" => await PrivateEventsAsync(organizationId, question, zone, ct),
+            _ => await CountsAsync(organizationId, question, zone, ct),
         };
     }
 
@@ -73,6 +99,7 @@ public sealed class AssistantClub : IAssistantClub
         if (q.Stage != null) yield return "stage";
         if (q.Space != null) yield return "space";
         if (q.Member != null) yield return "member";
+        if (q.Circle != null) yield return "circle";
         if (q.Minutes != null) yield return "minutes";
         if (q.People != null) yield return "people";
     }
@@ -103,7 +130,7 @@ public sealed class AssistantClub : IAssistantClub
         var elsewhere = list.Where(r => r.Status != RegistrationStatuses.Cancelled).Select(r => r.MemberId).OfType<Guid>().Concat(invited.Keys).ToHashSet();
         var people = list
             .Where(r => r.Status != RegistrationStatuses.Cancelled || r.MemberId is not Guid member || !elsewhere.Contains(member))
-            .Select(r => new ClubGuestLook(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.RsvpAtUtc, r.WaitlistPosition))
+            .Select(ClubGuestLook.Of)
             .Concat(invited.Values
                 .Where(i => i.State is InvitationStates.Declined or InvitationStates.NoAnswer or InvitationStates.Cancelled)
                 .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, i.InvitedAtUtc, null)))
@@ -164,9 +191,7 @@ public sealed class AssistantClub : IAssistantClub
         var bookings = (await _reservations.ReservationsAsync(organizationId, new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to }, ct))
             .Where(b => (state == null || b.Status == state) && spaces?.Contains(b.ResourceId) != false)
             .OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id)
-            .Select(b => new ClubBookingLook(
-                b.Id, b.ResourceId, b.ResourceName, b.MemberId, b.MemberName, b.PrivateEventId, b.PartySize, b.StartAtUtc, b.EndAtUtc,
-                LookInput.Plain(b.Status), b.CreatedByName, b.CreatedAtUtc, b.Version)).ToList();
+            .Select(ClubBookingLook.Of).ToList();
         return Page(question, bookings, b => b.State) with { From = from, To = to };
     }
 

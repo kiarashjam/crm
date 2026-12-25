@@ -30,8 +30,9 @@ public class AssistantClubController : ControllerBase
         _user = user;
     }
 
-    /// <summary>Events and who comes, spaces and when they are free, bookings and renewals: the question's <c>what</c> says which.</summary>
-    /// <response code="400">There is no such question, state, stage or space (errorType unknown_choice), or a time or number that cannot be read (invalid).</response>
+    /// <summary>Events and who comes, spaces and when they are free, bookings, renewals, applications, visits, circles and the club in numbers: the question's <c>what</c> says which.</summary>
+    /// <response code="400">There is no such question, state, stage, space or circle (errorType unknown_choice), or a time or number that cannot be read (invalid).</response>
+    /// <response code="403">Who is at risk is for those who look after members.</response>
     [HttpPost("club")]
     public async Task<ActionResult<object>> Club([FromBody] ClubQuestion question, CancellationToken ct)
     {

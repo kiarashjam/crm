@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using ACI.Application.Common;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.LookWorld;
@@ -257,6 +259,221 @@ public class AssistantClubTests
         await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "renewals", to = Named(500) }))).ShouldSayAsync(HttpStatusCode.BadRequest, "365 days");
     }
 
+    // ── members ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WhoIsAtRiskIsForThoseWhoLookAfterMembers_AndNeverWhy()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        foreach (var (name, level, score) in new[] { ("Anna", "at_risk", 71), ("Beat", "watch", 45), ("Carla", "low", 10), ("Dora", "at_risk", 90) })
+        {
+            var id = await MemberAsync(owner, name);
+            await app.ChangeAsync(db => db.ClubMemberRisks.Add(new ClubMemberRisk
+            {
+                Id = Guid.NewGuid(), OrganizationId = club, MemberId = id, Score = score, Level = level, ComputedAtUtc = Now,
+                FactorsJson = """[{"key":"overdue","label":"Owes for three months","points":40}]""",
+            }));
+        }
+
+        var answer = await LookAsync(owner, new { what = "at_risk" });
+
+        Names(answer).Should().Equal("Dora Keller", "Anna Keller");
+        Items(answer)[0].EnumerateObject().Select(p => p.Name).Should().Equal("memberId", "name", "level");
+        Names(await LookAsync(owner, new { what = "at_risk", state = "watch" })).Should().Equal("Beat Keller");
+        foreach (var preset in MemberPermissions.Presets.Where(p => p.Key != "owner"))
+        {
+            var colleague = await ColleagueAsync(app, owner, club, preset.Key);
+            (await colleague.PostAsync("/api/assistant/look/club", Body(new { what = "at_risk" }))).StatusCode
+                .Should().Be(preset.Permissions.Contains(MemberPermissions.ClubMembers) ? HttpStatusCode.OK : HttpStatusCode.Forbidden, preset.Key);
+        }
+    }
+
+    [Fact]
+    public async Task ApplicationsSayWhereTheyStand_AndWhoProposedThem_ButNotWhatWasNoted()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        var anna = await MemberAsync(owner, "Anna");
+        Task<Guid> ApplyAsync(string first, Guid? proposer = null) => IdAsync(owner.PostAsync("/api/applications", Body(new
+        {
+            firstName = first, lastName = "Moser", email = $"{first}@example.com", phone = "+41 44 000 00 00", requestedTier = "Gold", reasonForJoining = "Lonely", proposerMemberId = proposer,
+        })));
+        await ApplyAsync("Paul", anna);
+        var waiting = await ApplyAsync("Rita");
+        await AnswerAsync(await owner.PostAsync($"/api/applications/{waiting}/status", Body(new { status = "Waitlisted", reviewerNotes = "Knows nobody" })));
+        await app.ChangeAsync(db => db.ClubApplications.Add(new ClubApplication
+        {
+            Id = Guid.NewGuid(), OrganizationId = club, FirstName = "Ugo", LastName = "Blanc", Email = "ugo@example.com", RequestedTier = "Silver", Source = ApplicationSources.PublicForm,
+            ReferredByName = "A friend", SubmittedAtUtc = Now.AddDays(-40),
+        }));
+
+        var answer = await LookAsync(owner, new { what = "applications" });
+
+        Items(answer).Select(a => $"{a.GetProperty("name")}, {a.GetProperty("tier")}: {a.GetProperty("state")}, {a.GetProperty("proposer")}, {a.GetProperty("referredBy")}, {a.GetProperty("fromOutside")}")
+            .Should().BeEquivalentTo("Paul Moser, Gold: Submitted, Anna Keller, , False", "Rita Moser, Gold: Waitlisted, , , False", "Ugo Blanc, Silver: Submitted, , A friend, True");
+        Groups(answer).Should().Be("Submitted 2, Waitlisted 1");
+        answer.GetRawText().Should().NotContainAny("Knows nobody", "Lonely", "+41", "example.com");
+        Names(await LookAsync(owner, new { what = "applications", state = "waitlisted" })).Should().Equal("Rita Moser");
+        Names(await LookAsync(owner, new { what = "applications", to = Named(-30) })).Should().Equal("Ugo Blanc");
+        (await LookAsync(owner, new { what = "applications", state = "Under review" })).GetProperty("total").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task VisitsAreTodaysUnlessAnotherTimeIsAsked_AndAMembersLastOneIsFoundHoweverLongAgo()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        var (anna, beat) = (await MemberAsync(owner, "Anna"), await MemberAsync(owner, "Beat"));
+        await app.ChangeAsync(db =>
+        {
+            void Visit(Guid member, string name, DateTime at, int guests, string venue = "Lounge") => db.ClubVisits.Add(new ClubVisit
+            {
+                Id = Guid.NewGuid(), OrganizationId = club, MemberId = member, MemberName = name, MemberTier = "Gold", Venue = venue, VisitedAtUtc = at, GuestCount = guests, Notes = "In a bad mood",
+            });
+            // All at the same moment, told apart by their guests.
+            for (var guests = 0; guests < 5; guests++) Visit(beat, "Beat Keller", Day(0, 1), guests);
+            Visit(anna, "Anna Keller", Day(-1, 23.5), 0, "Bar");
+            Visit(anna, "Anna Keller", Day(-400, 12), 0);
+        });
+
+        var today = await LookAsync(owner, new { what = "visits", take = 3 });
+        today.GetProperty("total").GetInt32().Should().Be(5);
+        Items(today).Concat(Items(await LookAsync(owner, new { what = "visits", take = 3, page = 2 }))).Select(v => v.GetProperty("guests").GetInt32())
+            .Should().BeEquivalentTo([0, 1, 2, 3, 4], "no page skips or repeats one");
+        Names(await LookAsync(owner, new { what = "visits", from = Named(-1), to = Named(-1) })).Should().Equal("Anna Keller");
+        Groups(await LookAsync(owner, new { what = "visits", from = Named(-7) })).Should().Be("Lounge 5, Bar 1");
+        var annas = await LookAsync(owner, new { what = "visits", member = anna, take = 1 });
+        (annas.GetProperty("total").GetInt32(), Items(annas)[0].GetProperty("when").GetDateTime()).Should().Be((2, Day(-1, 23.5)));
+        annas.GetRawText().Should().NotContain("bad mood");
+    }
+
+    [Fact]
+    public async Task CirclesSayHowManyShareThem_AndOneSaysWho()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, _) = await ClubAsync(app);
+        await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "circles" }))).ShouldSayAsync(HttpStatusCode.BadRequest, "no circles");
+        await AnswerAsync(await owner.PostAsync("/api/custom-fields/presets/interests", null));
+        foreach (var (name, interests) in new[] { ("Anna", new[] { "Wine", "Golf" }), ("Beat", new[] { "Wine" }), ("Carla", Array.Empty<string>()) })
+            (await owner.PutAsync("/api/custom-fields/values", Body(new { entityType = "member", recordId = await MemberAsync(owner, name), values = new { interests } }))).EnsureSuccessStatusCode();
+
+        Items(await LookAsync(owner, new { what = "circles" })).Take(2).Select(c => $"{c.GetProperty("name")} {c.GetProperty("members")}").Should().Equal("Wine 2", "Golf 1");
+        Names(await LookAsync(owner, new { what = "circles", circle = "wine" })).Should().Equal("Anna Keller", "Beat Keller");
+        await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "circles", circle = "Chess boxing" }))).ShouldSayAsync(HttpStatusCode.BadRequest, "Golf");
+    }
+
+    // ── companies and private events ─────────────────────────────────────────
+
+    [Fact]
+    public async Task ACompanysMembershipSaysWhoHoldsASeatNow_AndWhetherItRenews()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, _) = await ClubAsync(app);
+        var company = await IdAsync(owner.PostAsync("/api/companies", Body(new { name = "Acme" })));
+        Task<Guid> MembershipAsync(string name) => IdAsync(owner.PostAsync("/api/corporate-memberships", Body(new
+        {
+            companyId = company, name, seats = 3, startsAtUtc = Day(-30), termMonths = 12, billingEmail = "accounts@example.com", notes = "Pays late",
+        })));
+        var (seats, over) = (await MembershipAsync("Seats"), await MembershipAsync("Over"));
+        foreach (var name in new[] { "Anna", "Beat" })
+            await AnswerAsync(await owner.PostAsync($"/api/corporate-memberships/{seats}/nominees", Body(new { memberId = await MemberAsync(owner, name) })));
+        await app.ChangeAsync(db =>
+        {
+            db.ClubCorporateNominees.Single(n => n.MemberName == "Beat Keller").RemovedAtUtc = Now;
+            var ended = db.ClubCorporateMemberships.Single(m => m.Id == over);
+            (ended.Status, ended.EndedAtUtc, ended.EndedReason, ended.RenewsAtUtc) = ("Ended", Now, "Quarrel", Day(400));
+        });
+
+        var answer = await LookAsync(owner, new { what = "company_memberships" });
+
+        Groups(answer).Should().Be("Active 1, Ended 1");
+        var held = Items(answer)[0];
+        (held.GetProperty("company").GetString(), held.GetProperty("seats").GetInt32(), held.GetProperty("seatsTaken").GetInt32(), held.GetProperty("renews").GetBoolean()).Should().Be(("Acme", 3, 1, true));
+        held.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Should().Equal("Anna Keller");
+        held.GetProperty("since").GetString().Should().Be(Named(-30));
+        answer.GetRawText().Should().NotContainAny("Quarrel", "Pays late", "accounts@");
+        Names(await LookAsync(owner, new { what = "company_memberships", state = "ended" })).Should().Equal("Over");
+        Names(await LookAsync(owner, new { what = "company_memberships", from = Named(0), to = Named(366) })).Should().Equal("Seats");
+    }
+
+    [Fact]
+    public async Task APrivateEventSaysWhoseItIs_WhereAndHowMany_ButNoPriceAndNoNote()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, _) = await ClubAsync(app);
+        var company = await IdAsync(owner.PostAsync("/api/companies", Body(new { name = "Acme" })));
+        var contact = await IdAsync(owner.PostAsync("/api/contacts", Body(new { name = "Nora Moser", email = "nora@example.com" })));
+        var (salon, terrace) = (await SpaceAsync(owner, "Salon", 80), await SpaceAsync(owner, "Terrace", 80));
+        Task<Guid> PlanAsync(string title, int day, Guid? companyId, Guid? contactId, params Guid[] resourceIds) => IdAsync(owner.PostAsync("/api/private-events", Body(new
+        {
+            title, companyId, contactId, startAtUtc = Day(day, 18), endAtUtc = Day(day, 23), guestCount = 40, resourceIds, notes = "Keep the brothers apart",
+            lines = new[] { new { name = "Dinner", quantity = 40, unitPrice = 123.45 } },
+        })));
+        var party = await PlanAsync("Summer party", 5, company, null, salon, terrace);
+        await PlanAsync("Wedding", 9, null, contact, salon);
+        await AnswerAsync(await owner.PostAsync($"/api/private-events/{party}/guests", Body(new { name = "Tom", email = "tom@example.com" })));
+
+        var answer = await LookAsync(owner, new { what = "private_events" });
+
+        Items(answer).Select(e => $"{e.GetProperty("title")} for {e.GetProperty("for")}: {e.GetProperty("people")} people, {e.GetProperty("named")} named, {string.Join(" and ", e.GetProperty("spaces").EnumerateArray())}")
+            .Should().Equal("Summer party for Acme: 40 people, 1 named, Salon and Terrace", "Wedding for Nora Moser: 40 people, 0 named, Salon");
+        Groups(answer).Should().Be("Enquiry 2");
+        answer.GetRawText().Should().NotContainAny("123", "4938", "brothers", "example.com");
+        Names(await LookAsync(owner, new { what = "private_events", from = Named(8) }), "title").Should().Equal("Wedding");
+        (await LookAsync(owner, new { what = "private_events", state = "Confirmed" })).GetProperty("total").GetInt32().Should().Be(0);
+    }
+
+    // ── counts ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task TheClubIsCountedByMonth_AndWhoeverLeftUnnoticedIsSaidApart()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        var firstOfMonth = RegionalSettings.TodayIn(Zurich, Now).AddDays(1 - RegionalSettings.TodayIn(Zurich, Now).Day);
+        DateTime Month(int monthsOn) => RegionalSettings.StartOfDayUtc(firstOfMonth.AddMonths(monthsOn), Zurich);
+        string Name(int monthsOn) => firstOfMonth.AddMonths(monthsOn).ToString("yyyy-MM");
+        await app.ChangeAsync(db =>
+        {
+            var ownerId = db.Organizations.Single(o => o.Id == club).OwnerUserId;
+            Guid Member(string tier, string status, DateTime joined, DateTime? lapsed = null)
+            {
+                var member = new ClubMember
+                {
+                    Id = Guid.NewGuid(), OrganizationId = club, OwnerUserId = ownerId, FirstName = "Nora", LastName = "Keller", Email = "nora@example.com", Tier = tier, Status = status,
+                    JoinedAtUtc = joined, RenewsAtUtc = Now.AddDays(90), BillingLapsedAtUtc = lapsed,
+                };
+                db.ClubMembers.Add(member);
+                return member.Id;
+            }
+            Member("Gold", "Active", Month(-2));
+            Member("Gold", "Active", Month(-1).AddMinutes(-1));
+            Member("Silver", "Active", Month(-1));
+            Member("Silver", "Active", Month(-30));
+            Member("Gold", "Pending", Month(0));
+            Member("Gold", "Lapsed", Month(-30), lapsed: Month(-1).AddDays(3));
+            Member("Gold", "Cancelled", Month(-30));
+            var cancelled = Member("Gold", "Cancelled", Month(-30));
+            foreach (var (at, summary) in new[] { (Month(-2).AddDays(1), "Updated status"), (Month(0).AddMinutes(1), "Updated phone") })
+                db.AuditEvents.Add(new AuditEvent
+                {
+                    Id = Guid.NewGuid(), OrganizationId = club, OwnerUserId = ownerId, EntityType = "member", EntityId = cancelled, Action = "updated", Summary = summary, ActorName = "Olga", CreatedAtUtc = at,
+                });
+        });
+
+        var answer = await LookAsync(owner, new { what = "counts", from = Month(-2).ToString("O") });
+
+        string Said(string list) => string.Join(", ", answer.GetProperty(list).EnumerateArray().Select(g => $"{g.GetProperty("key")} {g.GetProperty("count")}"));
+        Said("members").Should().Be("Active 4, Cancelled 2, Lapsed 1, Pending 1");
+        Said("activeByTier").Should().Be("Gold 2, Silver 2");
+        answer.GetProperty("months").EnumerateArray().Select(m => $"{m.GetProperty("month").GetString()}: {m.GetProperty("joined")} joined, {m.GetProperty("left")} left")
+            .Should().Equal($"{Name(-2)}: 2 joined, 1 left", $"{Name(-1)}: 1 joined, 1 left", $"{Name(0)}: 1 joined, 0 left");
+        answer.GetProperty("leftUnknownWhen").GetInt32().Should().Be(1);
+        (await LookAsync(owner, new { what = "counts" })).GetProperty("months").GetArrayLength().Should().Be(12);
+        await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "counts", from = "2010-01-01" }))).ShouldSayAsync(HttpStatusCode.BadRequest, "three years");
+    }
+
     // ── what is asked, by whom, and what never comes back ────────────────────
 
     [Theory]
@@ -267,6 +484,11 @@ public class AssistantClubTests
     [InlineData("""{ "what": "bookings", "space": "Moon" }""", "unknown_choice", "There is: Boardroom.")]
     [InlineData("""{ "what": "free", "space": "Moon" }""", "unknown_choice", "There is: Boardroom.")]
     [InlineData("""{ "what": "renewals", "stage": "hot" }""", "unknown_choice", "At risk")]
+    [InlineData("""{ "what": "applications", "state": "hot" }""", "unknown_choice", "Submitted, Under review, Approved, Rejected, Waitlisted")]
+    [InlineData("""{ "what": "company_memberships", "state": "hot" }""", "unknown_choice", "Active, Ended")]
+    [InlineData("""{ "what": "private_events", "state": "hot" }""", "unknown_choice", "Enquiry, Confirmed, Completed, Cancelled")]
+    [InlineData("""{ "what": "at_risk", "state": "hot" }""", "unknown_choice", "At risk, Watch")]
+    [InlineData("""{ "what": "visits", "state": "In" }""", "invalid", "does not take \"state\"")]
     [InlineData("""{ "what": "event" }""", "invalid", "which event")]
     [InlineData("""{ "what": "renewals", "state": "Upcoming" }""", "invalid", "does not take \"state\"")]
     [InlineData("""{ "what": "events", "space": "Boardroom" }""", "invalid", "does not take \"space\"")]
