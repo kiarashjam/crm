@@ -471,7 +471,7 @@ public sealed class ClubReportService : IClubReports
 
         var waiting = _db.ClubApplications.AsNoTracking()
             .Where(a => a.OrganizationId == organizationId
-                && (a.Status == ApplicationStatuses.Submitted || a.Status == ApplicationStatuses.UnderReview));
+                && ApplicationStatuses.ToDecide.Contains(a.Status));
         var applications = new ClubTodayListDto<ClubTodayApplicationDto>(
             await waiting.CountAsync(ct),
             await waiting.OrderBy(a => a.SubmittedAtUtc).Take(ApplicationsShown)
@@ -505,36 +505,28 @@ public sealed class ClubReportService : IClubReports
                         && (r.Status == RegistrationStatuses.Reserved || r.Status == RegistrationStatuses.CheckedIn)) + e.UnnamedSeats))
                 .ToListAsync(ct));
 
-        var anniversaries = await AnniversariesAsync(organizationId, today, zone, ct);
+        var anniversaries = await AnniversariesAsync(organizationId, today, today.AddDays(AnniversaryDays - 1), zone, ct);
 
         return new ClubTodayDto(today.ToString("yyyy-MM-dd"), zone.Id, org.Currency, checkIns, reservations, tabs, applications,
             pastDue, events, anniversaries);
     }
 
-    /// <summary>
-    /// Active members whose joining day comes round in the next fortnight (today included), a year
-    /// or more after they joined, on the workspace's calendar. Late in December that reaches into
-    /// January; someone who joined on 29 February has theirs on the 28th in other years.
-    /// </summary>
-    private async Task<List<ClubTodayAnniversaryDto>> AnniversariesAsync(Guid organizationId, DateOnly today, TimeZoneInfo zone, CancellationToken ct)
+    public async Task<IReadOnlyList<ClubTodayAnniversaryDto>> AnniversariesAsync(Guid organizationId, DateOnly from, DateOnly to, TimeZoneInfo zone, CancellationToken ct = default)
     {
         var members = await _db.ClubMembers.AsNoTracking()
             .Where(m => m.OrganizationId == organizationId && m.Status == "Active")
             .Select(m => new { m.Id, m.FirstName, m.LastName, m.Tier, m.JoinedAtUtc })
             .ToListAsync(ct);
-        var last = today.AddDays(AnniversaryDays - 1);
         var found = new List<(ClubTodayAnniversaryDto Row, DateOnly On)>();
         foreach (var m in members)
         {
             var joined = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(m.JoinedAtUtc, DateTimeKind.Utc), zone));
-            foreach (var year in new[] { today.Year, today.Year + 1 })
+            // Late in December the period reaches into the next year.
+            for (var year = Math.Max(from.Year, joined.Year + 1); year <= to.Year; year++)
             {
                 var on = new DateOnly(year, joined.Month, Math.Min(joined.Day, DateTime.DaysInMonth(year, joined.Month)));
-                if (on < today || on > last) continue;
-                var years = year - joined.Year;
-                if (years >= 1)
-                    found.Add((new ClubTodayAnniversaryDto(m.Id, m.FirstName, m.LastName, m.Tier, on.ToString("yyyy-MM-dd"), years), on));
-                break;
+                if (on >= from && on <= to)
+                    found.Add((new ClubTodayAnniversaryDto(m.Id, m.FirstName, m.LastName, m.Tier, on.ToString("yyyy-MM-dd"), year - joined.Year), on));
             }
         }
         return found.OrderBy(f => f.On).ThenBy(f => f.Row.LastName, StringComparer.OrdinalIgnoreCase).Select(f => f.Row).ToList();

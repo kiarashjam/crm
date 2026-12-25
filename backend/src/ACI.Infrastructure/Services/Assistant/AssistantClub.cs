@@ -1,7 +1,9 @@
 using ACI.Application.Common;
 using ACI.Application.Services;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
+using Assistant.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACI.Infrastructure.Services.Assistant;
@@ -9,8 +11,9 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <inheritdoc cref="IAssistantClub"/>
 /// <remarks>
 /// Answers come from the services behind the club's pages, so that the two cannot disagree: what is free is
-/// worked out by the rule a booking is checked against, a renewal's stage by the board. Only visits, which have
-/// none, and company memberships and private events, whose services read the money of each, are read here.
+/// worked out by the rule a booking is checked against, a renewal's stage by the board. Only visits and who has
+/// not made one, which have none, and company memberships and private events, whose services read the money of
+/// each, are read here.
 /// </remarks>
 public sealed partial class AssistantClub : IAssistantClub
 {
@@ -24,6 +27,8 @@ public sealed partial class AssistantClub : IAssistantClub
         ["bookings"] = ["from", "to", "space", "member", "state"],
         ["renewals"] = ["from", "to", "stage"],
         ["at_risk"] = ["state"],
+        ["not_seen"] = ["since"],
+        ["anniversaries"] = ["from", "to"],
         ["applications"] = ["from", "to", "state"],
         ["visits"] = ["from", "to", "member"],
         ["circles"] = ["circle"],
@@ -77,10 +82,12 @@ public sealed partial class AssistantClub : IAssistantClub
             "event" => await EventAsync(organizationId, question, ct),
             "spaces" => await SpacesAsync(organizationId, question, ct),
             "free" => await FreeAsync(organizationId, question, zone, ct),
-            "bookings" => await BookingsAsync(organizationId, question, zone, ct),
+            "bookings" => await BookingsAsync(organizationId, userId, question, zone, ct),
             "renewals" => await RenewalsAsync(organizationId, userId, question, zone, ct),
-            "at_risk" => await AtRiskAsync(organizationId, userId, question, ct),
-            "applications" => await ApplicationsAsync(organizationId, question, zone, ct),
+            "at_risk" => await AtRiskAsync(organizationId, userId, question, zone, ct),
+            "not_seen" => await NotSeenAsync(organizationId, question, zone, ct),
+            "anniversaries" => await AnniversariesAsync(organizationId, question, zone, ct),
+            "applications" => await ApplicationsAsync(organizationId, userId, question, zone, ct),
             "visits" => await VisitsAsync(organizationId, question, zone, ct),
             "circles" => await CirclesAsync(organizationId, question, ct),
             "company_memberships" => await CompanyMembershipsAsync(organizationId, question, zone, ct),
@@ -89,12 +96,16 @@ public sealed partial class AssistantClub : IAssistantClub
         };
     }
 
+    private async Task<bool> MayAsync(Guid organizationId, Guid userId, string permission, CancellationToken ct) =>
+        (await _permissions.PermissionsAsync(userId, organizationId, ct)).Contains(permission);
+
     private static IEnumerable<string> Asked(ClubQuestion q)
     {
         if (q.Id != null) yield return "id";
         if (q.From != null) yield return "from";
         if (q.To != null) yield return "to";
         if (q.Day != null) yield return "day";
+        if (q.Since != null) yield return "since";
         if (q.State != null) yield return "state";
         if (q.Stage != null) yield return "stage";
         if (q.Space != null) yield return "space";
@@ -175,14 +186,19 @@ public sealed partial class AssistantClub : IAssistantClub
         if (Meant(question.Space, spaces.Select(s => s.Resource).ToList(), out var meant) is { } unknown) return unknown;
         var asked = spaces.Where(s => meant?.Contains(s.Resource.Id) != false).ToList();
         var free = asked
-            .SelectMany(s => s.Free.Select(f => new ClubFreeLook(s.Resource.Id, s.Resource.Name, s.Resource.Kind, f.FromUtc, f.ToUtc, s.Resource.DepositAmount, s.Resource.Currency)))
+            .SelectMany(s => s.Free.Select(f =>
+            {
+                int? there = s.Resource.BookingMode == BookingModes.Shared ? f.MostThere : null;
+                return new ClubFreeLook(s.Resource.Id, s.Resource.Name, s.Resource.Kind, f.FromUtc, f.ToUtc, f.Before.Select(ClubHeldLook.Of).ToList(), f.After.Select(ClubHeldLook.Of).ToList(),
+                    s.Resource.Capacity, there, s.Resource.Capacity - there, s.Resource.DepositAmount, s.Resource.Currency);
+            }))
             .OrderBy(f => f.From).ToList();
         var page = Page(question, free);
         return new ClubFreePage(page.Total, page.Page, page.Items, people, minutes,
             asked.Where(s => s.Free.Count == 0).Select(s => new ClubNotFree(s.Resource.Id, s.Resource.Name, s.Refusal!)).ToList()) { From = from, To = to };
     }
 
-    private async Task<Result<object>> BookingsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<Result<object>> BookingsAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
         if (LookInput.Choice("state of a booking", question.State, ReservationStatuses.All, out var state) is { } unknown) return unknown;
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
@@ -192,14 +208,18 @@ public sealed partial class AssistantClub : IAssistantClub
             .Where(b => (state == null || b.Status == state) && spaces?.Contains(b.ResourceId) != false)
             .OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id)
             .Select(ClubBookingLook.Of).ToList();
-        return Page(question, bookings, b => b.State) with { From = from, To = to };
+        var page = Page(question, bookings, b => b.State);
+        return new ClubBookingPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.FrontDesk, ct)) { Groups = page.Groups, From = from, To = to };
     }
 
-    /// <summary>The spaces meant by an id or a name; null when none was asked for.</summary>
+    /// <summary>The spaces meant by an id or a name, or else by a part of a name, as the search reads it; null when none was asked for.</summary>
     private static Error? Meant(string? asked, IReadOnlyList<ClubResourceDto> spaces, out IReadOnlySet<Guid>? meant)
     {
         meant = asked == null ? null : spaces.Where(s => Guid.TryParse(asked, out var id) ? s.Id == id : LookInput.Same(s.Name, asked)).Select(s => s.Id).ToHashSet();
-        return meant is { Count: 0 } ? DomainErrors.AssistantLook.UnknownChoice("space", asked!, spaces.Select(s => s.Name)) : null;
+        if (meant is not { Count: 0 }) return null;
+        var names = new SearchIndex(spaces.Select(s => new SearchRecord(LookKinds.Space, s.Id.ToString(), s.Name, null, [new SearchField("name", s.Name, 1)])).ToList());
+        meant = names.Fitting([asked!]).Select(Guid.Parse).ToHashSet();
+        return meant.Count == 0 ? DomainErrors.AssistantLook.UnknownChoice("space", asked!, spaces.Select(s => s.Name)) : null;
     }
 
     // ── renewals ─────────────────────────────────────────────────────────────

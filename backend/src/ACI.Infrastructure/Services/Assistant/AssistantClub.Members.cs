@@ -11,23 +11,93 @@ public sealed partial class AssistantClub
 {
     // ── members ──────────────────────────────────────────────────────────────
 
-    private async Task<Result<object>> AtRiskAsync(Guid organizationId, Guid userId, ClubQuestion question, CancellationToken ct)
+    private async Task<Result<object>> AtRiskAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (!(await _permissions.PermissionsAsync(userId, organizationId, ct)).Contains(MemberPermissions.ClubMembers))
+        if (!await MayAsync(organizationId, userId, MemberPermissions.ClubMembers, ct))
             return DomainErrors.Permission.Missing(MemberPermissions.ClubMembers, "see which members are at risk");
         if (LookInput.Choice("level", question.State, [RiskLevels.AtRisk, RiskLevels.Watch], out var level) is { } unknown) return unknown;
-        return Page(question, (await _retention.AtRiskAsync(organizationId, level, ct)).Select(m => new ClubAtRiskLook(m.MemberId, m.Name, LookInput.Plain(m.Level))).ToList());
+        var page = Page(question, await _retention.AtRiskAsync(organizationId, level, ct));
+        var ids = page.Items.Select(m => m.MemberId).ToList();
+        var seen = await Members(organizationId).Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => new { m.LastVisit, m.RenewsAtUtc }, ct);
+        return new LookPage<ClubAtRiskLook>(page.Total, page.Page, page.Items.Where(m => seen.ContainsKey(m.MemberId)).Select(m => new ClubAtRiskLook(
+            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, RegionalSettings.TodayIn(zone, seen[m.MemberId].RenewsAtUtc))).ToList());
     }
 
-    private async Task<Result<object>> ApplicationsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    /// <summary>
+    /// Active members who made no visit since a day, a month ago when nobody says, those whose membership ends soonest first.
+    /// Left out is who joined or starts later. A visit is a check-in at one of the club's venues, as in the filter "not visited"
+    /// of an audience; an event is said apart, because the app counts it apart.
+    /// </summary>
+    private async Task<Result<object>> NotSeenAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (LookInput.Choice("state of an application", question.State, ApplicationStatuses.All, out var state) is { } unknown) return unknown;
+        var now = DateTime.UtcNow;
+        var since = RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(zone, now).AddMonths(-1), zone);
+        if (question.Since != null && LookInput.Moment("since", question.Since, zone, out since) is { } wrong) return wrong;
+        if (since > now) return DomainErrors.AssistantLook.Invalid("\"since\" is a day that is over: who has not been here since then?");
+        var missing = Members(organizationId).Where(m => m.Status == "Active" && m.JoinedAtUtc < since && (m.StartsOnUtc == null || m.StartsOnUtc < since) && (m.LastVisit == null || m.LastVisit < since));
+        var (skip, take, page) = LookInput.Paging(question.Take, question.Page);
+        var items = await missing.OrderBy(m => m.RenewsAtUtc).ThenBy(m => m.LastName).ThenBy(m => m.FirstName).ThenBy(m => m.Id).Skip(skip).Take(take).ToListAsync(ct);
+        var ids = items.Select(m => m.Id).ToList();
+        var events = (await (
+            from r in _db.ClubEventRegistrations.AsNoTracking()
+            join e in _db.ClubEvents.AsNoTracking() on r.EventId equals e.Id
+            where r.OrganizationId == organizationId && r.MemberId != null && ids.Contains(r.MemberId.Value) && r.Status == RegistrationStatuses.CheckedIn && e.StartAtUtc >= since
+            orderby e.StartAtUtc descending
+            select new { MemberId = r.MemberId!.Value, e.Name, e.StartAtUtc }).ToListAsync(ct)).ToLookup(e => e.MemberId, e => $"{e.Name}, {LookText.Day(e.StartAtUtc, zone)}");
+        return new LookPage<ClubNotSeenLook>(await missing.CountAsync(ct), page, items.Select(m => new ClubNotSeenLook(
+            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, events[m.Id].FirstOrDefault(), RegionalSettings.TodayIn(zone, m.RenewsAtUtc))).ToList())
+        { From = since };
+    }
+
+    private sealed class Seen
+    {
+        public Guid Id { get; init; }
+        public string FirstName { get; init; } = "";
+        public string LastName { get; init; } = "";
+        public string Tier { get; init; } = "";
+        public string Status { get; init; } = "";
+        public DateTime JoinedAtUtc { get; init; }
+        public DateTime? StartsOnUtc { get; init; }
+        public DateTime RenewsAtUtc { get; init; }
+        public DateTime? LastVisit { get; init; }
+    }
+
+    /// <summary>The members, each with when they were last here.</summary>
+    private IQueryable<Seen> Members(Guid organizationId) =>
+        _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null).Select(m => new Seen
+        {
+            Id = m.Id, FirstName = m.FirstName, LastName = m.LastName, Tier = m.Tier, Status = m.Status, JoinedAtUtc = m.JoinedAtUtc, StartsOnUtc = m.StartsOnUtc, RenewsAtUtc = m.RenewsAtUtc,
+            LastVisit = _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.MemberId == m.Id).Max(v => (DateTime?)v.VisitedAtUtc),
+        });
+
+    /// <summary>Whose joining day comes round: in the next fortnight when nobody says, as on Today at the Club.</summary>
+    private async Task<Result<object>> AnniversariesAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
+        var first = RegionalSettings.TodayIn(zone, from);
+        var last = to is DateTime end ? RegionalSettings.TodayIn(zone, end.AddTicks(-1)) : first.AddDays(13);
+        if (last > first.AddYears(1)) return DomainErrors.AssistantLook.Invalid("Ask for at most a year at a time.");
+        var found = await _reports.AnniversariesAsync(organizationId, first, last, zone, ct);
+        return Page(question, found.Select(a => new ClubAnniversaryLook(a.MemberId, $"{a.FirstName} {a.LastName}".Trim(), a.Tier, DateOnly.ParseExact(a.Date, "yyyy-MM-dd"), a.Years)).ToList())
+            with { From = RegionalSettings.StartOfDayUtc(first, zone), To = RegionalSettings.StartOfDayUtc(last.AddDays(1), zone) };
+    }
+
+    /// <summary>"To decide" is no state of its own: it is every application that waits for somebody of the team.</summary>
+    private const string ToDecide = "ToDecide";
+
+    private async Task<Result<object>> ApplicationsAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (LookInput.Choice("state of an application", question.State, [ToDecide, .. ApplicationStatuses.All], out var state) is { } unknown) return unknown;
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to, otherwise: DateTime.MinValue) is { } wrong) return wrong;
-        return Page(question, (await _applications.ListAsync(organizationId, ct))
-            .Where(a => a.SubmittedAtUtc >= from && (to == null || a.SubmittedAtUtc < to) && (state == null || a.Status == state))
-            .Select(a => new ClubApplicationLook(
-                a.Id, $"{a.FirstName} {a.LastName}".Trim(), a.RequestedTier, LookInput.Plain(a.Status), a.SubmittedAtUtc, a.ApprovedAtUtc ?? a.ReviewedAtUtc,
-                a.ProposerName, a.SeconderName, a.ReferredByMemberName ?? a.ReferredByName, a.LeadId, a.ContactId, a.MemberId, a.Source == ApplicationSources.PublicForm)).ToList(), a => a.State);
+        var all = (await _applications.ListAsync(organizationId, ct)).Where(a => a.SubmittedAtUtc >= from && (to == null || a.SubmittedAtUtc < to)).ToList();
+        var waiting = all.Where(a => ApplicationStatuses.ToDecide.Contains(a.Status)).OrderBy(a => a.SubmittedAtUtc).ToList();
+        // Who has waited longest comes first; those that were decided on follow, the newest first as on their page.
+        var asked = state == ToDecide ? waiting : waiting.Concat(all.Except(waiting)).Where(a => state == null || a.Status == state);
+        var page = Page(question, asked.Select(a => new ClubApplicationLook(
+            a.Id, $"{a.FirstName} {a.LastName}".Trim(), a.RequestedTier, LookInput.Plain(a.Status), a.SubmittedAtUtc, a.ApprovedAtUtc ?? a.ReviewedAtUtc,
+            ApplicationStatuses.ToDecide.Contains(a.Status) ? LookText.DaysSince(a.SubmittedAtUtc, zone) : null,
+            a.ProposerName, a.SeconderName, a.ReferredByMemberName ?? a.ReferredByName, a.LeadId, a.ContactId, a.MemberId, a.Source == ApplicationSources.PublicForm)).ToList(), a => a.State);
+        return new ClubApplicationPage(page.Total, page.Page, page.Items, waiting.Count, await MayAsync(organizationId, userId, MemberPermissions.ClubMembers, ct)) { Groups = page.Groups };
     }
 
     private async Task<Result<object>> VisitsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)

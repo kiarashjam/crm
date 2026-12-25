@@ -64,7 +64,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | One record with everything that belongs to it | `GET record/{kind}/{id}` |
 | Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
 | What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out | `work` |
-| The club: members in numbers, events and who comes, spaces and when they are free, bookings, renewals, applications, visits | `club` |
+| The club: members in numbers, who has not been here for a while, anniversaries, events and who comes, spaces, when they are free and what comes before and after, bookings, renewals, applications and how long they wait, visits | `club` |
 | What is new, the figures of the recap email, why leads and deals were lost | `news`, `recap`, `reasons` |
 | Calls, notes and emails; who changed what | `activity`, `changes` |
 | The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |

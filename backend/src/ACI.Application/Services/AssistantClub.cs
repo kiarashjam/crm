@@ -11,7 +11,7 @@ namespace ACI.Application.Services;
 /// <remarks>
 /// Never in an answer: what somebody was charged, paid or owes, what staff noted, why a member is at risk,
 /// and how to reach anybody. What a seat or a space costs is on the club's price list and is here: whoever
-/// books has to hear it first.
+/// books has to hear it first. Where a list leads to work, it says whether this person may do it.
 /// </remarks>
 public interface IAssistantClub
 {
@@ -30,10 +30,13 @@ public sealed record ClubQuestion
     public string? To { get; init; }
     public string? Day { get; init; }
 
+    /// <summary>A day as in <see cref="From"/>: who has not been here since then.</summary>
+    public string? Since { get; init; }
+
     public string? State { get; init; }
     public string? Stage { get; init; }
 
-    /// <summary>A space, by its id or its name.</summary>
+    /// <summary>A space, by its id, its name or a part of it: "terrace" for the Lake terrace, "court" for all of them.</summary>
     public string? Space { get; init; }
     public Guid? Member { get; init; }
 
@@ -87,8 +90,19 @@ public sealed record ClubGuestLook(Guid? Id, string Name, Guid? MemberId, string
 public sealed record ClubSpaceLook(
     Guid Id, string Name, string Kind, int Holds, bool Shared, bool TakesBookings, decimal Deposit, decimal NoShowFee, string Currency, string? About);
 
+/// <param name="Before">Who leaves when it gets free; empty when it was free before that too.</param>
+/// <param name="After">Who comes when it is no longer free; empty when it is free after that too, or nobody asked about later.</param>
+/// <param name="Taken">Of a space that several share: how many people are there at the busiest moment of this time.</param>
 /// <param name="Deposit">What a booking charges to the member's house account.</param>
-public sealed record ClubFreeLook(Guid SpaceId, string Space, string Kind, DateTime From, DateTime To, decimal Deposit, string Currency);
+public sealed record ClubFreeLook(
+    Guid SpaceId, string Space, string Kind, DateTime From, DateTime To, IReadOnlyList<ClubHeldLook> Before, IReadOnlyList<ClubHeldLook> After,
+    int Holds, int? Taken, int? SeatsLeft, decimal Deposit, string Currency);
+
+/// <param name="Name">The member's or the guest's name; for a private event, what it is.</param>
+public sealed record ClubHeldLook(string Name, int People, DateTime From, DateTime To, string State)
+{
+    public static ClubHeldLook Of(SpaceHeld b) => new(b.Name, b.People, b.FromUtc, b.ToUtc, LookInput.Plain(b.Status));
+}
 
 /// <param name="NotFree">The spaces with no such time, and why.</param>
 public sealed record ClubFreePage(int Total, int Page, IReadOnlyList<ClubFreeLook> Items, int People, int Minutes, IReadOnlyList<ClubNotFree> NotFree)
@@ -106,19 +120,41 @@ public sealed record ClubBookingLook(
         LookInput.Plain(b.Status), b.CreatedByName, b.CreatedAtUtc, b.Version);
 }
 
+/// <param name="MayChange">Whether this person makes and changes bookings.</param>
+public sealed record ClubBookingPage(int Total, int Page, IReadOnlyList<ClubBookingLook> Items, bool MayChange) : LookPage<ClubBookingLook>(Total, Page, Items);
+
+/// <summary>A visit that was just written down, or taken back.</summary>
+public sealed record ClubCheckInLook(Guid Id, Guid MemberId, string Name, string Venue, DateTime When, int Guests, int Points)
+{
+    public static ClubCheckInLook Of(VisitDto v) => new(v.Id, v.MemberId, v.MemberName, v.Venue, v.VisitedAtUtc, v.GuestCount, v.PointsAwarded);
+}
+
 /// <param name="Ends">The day it ends; <paramref name="EndsAtUtc"/> is the same to the instant, as a change of its stage names it.</param>
 public sealed record ClubRenewalLook(
     Guid MemberId, string Name, string Tier, string MemberState, string Source, Guid? SubscriptionId, string? Subscription,
     DateOnly Ends, DateTime EndsAtUtc, int DaysLeft, string Stage, bool SetByHand, string? Owner, DateTime? LastContact, Guid? Version);
 
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
-public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level);
+/// <param name="LastVisit">None for somebody who never came.</param>
+public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, DateOnly Renews);
+
+/// <param name="LastVisit">None for somebody who never came.</param>
+/// <param name="EventSince">An event they were let in to since then, which is not a visit.</param>
+public sealed record ClubNotSeenLook(Guid MemberId, string Name, string Tier, DateOnly Joined, DateTime? LastVisit, string? EventSince, DateOnly Renews);
+
+public sealed record ClubAnniversaryLook(Guid MemberId, string Name, string Tier, DateOnly On, int Years);
 
 /// <param name="Decided">When it was last decided on: approved, rejected or put on the waiting list.</param>
+/// <param name="WaitingDays">While nobody has decided: for how many days.</param>
 /// <param name="FromOutside">The applicant filled it in: the name is their own typing.</param>
 public sealed record ClubApplicationLook(
-    Guid Id, string Name, string Tier, string State, DateTime Submitted, DateTime? Decided,
+    Guid Id, string Name, string Tier, string State, DateTime Submitted, DateTime? Decided, int? WaitingDays,
     string? Proposer, string? Seconder, string? ReferredBy, Guid? LeadId, Guid? ContactId, Guid? MemberId, bool FromOutside);
+
+/// <param name="ToDecide">How many of the time that was asked about wait for a decision, whatever state was asked for.</param>
+/// <param name="MayDecide">Whether this person decides on them.</param>
+public sealed record ClubApplicationPage(int Total, int Page, IReadOnlyList<ClubApplicationLook> Items, int ToDecide, bool MayDecide)
+    : LookPage<ClubApplicationLook>(Total, Page, Items);
 
 /// <param name="Guests">How many people they brought.</param>
 public sealed record ClubVisitLook(Guid MemberId, string Name, string Tier, string Venue, DateTime When, int Guests);

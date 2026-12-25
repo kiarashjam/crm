@@ -185,7 +185,12 @@ public sealed record ClubResourceDto
 /// <param name="Free">Soonest first; empty when it cannot take them, and then <paramref name="Refusal"/> says why, as a booking would be refused.</param>
 public sealed record ResourceFreeTimes(ClubResourceDto Resource, IReadOnlyList<FreeTime> Free, string? Refusal);
 
-public sealed record FreeTime(DateTime FromUtc, DateTime ToUtc);
+/// <param name="MostThere">How many people are there at its busiest moment: nobody, unless several share the space.</param>
+/// <param name="Before">Who leaves when it gets free, and <paramref name="After"/> who comes when it no longer is: empty at an end where the space is free beyond what was asked.</param>
+public sealed record FreeTime(DateTime FromUtc, DateTime ToUtc, int MostThere, IReadOnlyList<SpaceHeld> Before, IReadOnlyList<SpaceHeld> After);
+
+/// <summary>A booking, as whoever finds the space taken needs to know it.</summary>
+public sealed record SpaceHeld(string Name, int People, DateTime FromUtc, DateTime ToUtc, string Status);
 
 public sealed record ReservationDto
 {
