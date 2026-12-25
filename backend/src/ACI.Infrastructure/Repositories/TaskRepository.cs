@@ -13,19 +13,8 @@ public sealed class TaskRepository : ITaskRepository
 
     public TaskRepository(AppDbContext db) => _db = db;
 
-    /// <summary>
-    /// The workspace's tasks, less those on a private deal the caller cannot see. Such
-    /// a task shows the deal's name, and its title and notes are about the deal, so it
-    /// is as hidden as the deal is (see DealVisibility).
-    /// </summary>
-    private IQueryable<TaskItem> FilterByUserAndOrg(IQueryable<TaskItem> q, Guid userId, Guid? organizationId)
-    {
-        var visibleDeals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        var inWorkspace = organizationId == null
-            ? q.Where(t => t.UserId == userId && t.OrganizationId == null)
-            : q.Where(t => t.OrganizationId == organizationId);
-        return inWorkspace.Where(t => t.DealId == null || visibleDeals.Any(d => d.Id == t.DealId));
-    }
+    private IQueryable<TaskItem> FilterByUserAndOrg(IQueryable<TaskItem> q, Guid userId, Guid? organizationId) =>
+        q.VisibleTo(_db, userId, organizationId);
 
     private static IQueryable<TaskItem> IncludeRelations(IQueryable<TaskItem> q) =>
         q.Include(t => t.Assignee)
