@@ -25,7 +25,14 @@ public sealed record NewsQuestion(string? Since, string? Until, int? Take);
 /// and of the rest at most eight. Each part has the newest first, and no sort takes more than a quarter of the places,
 /// so that fifty bookings do not hide the one deal that was won.
 /// </param>
-public sealed record NewsAnswer(DateTime Since, DateTime? Until, IReadOnlyDictionary<string, int> Counts, IReadOnlyDictionary<string, int>? Mine, IReadOnlyList<NewsItem> Items);
+public sealed record NewsAnswer(DateTime Since, DateTime? Until, IReadOnlyDictionary<string, int> Counts, IReadOnlyDictionary<string, int>? Mine, IReadOnlyList<NewsItem> Items)
+{
+    /// <summary>
+    /// What this person did themselves, also through Claude, of what one goes back to: whose application they decided, who
+    /// will not renew, who renewed, the deals won and lost, the bookings cancelled. Of each, in this order, the newest five.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<NewsItem>? Own { get; init; }
+}
 
 /// <param name="Kind">With <paramref name="Id"/>, the record it is about.</param>
 /// <param name="Who">The colleague who did it; none for what came from outside or happened by itself.</param>

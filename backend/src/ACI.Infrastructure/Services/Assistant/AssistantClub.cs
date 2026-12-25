@@ -24,7 +24,7 @@ public sealed partial class AssistantClub : IAssistantClub
         ["event"] = ["id", "state"],
         ["spaces"] = [],
         ["free"] = ["day", "from", "to", "minutes", "people", "space"],
-        ["bookings"] = ["from", "to", "space", "member", "state"],
+        ["bookings"] = ["from", "to", "space", "member", "state", "cancelled"],
         ["renewals"] = ["from", "to", "stage"],
         ["at_risk"] = ["state"],
         ["not_seen"] = ["since"],
@@ -108,6 +108,7 @@ public sealed partial class AssistantClub : IAssistantClub
         if (q.Since != null) yield return "since";
         if (q.State != null) yield return "state";
         if (q.Stage != null) yield return "stage";
+        if (q.Cancelled != null) yield return "cancelled";
         if (q.Space != null) yield return "space";
         if (q.Member != null) yield return "member";
         if (q.Circle != null) yield return "circle";
@@ -208,17 +209,21 @@ public sealed partial class AssistantClub : IAssistantClub
     private async Task<Result<object>> BookingsAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
         if (LookInput.Choice("state of a booking", question.State, ReservationStatuses.All, out var state) is { } unknown) return unknown;
+        var cancelled = question.Cancelled == true;
+        if (cancelled && state is not (null or ReservationStatuses.Cancelled)) return DomainErrors.AssistantLook.Invalid("\"cancelled\" lists the bookings that were cancelled, and takes no other state.");
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
         if (Meant(question.Space, question.Space == null ? [] : await _reservations.ResourcesAsync(organizationId, ct), out var spaces) is { } noSpace) return noSpace;
         if (question.Member is Guid member && await _club.MemberRefAsync(organizationId, member, ct) == null) return DomainErrors.Club.MemberNotFound;
-        var all = (await _reservations.ReservationsAsync(organizationId, new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to }, ct))
-            .Where(b => spaces?.Contains(b.ResourceId) != false).OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id).ToList();
+        var asked = cancelled ? new ReservationQuery { MemberId = question.Member, CancelledFromUtc = from, CancelledToUtc = to } : new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to };
+        // As in the news, a space that a private event gave back is no booking that somebody cancelled.
+        var all = (await _reservations.ReservationsAsync(organizationId, asked, ct)).Where(b => spaces?.Contains(b.ResourceId) != false && !(cancelled && b.PrivateEventId != null))
+            .OrderByDescending(b => cancelled ? b.CancelledAtUtc : null).ThenBy(b => b.StartAtUtc).ThenBy(b => b.Id).ToList();
         var bookings = all.Where(b => state == null || b.Status == state).ToList();
         var hired = bookings.Select(b => b.PrivateEventId).OfType<Guid>().Distinct().ToList();
         // A space held for a private event is held for as many as it takes, whoever comes.
         var expected = await _db.ClubPrivateEvents.Where(e => hired.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.GuestCount, ct);
         var page = Page(question, bookings.Select(b => ClubBookingLook.Of(b) with { People = b.PrivateEventId is Guid e && expected.TryGetValue(e, out var people) ? people : b.PartySize }).ToList(), b => b.State);
-        var days = question.Member == null && to is DateTime end && end - from < TimeSpan.FromDays(MostDays + 1)
+        var days = !cancelled && question.Member == null && to is DateTime end && end - from < TimeSpan.FromDays(MostDays + 1)
             ? await DaysAsync(organizationId, all, from, end, withEvents: question.Space == null, zone, ct) : null;
         return new ClubBookingPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.FrontDesk, ct), days) { Groups = page.Groups, From = from, To = to };
     }

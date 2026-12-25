@@ -466,14 +466,130 @@ public class AssistantToDoTests
             string Tracker(int sent) => $"{{\"contractStatus\":\"yes\",\"contractSentDate\":\"{Day(sent)}\"}}";
             void Lead(string name, Guid whose, string tracker) => db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = "Awaiting Signature", AssignedToUserId = whose, PipelineState = tracker, CreatedAtUtc = Now });
         });
-        async Task<string?> AlsoAsync(object question, params string[] people) => (await LeavesAsync(team.Rep, "contracts_out", question, "person", people)).GetProperty("notListed").GetString();
-        string Has(string name, int days) => $"{name}: has had our contract since {Day(-days)} ({days} days), by the tracker, and has not signed";
-        (await AlsoAsync(new { }, "Shirin Aebischer")).Should().Be($"{Has("Theo Tracker", 9)}; {Has("Tina Tracker", 8)}");
-        (await AlsoAsync(new { who = "me" }, "Shirin Aebischer")).Should().Be(Has("Tina Tracker", 8));
-        (await AlsoAsync(new { words = "theo" })).Should().Be(Has("Theo Tracker", 9));
-        (await AlsoAsync(new { from = Day(-8) })).Should().Be(Has("Tina Tracker", 8));
-        (await AlsoAsync(new { status = "declined" }, "Kathrin Aebischer")).Should().BeNull();
+        async Task<IEnumerable<string>> AlsoAsync(object question, params string[] people) => ByTracker(await LeavesAsync(team.Rep, "contracts_out", question, "person", people));
+        (await AlsoAsync(new { }, "Shirin Aebischer")).Should().Equal(HasIt("Theo Tracker", 9), HasIt("Tina Tracker", 8));
+        (await AlsoAsync(new { who = "me" }, "Shirin Aebischer")).Should().Equal(HasIt("Tina Tracker", 8));
+        (await AlsoAsync(new { words = "theo" })).Should().Equal(HasIt("Theo Tracker", 9));
+        (await AlsoAsync(new { from = Day(-8) })).Should().Equal(HasIt("Tina Tracker", 8));
+        (await AlsoAsync(new { status = "declined" }, "Kathrin Aebischer")).Should().BeEmpty();
     }
+
+    /// <summary>Who has our contract by their tracker alone, each with what the tracker says of it.</summary>
+    private static IEnumerable<string> ByTracker(JsonElement answer) =>
+        answer.GetProperty("byTracker") is { ValueKind: JsonValueKind.Array } those ? those.EnumerateArray().Select(t => $"{t.GetProperty("name").GetString()}: {t.GetProperty("said").GetString()}") : [];
+
+    private static string HasIt(string name, int days) => $"{name}: has had our contract since {Day(-days)} ({days} days), by the tracker, and has not signed";
+    private static string DidNotSign(string name, int days) => $"{name}: got our contract on {Day(-days)} and did not sign, by the tracker";
+
+    /// <summary>On both hosts: contracts that did not go out from here, of which only the tracker of a lead knows.</summary>
+    private static async Task TrackersAsync(ClubTeam team)
+    {
+        string Tracker(int? sent, string? signed = null) => JsonSerializer.Serialize(new { contractStatus = "yes", contractSentDate = sent is int day ? Day(day) : null, contractSigned = signed }, Json);
+        await team.App.ChangeAsync(db =>
+        {
+            // Given to nobody, and made by René: his, as in My Work. Olga sent the contracts.
+            Contract(ContractStatuses.Sent, "Nina Nobody", lead: Lead("Nina Nobody", null, null).Id);
+            Contract(ContractStatuses.Sent, "Dina Deal", deal: Deal("Dina's membership", null, null).Id);
+            Lead("Nico Nobody", null, Tracker(-9));
+            Lead("Nadia Noday", team.OwnerId, Tracker(null));
+            Lead("Fritz Future", team.OwnerId, Tracker(4));
+            Contract(ContractStatuses.Draft, "Dora Draft", lead: Lead("Dora Draft", team.OwnerId, Tracker(-3)).Id);
+            // The "stop" is kept on a contact with the same address.
+            Lead("Stella Stop", team.OwnerId, Tracker(-7, "pending"), "stella@example.com").ContactPersonPhone = "+41 44 555 07 07";
+            db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Stella Stop", Email = "stella@example.com", DoNotContact = true, CreatedAtUtc = Now });
+            Lead("Una Unsigned", team.RepId, Tracker(-20, "no"));
+            Lead("Ugo Unsigned", team.OwnerId, """{"contractSigned":"no"}""");
+            Lead("Sam Signed", team.RepId, Tracker(-20, "yes"));
+            Lead("Lara Lost", team.RepId, Tracker(-20), status: "Lost");
+            // They became deals. Who may not see the deal hears nothing of it, and a decided one waits for nobody.
+            Lead("Olga's own", team.OwnerId, Tracker(-6), deal: Deal("The founder's secret", team.OwnerId, null, d => (d.UserId, d.IsPrivate) = (team.OwnerId, true)));
+            Lead("Won since", team.RepId, Tracker(-6), deal: Deal("Won", team.RepId, true));
+            Lead("Lost since", team.RepId, Tracker(-6), deal: Deal("Lost", team.RepId, false));
+            Lead("Said no", team.RepId, Tracker(-30, "no"), deal: Deal("Said no", team.RepId, false));
+            Lead("No, and then yes", team.RepId, Tracker(-30, "no"), deal: Deal("Yes", team.RepId, true));
+            Contract(ContractStatuses.Sent, "Has one here", deal: Lead("Has one here", team.OwnerId, Tracker(-6), deal: Deal("With a contract", team.OwnerId, null)).ConvertedToDealId);
+
+            Lead Lead(string name, Guid? whose, string? tracker, string? mail = null, string status = "Awaiting Signature", Deal? deal = null)
+            {
+                var lead = new Lead { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = name, Email = mail ?? $"{Guid.NewGuid():N}@example.com", Status = status, AssignedToUserId = whose, PipelineState = tracker, IsConverted = deal != null, ConvertedToDealId = deal?.Id, CreatedAtUtc = Now };
+                db.Leads.Add(lead);
+                return lead;
+            }
+            Deal Deal(string name, Guid? whose, bool? won, Action<Deal>? more = null)
+            {
+                var deal = new Deal { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = name, Value = "", AssigneeId = whose, IsWon = won, CreatedAtUtc = Now };
+                more?.Invoke(deal);
+                db.Deals.Add(deal);
+                return deal;
+            }
+            void Contract(string status, string person, Guid? lead = null, Guid? deal = null) => db.Contracts.Add(new Contract
+            {
+                Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = lead, DealId = deal, Title = "Membership", CounterpartyName = person, CounterpartyEmail = "signer@example.com", Body = "The whole text", Status = status,
+                SentAtUtc = status == ContractStatuses.Draft ? null : Start(-5), CreatedByUserId = team.OwnerId, CreatedAtUtc = Now, UpdatedAtUtc = Now, SigningTokenHash = $"{Guid.NewGuid():N}",
+            });
+        });
+
+        var his = await LookAsync(team.Rep, "work", new { what = "contracts_out", who = "me" });
+        Names(his, "person").Should().BeEquivalentTo("Nina Nobody", "Dina Deal");
+        ByTracker(his).Should().Equal(HasIt("Nico Nobody", 9));
+        string noDay = "Nadia Noday: the tracker says that our contract is with them and not signed, but not since when", toCome = $"Fritz Future: the tracker says that our contract goes to them on {Day(4)}";
+        var all = await LookAsync(team.Rep, "work", new { what = "contracts_out" });
+        ByTracker(all).Should().Equal(HasIt("Nico Nobody", 9), HasIt("Stella Stop", 7), HasIt("Dora Draft", 3), toCome, noDay);
+        all.GetProperty("notListed").ValueKind.Should().Be(JsonValueKind.Null);
+        ByTracker(await LookAsync(team.Owner, "work", new { what = "contracts_out" })).Should().Contain(HasIt("Olga's own", 6)).And.HaveCount(6);
+        var those = all.GetProperty("byTracker").EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!, t => (Owner: t.GetProperty("owner").GetString(), Phone: t.GetProperty("phone").GetString(),
+            Since: t.GetProperty("since").GetString(), Days: t.GetProperty("days").ToString(), Stop: t.GetProperty("doNotContact").GetBoolean(), Draft: t.GetProperty("draftHere").GetBoolean()));
+        those["Nico Nobody"].Should().Be((null, null, Day(-9), "9", false, false));
+        those["Stella Stop"].Should().Be(("Olga Owner", "+41 44 555 07 07", Day(-7), "7", true, false), "she has asked not to be contacted, whoever reads her name here");
+        those["Dora Draft"].Should().Be(("Olga Owner", null, Day(-3), "3", false, true), "it may never have gone out");
+        those["Fritz Future"].Should().Be(("Olga Owner", null, Day(4), "", false, false));
+        those["Nadia Noday"].Should().Be(("Olga Owner", null, null, "", false, false));
+
+        // Of whom nobody knows the day, nobody knows either whether it was in these days.
+        ByTracker(await LookAsync(team.Rep, "work", new { what = "contracts_out", from = Day(-8), to = Day(-4) })).Should().Equal(HasIt("Stella Stop", 7), noDay);
+
+        var no = await LookAsync(team.Rep, "work", new { what = "contracts_out", status = "declined" });
+        ByTracker(no).Should().Equal(DidNotSign("Una Unsigned", 20), DidNotSign("Said no", 30), "Ugo Unsigned: the tracker says that they did not sign our contract, but not when they got it");
+        (Total(no), no.GetProperty("byTracker")[0].GetProperty("since").ValueKind).Should().Be((0, JsonValueKind.Null));
+
+        // Whoever asks about one of them hears what became of it, whichever list it is, and not that nothing is called so.
+        foreach (var status in new[] { "open", "declined" })
+        {
+            var one = await LookAsync(team.Rep, "work", new { what = "contracts_out", status, words = "Una Unsigned" });
+            ByTracker(one).Should().Equal(DidNotSign("Una Unsigned", 20));
+            one.GetProperty("note").ValueKind.Should().Be(JsonValueKind.Null);
+        }
+        ByTracker(await LookAsync(team.Rep, "work", new { what = "contracts_out", status = "declined", words = "nico" })).Should().Equal(HasIt("Nico Nobody", 9));
+        ByTracker(await LookAsync(team.Rep, "work", new { what = "contracts_out", words = "won since" })).Should().BeEmpty();
+
+        // Nico becomes a deal: the contract is with him as before, and whoever asks about the deal means it too.
+        var nico = await team.App.Services.Read(db => db.Leads.Single(l => l.Name == "Nico Nobody").Id);
+        (await team.Rep.PostAsync($"/api/leads/{nico}/convert", Body(new { createContact = true, createDeal = true, dealName = "Membership of Nico", dealValue = "9000" }))).EnsureSuccessStatusCode();
+        var deal = await team.App.Services.Read(db => db.Deals.Single(d => d.Name == "Membership of Nico").Id);
+        ByTracker(await LookAsync(team.Rep, "work", new { what = "contracts_out", who = "me" })).Should().Equal(HasIt("Nico Nobody", 9));
+        ByTracker(await LookAsync(team.Rep, "work", new { what = "contracts_out", record = new { kind = "deal", id = deal } })).Should().Equal(HasIt("Nico Nobody", 9));
+        await team.App.ChangeAsync(db => db.Deals.Single(d => d.Id == deal).IsWon = true);
+        ByTracker(await LookAsync(team.Rep, "work", new { what = "contracts_out", who = "me" })).Should().BeEmpty();
+
+        // Many of them are not all named, and counted.
+        await team.App.ChangeAsync(db =>
+        {
+            for (var i = 0; i < 9; i++) db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = $"One of many {i}", Email = $"{Guid.NewGuid():N}@example.com", Status = "Awaiting Signature", PipelineState = Tracker(-40 - i), CreatedAtUtc = Now });
+        });
+        var many = await LookAsync(team.Rep, "work", new { what = "contracts_out" });
+        (ByTracker(many).Count(), many.GetProperty("moreByTracker").GetInt32()).Should().Be((10, 3));
+        ByTracker(many).First().Should().Be(HasIt("One of many 8", 48));
+    }
+
+    [Fact]
+    public async Task WhoHasOurContractByTheTrackerAloneIsAListOfItsOwn()
+    {
+        await using var team = await OpenAsync();
+        await TrackersAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task WhoHasOurContractByTheTrackerAloneIsAListOfItsOwn_OnSqlServer() => OnSqlServerAsync(TrackersAsync);
 
     [Fact]
     public async Task AContractThatIsOverIsNamedWhenSomebodyAsksForIt()

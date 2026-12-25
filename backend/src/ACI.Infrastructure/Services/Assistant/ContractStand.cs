@@ -42,7 +42,7 @@ internal sealed record ContractStand(string Status, DateTime? Since, DateTime? O
     /// <summary>In words: "has had our contract since 2026-12-05 (20 days) and has not signed".</summary>
     public string In(TimeZoneInfo zone)
     {
-        if (Since is not DateTime since) return $"the tracker says that {(WaitsForThem ? "our contract is with them and not signed" : "they signed")}";
+        if (Since is not DateTime since) return $"the tracker says that {(WaitsForThem ? "our contract is with them and not signed, but not since when" : "they signed, but not when")}";
         var (day, days) = (LookText.Day(since, zone), LookText.DaysSince(since, zone));
         // On the tracker anybody can put down a day that is still to come.
         if (days < 0) return $"the tracker says that {(WaitsForThem ? "our contract goes to them" : "they sign")} on {day}";
@@ -56,6 +56,10 @@ internal sealed record ContractStand(string Status, DateTime? Since, DateTime? O
             _ => $"voided on {day}",
         };
     }
+
+    /// <summary>The same of somebody who did not sign it, by the tracker alone, which knows when it went to them and not when they said no.</summary>
+    public static string NotSigned(DateOnly? sent) =>
+        sent is DateOnly day ? $"got our contract on {day:yyyy-MM-dd} and did not sign, by the tracker" : "the tracker says that they did not sign our contract, but not when they got it";
 
     /// <summary>
     /// What to do next with an open lead, as the app says it, but by all that was put down: a tracker that nobody kept

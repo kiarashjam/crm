@@ -188,10 +188,13 @@ public class MeetingRequestTests
         // A confirmed meeting now: on the timeline, in the pipeline, at the hotel.
         var meeting = await TimelineMeetingAsync(club, lea);
         meeting.GetProperty("subject").GetString().Should().Be("Meeting with Léa Favre (RDV-7K2Q)");
-        meeting.GetProperty("body").GetString().Should().Contain("How: At a hotel").And.Contain("Where: Beau-Rivage Palace, Lausanne").And.Contain("Approved in Cadence");
+        meeting.GetProperty("body").GetString().Should().Contain("How: At a hotel").And.Contain("Where: Beau-Rivage Palace, Lausanne").And.Contain("Approved in Cadence").And.NotContain("waits for an answer");
         // Claude is given what they wrote apart from what the app wrote around it.
-        (await Json(await club.Owner.GetAsync($"/api/assistant/look/record/meeting/{id}"), "the meeting as Claude opens it"))
-            .GetProperty("strangers").GetProperty("message").GetString().Should().Be("Plutôt en fin de matinée.");
+        async Task<JsonElement> OpenedAsync() => await Json(await club.Owner.GetAsync($"/api/assistant/look/record/meeting/{id}"), "the meeting as Claude opens it");
+        (await OpenedAsync()).GetProperty("strangers").GetProperty("message").GetString().Should().Be("Plutôt en fin de matinée.");
+        // One answered while its text was left as it was does not read as if it still waited.
+        await app.ChangeAsync(db => db.Activities.Single(a => a.Id == id).Body = "Requested. It waits for an answer: approve or decline it on the lead.\nApproved in Cadence.");
+        (await OpenedAsync()).GetProperty("history")[0].GetProperty("text").GetString().Should().EndWith("Requested.\nApproved in Cadence.");
         (await PipelineAsync(club, lea)).Should().Contain("meeting_scheduled");
         // The owner answered it themselves: they are not told what they just did.
         (await BellAsync(club)).Should().NotContain("Meeting confirmed: Léa Favre");
@@ -305,7 +308,7 @@ public class MeetingRequestTests
         (await RequestAsync(club, lea)).GetProperty("status").GetString().Should().Be("booked");
         var meeting = await TimelineMeetingAsync(club, lea);
         meeting.GetProperty("subject").GetString().Should().Be("Meeting with Léa Favre (RDV-7K2Q)");
-        meeting.GetProperty("body").GetString().Should().Contain("Approved on the website");
+        meeting.GetProperty("body").GetString().Should().Contain("Approved on the website").And.NotContain("waits for an answer");
         (await PipelineAsync(club, lea)).Should().Contain("meeting_scheduled");
         (await BellAsync(club)).Should().Contain("Meeting confirmed: Léa Favre");
         app.Site.Posts.Should().BeEmpty("the website decided: it is not told its own answer");

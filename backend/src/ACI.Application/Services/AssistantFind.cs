@@ -207,6 +207,9 @@ public record LookChangesQuery
 
     public LookRecordRef? Record { get; init; }
 
+    /// <summary>Changes only: those of one kind of record ("lead", "deal", "contact", "company", "task"). A contact that came with its lead then has its own line.</summary>
+    public string? Of { get; init; }
+
     /// <summary>
     /// Of what record it is, what is said of it, and who did it, in words as the search takes them. Every word has to be there.
     /// One text, or up to six wordings of which one is enough: people write in their own language.

@@ -67,19 +67,26 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | Leads and deals, filtered, added up, in groups (stages in the order of their pipeline), page by page. Of a lead also how our contract with them stands (`ContractStand`), and who is closest to one | `leads`, `deals` |
 | Companies by name, town or industry, each with whom to ask for, its open and won deals and the last contact | `companies` |
 | What there is to do: tasks, the next step of each lead, whom to call first and why, meeting requests, contracts that were sent out or declined, emails of sequences that still go out | `work` |
-| The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events, who comes and how many the room holds, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
+| The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events, who comes and how many the room holds, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, which bookings were cancelled in a period and by whom, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
-| Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once | `activity`, `changes` |
+| Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once or one kind of record | `activity`, `changes` |
 | The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
 
 The same words mean the same in all of them, and what is not known is said to be not known:
 
 - **Whose it is.** A deal or a task that is given to nobody belongs to whoever made it, as on the pages of the
   app (`WorkScope`). A lead that is given to nobody stays nobody's: leads of the website are made under the
-  owner's name. Only the list of next steps counts it for whoever made it, as My Work does.
+  owner's name. Only the next steps and the contracts that are out count it for whoever made it, as My Work does.
+- **A contract by the tracker.** Some contracts did not go out from CadenceE, and only the tracker of the lead knows of
+  them. Who has one of these, or did not sign it, is named beside the list (`byTracker`), also after the lead became a
+  deal, for as long as that is open. With a draft of theirs in CadenceE the answer says so: it may never have gone out.
 - **Days left** of a membership are days of the workspace's calendar: one that ends today has none left and has
   not lapsed, on the renewals page too (`ClubRenewalService`).
+- **Who will not renew and who renewed** is news of the membership itself, not of a locker or a berth, and only while
+  the renewals page still says so: a date that moved on, or a member who left, outranks the mark (`RenewalMarks`).
+- **What somebody did themselves** is a number in their news. The decisions on applications, the renewals, the deals won
+  and lost and the bookings cancelled are named too, apart from what others did, the newest five of each.
 - **Words** narrow a list with numbers to what has each of them as it is written, "Mueller" being "Müller" too
   (`LookWords`). Names that only sound alike are not in it, and the answer names them. In what was said and
   changed the words count as they sound, as in the search, without "de" or "with". Several wordings can be given,

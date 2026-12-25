@@ -20,7 +20,7 @@ public sealed class ClubRenewalService : IClubRenewals
     public const int SeasonDays = 90;
 
     /// <summary>A membership's end moved on by at least this much was renewed; less is a correction of the date.</summary>
-    private static readonly TimeSpan RenewedIfMovedBy = TimeSpan.FromDays(28);
+    internal static readonly TimeSpan RenewedIfMovedBy = TimeSpan.FromDays(28);
 
     /// <summary>A subscription's period ending this close to the membership's end is the same renewal, shown once.</summary>
     private static readonly TimeSpan SameRenewalWithin = TimeSpan.FromDays(31);
@@ -72,11 +72,8 @@ public sealed class ClubRenewalService : IClubRenewals
         Guid? owner = string.Equals(query.Owner?.Trim(), "me", StringComparison.OrdinalIgnoreCase) ? userId
             : Guid.TryParse(query.Owner, out var named) ? named : null;
 
-        // A corporate nominee renews with their company's membership, which has renewals of its own
-        // (ICorporateMemberships): a card for each nominee would ask about one renewal many times.
-        var members = await _db.ClubMembers.AsNoTracking()
-            .Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null && m.Status != "Pending" && (owner == null || m.OwnerUserId == owner)
-                && !_db.ClubCorporateNominees.Any(n => n.MemberId == m.Id && n.RemovedAtUtc == null))
+        var members = await _db.ClubMembers.AsNoTracking().OnTheBoard(_db)
+            .Where(m => m.OrganizationId == organizationId && (owner == null || m.OwnerUserId == owner))
             .Select(m => new MemberRow(m.Id, m.FirstName, m.LastName, m.Tier, m.Status, m.RenewsAtUtc, m.DuesAmount, m.DuesFrequency, m.OwnerUserId, m.ContactId))
             .ToListAsync(ct);
         var memberIds = members.Select(m => m.Id).ToHashSet();
@@ -221,10 +218,11 @@ public sealed class ClubRenewalService : IClubRenewals
     private static (string Stage, string Reason) StageOf(Candidate c, MemberRow member, SubscriptionRow? subscription, ClubRenewal? row,
         (int Score, string Level)? risk, (DateTime At, string Kind)? contact, IReadOnlySet<(Guid, DateTime)> paidPeriods, bool over)
     {
-        if (LeftStatuses.Contains(member.Status))
-            return (RenewalStages.Lapsed, $"The member is {member.Status.ToLowerInvariant()}");
-        if (c.Source == RenewalSources.Membership && member.RenewsAtUtc - c.EndsAtUtc >= RenewedIfMovedBy)
-            return (RenewalStages.Renewed, row?.RenewedAtUtc != null ? $"Renewed by {row.StageSetByName ?? "staff"}" : "The renewal date has moved on");
+        var byMember = RenewalMarks.StageByMember(c.Source, c.EndsAtUtc, member.Status, member.RenewsAtUtc);
+        if (byMember == RenewalStages.Lapsed)
+            return (byMember, $"The member is {member.Status.ToLowerInvariant()}");
+        if (byMember == RenewalStages.Renewed)
+            return (byMember, row?.RenewedAtUtc != null ? $"Renewed by {row.StageSetByName ?? "staff"}" : "The renewal date has moved on");
         if (c.Source == RenewalSources.Subscription && c.SubscriptionId is Guid sid && paidPeriods.Contains((sid, c.EndsAtUtc)))
             return (RenewalStages.Renewed, "The next period is billed and paid");
         if (row?.Stage is { } set)

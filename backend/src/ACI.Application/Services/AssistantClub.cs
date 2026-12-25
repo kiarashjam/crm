@@ -37,6 +37,9 @@ public sealed record ClubQuestion
     public string? State { get; init; }
     public string? Stage { get; init; }
 
+    /// <summary>Of bookings: those that were cancelled from <see cref="From"/> to <see cref="To"/>, whenever they were for, the last one first.</summary>
+    public bool? Cancelled { get; init; }
+
     /// <summary>A space, by its id, its name or a part of it: "terrace" for the Lake terrace, "court" for all of them.</summary>
     public string? Space { get; init; }
     public Guid? Member { get; init; }
@@ -118,13 +121,14 @@ public sealed record ClubNotFree(Guid SpaceId, string Space, string Why);
 
 /// <param name="Name">The member's or the guest's name; for a private event, what it is.</param>
 /// <param name="People">For a private event how many are expected at it, in all its spaces together.</param>
+/// <param name="CancelledBy">The name as it was kept, with "(Claude)" or "(member portal)" behind it; null where none was kept.</param>
 public sealed record ClubBookingLook(
     Guid Id, Guid SpaceId, string Space, Guid? MemberId, string Name, Guid? PrivateEventId, int People, DateTime Starts, DateTime Ends,
-    string State, string? MadeBy, DateTime Made, Guid Version)
+    string State, string? MadeBy, DateTime Made, DateTime? CancelledAt, string? CancelledBy, Guid Version)
 {
     public static ClubBookingLook Of(ReservationDto b) => new(
         b.Id, b.ResourceId, b.ResourceName, b.MemberId, b.MemberName, b.PrivateEventId, b.PartySize, b.StartAtUtc, b.EndAtUtc,
-        LookInput.Plain(b.Status), b.CreatedByName, b.CreatedAtUtc, b.Version);
+        LookInput.Plain(b.Status), b.CreatedByName, b.CreatedAtUtc, b.CancelledAtUtc, b.CancelledByName, b.Version);
 }
 
 /// <param name="MayChange">Whether this person makes and changes bookings.</param>

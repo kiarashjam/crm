@@ -253,7 +253,9 @@ public sealed partial class ClubReservationService : IClubReservations
                 && (query.Id == null || r.Id == query.Id)
                 && (query.MemberId == null || r.MemberId == query.MemberId)
                 && (query.FromUtc == null || r.EndAtUtc > query.FromUtc)
-                && (query.ToUtc == null || r.StartAtUtc < query.ToUtc))
+                && (query.ToUtc == null || r.StartAtUtc < query.ToUtc)
+                && (query.CancelledFromUtc == null || r.CancelledAtUtc >= query.CancelledFromUtc)
+                && (query.CancelledToUtc == null || r.CancelledAtUtc < query.CancelledToUtc))
             .OrderBy(r => r.StartAtUtc).ThenBy(r => r.CreatedAtUtc)
             .ToListAsync(ct);
         var paid = await PaidAsync(rows.Where(r => r.DepositChargeId != null).Select(r => r.DepositChargeId!.Value).ToList(), ct);
@@ -892,6 +894,8 @@ public sealed partial class ClubReservationService : IClubReservations
             PrivateEventId = r.PrivateEventId,
             CreatedByName = r.CreatedByName,
             CreatedAtUtc = r.CreatedAtUtc,
+            CancelledAtUtc = r.CancelledAtUtc,
+            CancelledByName = r.CancelledByName,
             UpdatedAtUtc = r.UpdatedAtUtc,
             Version = r.Version,
         };

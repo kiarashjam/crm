@@ -237,6 +237,7 @@ public sealed partial class AssistantRecords
         page.Fact("created", who.Day(b.CreatedAtUtc));
         page.Fact("createdBy", b.CreatedByName);
         page.Fact("cancelled", who.Day(b.CancelledAtUtc));
+        page.Fact("cancelledBy", b.CancelledByName);
         await MembersAsync(page, m => m.Id == b.MemberId, who, ct);
         await PrivateEventsAsync(page, e => e.Id == b.PrivateEventId, who, ct);
         page.Relate(LookKinds.Space, b.ResourceId, b.ResourceName, null, null);

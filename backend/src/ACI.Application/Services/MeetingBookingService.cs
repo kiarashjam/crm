@@ -501,6 +501,7 @@ public sealed class MeetingBookingService : IMeetingBookingService
             // Said once, should the answer given here and the website's report of it cross:
             // each step's line opens a paragraph with its own word.
             var opening = "\n\n" + line[..(line.IndexOf(' ') + 1)];
+            meeting.Body = Answered(meeting.Body);
             if (meeting.Body?.Contains(opening, StringComparison.Ordinal) != true)
                 meeting.Body = Clip($"{meeting.Body}\n\n{line}", 20_000);
             meeting.UpdatedAtUtc = now;
@@ -737,7 +738,7 @@ public sealed class MeetingBookingService : IMeetingBookingService
         {
             b.Status switch
             {
-                MeetingBookingStatuses.Requested => $"Requested on {on}. It waits for an answer: approve or decline it on the lead.",
+                MeetingBookingStatuses.Requested => $"Requested on {on}.{Waits}",
                 MeetingBookingStatuses.Declined => $"Requested on {on}, and declined.",
                 MeetingBookingStatuses.Cancelled => $"Booked and then cancelled on {on}.",
                 _ => $"Booked on {on}.",
@@ -754,6 +755,11 @@ public sealed class MeetingBookingService : IMeetingBookingService
         };
         return Clip(string.Join("\n", lines.Where(l => l != null)), 20_000)!;
     }
+
+    private const string Waits = " It waits for an answer: approve or decline it on the lead.";
+
+    /// <summary>These <see cref="Details"/> once the request is answered or cancelled: it waits no more.</summary>
+    public static string? Answered(string? details) => details?.Replace(Waits, "", StringComparison.Ordinal);
 
     /// <summary>What the person wrote, out of these <see cref="Details"/>; empty when they wrote nothing.</summary>
     public static string MessageIn(string? details, string bookingId) =>
