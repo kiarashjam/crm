@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { completeSso, keepWorkspaceFor, readSsoLanding, ssoErrorMessage, ssoReturnTo } from '@/app/api/signIn';
 import { messages } from '@/app/api/messages';
 import { setSession } from '@/app/lib/auth';
+import { landing } from '@/app/lib/inviteLink';
 import { MAIN_CONTENT_ID } from '@/app/components/SkipLink';
 import { useT } from '@/app/i18n';
 
@@ -48,7 +49,8 @@ export default function SsoCallback() {
         if (language !== undefined) void choose(language);
         keepWorkspaceFor(response.user, kept);
         toast.success(messages.auth.signedIn);
-        navigate(returnTo ?? '/organizations', { replace: true });
+        const next = landing(returnTo, kept?.userId === response.user.id);
+        navigate(next?.to ?? '/organizations', { replace: true, state: next?.state });
       })
       .catch((err: unknown) => setFailure(err instanceof Error && err.message ? err.message : ssoErrorMessage('server_error')));
   }, [navigate, choose]);

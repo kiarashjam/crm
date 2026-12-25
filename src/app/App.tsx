@@ -127,7 +127,7 @@ function RequireOrgLayout() {
   if (servesDemoData()) return <WorkspaceOutlet />;
   if (!org) return <WorkspaceOutlet />;
   if (org.hasFetched && !org.currentOrgId && !isOrgPage) {
-    return <Navigate to="/organizations" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/organizations" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   return <WorkspaceOutlet />;
 }

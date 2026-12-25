@@ -29,6 +29,12 @@ function LoginStub() {
   );
 }
 
+/** The workspaces come first, and lead on to the page the person asked for. */
+function WorkspacesStub() {
+  const state = useLocation().state as { from?: string } | null;
+  return <p>Workspaces page{state?.from ? `, then ${state.from}` : ''}</p>;
+}
+
 function land(hash: string) {
   window.history.replaceState(null, '', `/auth/sso${hash}`);
   return render(withQueries(
@@ -36,7 +42,7 @@ function land(hash: string) {
       <Routes>
         <Route path="/auth/sso" element={<SsoCallback />} />
         <Route path="/members" element={<p>Members page</p>} />
-        <Route path="/organizations" element={<p>Workspaces page</p>} />
+        <Route path="/organizations" element={<WorkspacesStub />} />
         <Route path="/login" element={<LoginStub />} />
       </Routes>
     </MemoryRouter>,
@@ -55,7 +61,7 @@ afterEach(() => {
 });
 
 describe('landing from single sign-on', () => {
-  it('trades the code for the session and goes back where the person started', async () => {
+  it('trades the code for the session and goes on to the page the person asked for, by way of the workspaces', async () => {
     let sent: { code: string; verifier: string } | undefined;
     server.use(http.post(`${BASE}/api/auth/sso/complete`, async ({ request }) => {
       sent = await request.json() as { code: string; verifier: string };
@@ -66,7 +72,7 @@ describe('landing from single sign-on', () => {
 
     land('#code=the-code');
 
-    expect(await screen.findByText('Members page')).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page, then /members')).toBeInTheDocument();
     expect(sent).toEqual({ code: 'the-code', verifier });
     expect(getAuthToken()).toBe('sso-session');
     // The spent code leaves the address.
@@ -166,7 +172,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
   /** Where single sign-on lands, saying which language the app is in. */
   function InTheApp() {
     const { language } = useT();
-    return <p>Members page <span data-testid="language">{language}</span></p>;
+    return <p>Workspaces page <span data-testid="language">{language}</span></p>;
   }
 
   function landInTheApp(hash: string) {
@@ -176,7 +182,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
         <I18nProvider>
           <Routes>
             <Route path="/auth/sso" element={<SsoCallback />} />
-            <Route path="/members" element={<InTheApp />} />
+            <Route path="/organizations" element={<InTheApp />} />
           </Routes>
         </I18nProvider>
       </MemoryRouter>,
@@ -218,7 +224,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
 
     landInTheApp('#code=the-code');
 
-    expect(await screen.findByText('Members page', { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page', { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(saved).toEqual([{ language: 'de' }]));
     expect(await settledLanguage()).toBe('de');
     expect(localStorage.getItem('cadence.language')).toBe('de');
@@ -229,7 +235,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
 
     landInTheApp('#code=the-code');
 
-    expect(await screen.findByText('Members page', { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page', { exact: false })).toBeInTheDocument();
     expect(await settledLanguage()).toBe('fr');
     expect(saved).toEqual([]);
   });
