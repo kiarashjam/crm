@@ -36,6 +36,8 @@ public static class AssistantAddresses
         "GET /api/members/lookup",
         "GET /api/reporting/summary",
         "GET /api/reporting/forecast",
+        // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
+        "POST /api/assistant/look/club",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

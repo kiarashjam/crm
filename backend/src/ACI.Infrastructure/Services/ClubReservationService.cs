@@ -30,7 +30,7 @@ namespace ACI.Infrastructure.Services;
 /// front desk reads them.
 /// </para>
 /// </remarks>
-public sealed class ClubReservationService : IClubReservations
+public sealed partial class ClubReservationService : IClubReservations
 {
     private const int MaxName = 200;
     private const int MaxEmail = 320;
@@ -725,13 +725,27 @@ public sealed class ClubReservationService : IClubReservations
     /// </summary>
     private async Task<Error?> ClashAsync(Guid? organizationId, ClubResource resource, Guid? except, DateTime start, DateTime end, int party, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (party > resource.Capacity) return DomainErrors.Reservation.TooBig(resource.Name, resource.Capacity, party);
-        var holding = await _db.ClubReservations.AsNoTracking()
-            .Where(r => r.OrganizationId == organizationId && r.ResourceId == resource.Id && (except == null || r.Id != except)
-                && (r.Status == ReservationStatuses.Pending || r.Status == ReservationStatuses.Confirmed || r.Status == ReservationStatuses.CheckedIn)
-                && r.StartAtUtc < end && r.EndAtUtc > start)
+        var holding = await Holding(organizationId, start, end)
+            .Where(r => r.ResourceId == resource.Id && (except == null || r.Id != except))
             .OrderBy(r => r.StartAtUtc).ThenBy(r => r.CreatedAtUtc)
             .ToListAsync(ct);
+        return Clash(resource, holding, start, party, zone);
+    }
+
+    /// <summary>The bookings that hold any resource at some time between <paramref name="start"/> and <paramref name="end"/>.</summary>
+    private IQueryable<ClubReservation> Holding(Guid? organizationId, DateTime start, DateTime end) =>
+        _db.ClubReservations.AsNoTracking()
+            .Where(r => r.OrganizationId == organizationId
+                && (r.Status == ReservationStatuses.Pending || r.Status == ReservationStatuses.Confirmed || r.Status == ReservationStatuses.CheckedIn)
+                && r.StartAtUtc < end && r.EndAtUtc > start);
+
+    /// <summary>
+    /// The rule itself, for a time from <paramref name="start"/> on and the bookings that hold the
+    /// resource in it, soonest first. The free times are worked out by it too (FreeAsync).
+    /// </summary>
+    private static Error? Clash(ClubResource resource, IReadOnlyList<ClubReservation> holding, DateTime start, int party, TimeZoneInfo zone)
+    {
+        if (party > resource.Capacity) return DomainErrors.Reservation.TooBig(resource.Name, resource.Capacity, party);
         if (holding.Count == 0) return null;
         // A private event has the space to itself. Its hold is the room's capacity when it was
         // made, so in a shared room a capacity raised since would have let bookings in beside the
