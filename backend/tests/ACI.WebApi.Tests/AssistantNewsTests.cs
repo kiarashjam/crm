@@ -175,15 +175,35 @@ public class AssistantNewsTests
 
         var (tomorrow, evening) = ($"{Said(1)}, 10:00 to 11:00", $"{Said(5)}, 18:00");
         Told(news).Should().Equal(
-            "renewal_decided Anna Keller: will not renew (membership_director)", "application_decided Carla Blanc: Gold, waitlisted (membership_director)",
+            "member_not_renewing Anna Keller: will not renew (membership_director)", "application_decided Carla Blanc: Gold, waitlisted (membership_director)",
             $"event_signup Concert: 2 signed up for {evening}, 1 of them on the waiting list",
             $"booking_cancelled Beat Keller: Boardroom, {tomorrow}, 2 people, cancelled (membership_director)",
             $"new_booking Anna Keller: Boardroom, {tomorrow}, 2 people (membership_director)");
-        Counts(news).Should().Be("applications_decided 1, bookings_cancelled 2, event_signups 3, new_applications 1, new_bookings 3, renewals_decided 1");
+        Counts(news).Should().Be("applications_decided 1, bookings_cancelled 2, event_signups 3, members_not_renewing 1, new_applications 1, new_bookings 3");
         Counts(news, "mine").Should().Be("bookings_cancelled 1, event_signups 1, new_bookings 2");
 
         await app.ChangeAsync(db => db.Organizations.Single(o => o.Id == club).ClubModuleOff = true);
         Counts(await NewsAsync(owner)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhoRenewedAndWhoWillNotAreTwoNumbers_SoThatNoLossIsToldAsASuccess()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var (anna, beat) = (await MemberAsync(team.Owner, "Anna", Now.AddDays(10)), await MemberAsync(team.Owner, "Beat", Now.AddDays(12)));
+        foreach (var (member, stage) in new[] { (anna, "lapsed"), (beat, "renewed") })
+            await AnswerAsync(await team.Owner.PostAsync("/api/renewals/stage", Body(new { memberId = member, endsAtUtc = await EndAsync(team.Owner, member), stage })));
+
+        var news = await NewsAsync(team.Rep);
+
+        Told(news).Should().HaveCount(2);
+        Told(news)[1].Should().Match("member_not_renewing Anna Keller: will not renew (*").And.Subject.Should().NotContain("renewed");
+        Told(news)[0].Should().Match("membership_renewed Beat Keller: renewed until * (*");
+        Counts(news).Should().Be("members_not_renewing 1, memberships_renewed 1");
+        // The person's own are counted in the same two numbers. Whoever leaves the club is named to them too.
+        var own = await NewsAsync(team.Owner);
+        Counts(own, "mine").Should().Be("members_not_renewing 1, memberships_renewed 1");
+        Told(own).Should().ContainSingle().Which.Should().StartWith("member_not_renewing Anna Keller: will not renew (Olga Owner");
     }
 
     [Fact]

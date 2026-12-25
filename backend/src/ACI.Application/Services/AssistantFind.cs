@@ -107,7 +107,9 @@ public interface IAssistantWorkspace
 /// <param name="MayGetWork">Whether they may work on what is given to them: a read-only colleague cannot.</param>
 /// <param name="Role">As the Team page names it, where everybody sees it: "Front desk". "Owner" is nobody else's.</param>
 /// <param name="MayDo">What that role is for, in a sentence.</param>
-public sealed record LookPersonDto(Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo);
+/// <param name="MayRunFrontDesk">Whether they may book the club's spaces and check members in.</param>
+/// <param name="MayManageMembers">Whether they may work on memberships, applications and private events.</param>
+public sealed record LookPersonDto(Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo, bool MayRunFrontDesk, bool MayManageMembers);
 
 /// <summary>What this workspace's records may hold, in its own words. The parts of a module that is off are null.</summary>
 public sealed record LookChoicesDto(

@@ -234,7 +234,7 @@ public class HubFieldsTests
         await world.App.ChangeAsync(db => db.ClubApplications.Single(a => a.Id == world.Ids["applicant"]).Status = ApplicationStatuses.Submitted);
         await Reads("an applicant", anna.GetAsync($"/api/assistant/look/record/applicant/{world.Ids["applicant"]}"), "emails facts.tier facts.applied facts.waitingDays version");
         await Reads("a step of an application", anna.PostAsync($"/api/assistant/applications/{world.Ids["applicant"]}/step", Body(new { state = "under review", note = "Called" })), "state");
-        await Reads("people", anna.GetAsync("/api/assistant/look/people"), "items.id items.name items.team items.mayGetWork items.role items.mayDo");
+        await Reads("people", anna.GetAsync("/api/assistant/look/people"), "items.id items.name items.team items.mayGetWork items.role items.mayDo items.mayRunFrontDesk items.mayManageMembers");
         await Reads("choices", anna.GetAsync("/api/assistant/look/choices"), "leadStatuses leadSources leadLossReasons.id leadLossReasons.name leadLossReasons.whose dealLossReasons.id dealLossReasons.name "
             + "trackerSteps.name trackerSteps.questions.field trackerSteps.questions.dayField trackerSteps.questions.choices.id trackerSteps.questions.choices.name pipelines.id pipelines.name "
             + "pipelines.stages.id pipelines.stages.name pipelines.stages.won pipelines.stages.lost tags tiers currencies spaces.id spaces.name spaces.capacity spaces.deposit");

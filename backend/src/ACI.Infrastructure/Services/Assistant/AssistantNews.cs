@@ -31,7 +31,8 @@ public sealed class AssistantNews : IAssistantNews
         ("task_comment", "task_comments", Part.ForThem), ("mention", "mentions", Part.ForThem), ("customer_wrote", "customers_wrote", Part.ForThem),
         ("meeting_answered", "meetings_answered", Part.Done), ("meeting_asked", "meetings_asked", Part.ForThem), ("task_given", "tasks_given", Part.ForThem),
         ("deal_won", "deals_won", Part.Done), ("deal_lost", "deals_lost", Part.Done), ("deal_given", "deals_given", Part.ForThem), ("lead_given", "leads_given", Part.ForThem),
-        ("application_decided", "applications_decided", Part.Done), ("renewal_decided", "renewals_decided", Part.Done), ("deal_moved", "deals_moved", Part.Done),
+        ("application_decided", "applications_decided", Part.Done), ("member_not_renewing", "members_not_renewing", Part.Done), ("membership_renewed", "memberships_renewed", Part.Done),
+        ("deal_moved", "deals_moved", Part.Done),
         ("new_application", "new_applications", Part.People), ("new_member", "new_members", Part.People), ("event_signup", "event_signups", Part.People),
         ("new_lead", "new_leads", Part.Rest), ("new_deal", "new_deals", Part.Rest), ("booking_cancelled", "bookings_cancelled", Part.Rest), ("new_booking", "new_bookings", Part.Rest),
     ];
@@ -72,7 +73,8 @@ public sealed class AssistantNews : IAssistantNews
         public List<(string What, string Kind, Row Row, string? Detail)> Items { get; } = new();
 
         /// <param name="counted">How many there were and how many of them this person's, when that is not the number of <paramref name="rows"/>.</param>
-        public async Task AddAsync(string what, string kind, IQueryable<Row> rows, Func<Row, string?> detail, (int All, int Mine)? counted = null)
+        /// <param name="own">With what this person did themselves, for what has to be named whoever did it.</param>
+        public async Task AddAsync(string what, string kind, IQueryable<Row> rows, Func<Row, string?> detail, (int All, int Mine)? counted = null, bool own = false)
         {
             rows = rows.Where(r => r.When >= Since && r.When < Until);
             var (count, mine) = counted ?? (await rows.CountAsync(Ct), await rows.CountAsync(r => r.By == UserId, Ct));
@@ -81,8 +83,8 @@ public sealed class AssistantNews : IAssistantNews
             Counts[word] = Counts.GetValueOrDefault(word) + count;
             if (mine > 0) Mine[word] = mine;
             // What this person did they know.
-            var others = await rows.Where(r => r.By != UserId).OrderByDescending(r => r.When).ThenBy(r => r.Id).Take(Most).ToListAsync(Ct);
-            Items.AddRange(others.Select(r => (what, kind, r, detail(r))));
+            var told = await rows.Where(r => own || r.By != UserId).OrderByDescending(r => r.When).ThenBy(r => r.Id).Take(Most).ToListAsync(Ct);
+            Items.AddRange(told.Select(r => (what, kind, r, detail(r))));
         }
 
         public string At(DateTime? utc, string format = "ddd d MMM, HH:mm") =>
@@ -287,16 +289,18 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("new_member", "member",
             members.Where(m => !applications.Any(a => a.MemberId == m.Id)).Select(m => new Row { Id = m.Id, When = m.JoinedAtUtc, By = null, Title = m.FirstName + " " + m.LastName, Text = m.Tier }),
             r => r.Text, (await members.CountAsync(news.Ct), 0));
-        await news.AddAsync("renewal_decided", "member",
+        // Each has a number of its own: one that counts both would tell a loss as a success.
+        IQueryable<Row> Renewals(string stage) =>
             from r in _db.ClubRenewals
             join m in _db.ClubMembers on r.MemberId equals m.Id
-            where r.OrganizationId == news.OrganizationId && m.ErasedAtUtc == null && (r.Stage == RenewalStages.Renewed || r.Stage == RenewalStages.Lapsed)
+            where r.OrganizationId == news.OrganizationId && m.ErasedAtUtc == null && r.Stage == stage
             select new Row
             {
                 Id = m.Id, When = r.StageSetAtUtc, By = r.StageSetByUserId, ByName = r.StageSetByName,
-                Title = m.FirstName + " " + m.LastName, State = r.Stage, Ends = r.RenewedUntilUtc,
-            },
-            r => r.State == RenewalStages.Lapsed ? "will not renew" : r.Ends == null ? "renewed" : $"renewed until {news.At(r.Ends, "d MMM yyyy")}");
+                Title = m.FirstName + " " + m.LastName, Ends = stage == RenewalStages.Renewed ? r.RenewedUntilUtc : null,
+            };
+        await news.AddAsync("member_not_renewing", "member", Renewals(RenewalStages.Lapsed), _ => "will not renew", own: true);
+        await news.AddAsync("membership_renewed", "member", Renewals(RenewalStages.Renewed), r => r.Ends == null ? "renewed" : $"renewed until {news.At(r.Ends, "d MMM yyyy")}");
 
         // Who cancelled is kept by name only, with a mark behind it when it was done through Claude.
         var me = await _db.Users.Where(u => u.Id == news.UserId).Select(u => u.Name).FirstAsync(news.Ct);

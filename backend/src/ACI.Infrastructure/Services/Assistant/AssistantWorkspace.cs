@@ -45,7 +45,7 @@ public sealed class AssistantWorkspace : IAssistantWorkspace
         // What a role is for says nothing of somebody whose permissions the owner changed.
         var (role, does) = !MemberPermissions.IsCustomised(member.Role, member.PermissionPreset, member.Permissions) ? (preset.Label, preset.Description)
             : ($"{preset.Label}, changed", may.Count == 0 ? "Reads, and changes nothing." : $"May {string.Join(", ", MemberPermissions.All.Where(p => may.Contains(p.Key)).Select(p => MemberPermissions.Phrase(p.Key)))}.");
-        return new(member.UserId, name, team, may.Contains(MemberPermissions.EditRecords), role, does);
+        return new(member.UserId, name, team, may.Contains(MemberPermissions.EditRecords), role, does, may.Contains(MemberPermissions.FrontDesk), may.Contains(MemberPermissions.ClubMembers));
     }
 
     public async Task<LookChoicesDto> ChoicesAsync(Guid userId, Guid organizationId, CancellationToken ct = default)

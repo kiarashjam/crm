@@ -708,12 +708,14 @@ public class AssistantFindTests
         var people = await ReadAsync(await world.Vera.Client.GetAsync("/api/assistant/look/people"));
 
         people.GetRawText().Should().NotContain("@", "how to reach a colleague is not Claude's to say");
-        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork", "role", "mayDo" }));
+        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork", "role", "mayDo", "mayRunFrontDesk", "mayManageMembers" }));
         people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean(), p.GetProperty("role").GetString()))
             .Should().Equal(("Anna Meier", "Riviera", true, "Sales rep, changed"), ("Ben Favre", null, false, "Front desk"), ("Olivia Roth", null, true, "Owner"), ("Vera Lang", null, false, "Read-only accountant"));
         people.GetProperty("items").EnumerateArray().Take(2).Select(p => p.GetProperty("mayDo").GetString()).Should().Equal(
             ["May create or edit records, delete records, export lists, take payments or charge accounts, manage club members, run the front desk.", "Checks members in, takes reservations, runs tabs and redeems gift cards. Reads the rest."],
             "of permissions that were changed the name of the role says too little");
+        people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("mayRunFrontDesk").GetBoolean(), p.GetProperty("mayManageMembers").GetBoolean())).Should().Equal(
+            [(true, true), (true, false), (true, true), (false, false)], "whoever may not book a space can be told who does it");
         (await RecordAsync(world.Vera.Client, "colleague", world.Ben.Id)).GetProperty("facts").GetProperty("role").GetString().Should().Be("Front desk");
     }
 
