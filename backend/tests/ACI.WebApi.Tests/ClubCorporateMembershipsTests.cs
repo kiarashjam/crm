@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using ACI.Application.Common;
 using ACI.Domain.Enums;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.Workspaces;
@@ -244,6 +245,24 @@ public class ClubCorporateMembershipsTests
 
         var due = await Json(await client.GetAsync("/api/corporate-memberships?renewingWithinDays=60"), "renewals due");
         due.GetArrayLength().Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(0, "due")]
+    [InlineData(-1, "overdue")]
+    public async Task AMembershipIsOverdueOnlyOnceItsLastDayIsOver(int daysFromToday, string state)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var (client, _, _) = await ClubAsync(factory);
+        var last = RegionalSettings.TodayIn(RegionalSettings.ZoneOf(null), DateTime.UtcNow).AddDays(daysFromToday).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+        var membership = await Json(await client.PostAsync("/api/corporate-memberships", Body(new
+        {
+            companyId = await CompanyAsync(client), name = "Acme corporate", seats = 2,
+            startsAtUtc = last.AddYears(-1).ToString("O"), renewsAtUtc = last.ToString("O"),
+        })), "a membership at its end");
+
+        (membership.GetProperty("renewalState").GetString(), membership.GetProperty("daysToRenewal").GetInt32()).Should().Be((state, daysFromToday));
     }
 
     [Fact]
