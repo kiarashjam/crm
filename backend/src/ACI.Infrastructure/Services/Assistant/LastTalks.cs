@@ -115,7 +115,7 @@ internal static class LastTalks
         return talk =>
         {
             if (talk?.Written is not { } written || !entries.TryGetValue(written.Entry, out var entry)) return (null, null);
-            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What, entry.Who)}: {LookText.Clip(entry.Text, FirstWords)}";
+            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What == "email" ? "e-mail" : entry.What, entry.Who)}: {LookText.Clip(entry.Text, FirstWords)}";
             return entry.FromOutside ? (null, new(said)) : (said, null);
         };
     }

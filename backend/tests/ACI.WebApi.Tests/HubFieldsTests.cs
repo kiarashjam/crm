@@ -281,7 +281,7 @@ public class HubFieldsTests
             missing.AddRange(fields.Split(' ').Where(field => !Has(answer, field)).Select(field => $"{what}: {field}"));
         }
 
-        const string list = "total page state otherStates note allHave groups.key groups.count groups.id groups.givenToNobody moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
+        const string list = "total page state order otherStates note allHave groups.key groups.count groups.id groups.givenToNobody moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
         await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} givenToNobody quietAfter later groups.sum items.companyIs items.town items.madeBy sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
             + "items.created items.inStageSince items.daysInStage items.movedBy items.quietSince");
         await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} neverContacted groups.outcome items.town items.townIs items.phone items.email items.status items.step items.nextStep items.source items.came items.waitingDays items.aloneSince items.score items.doNotContact items.contract");

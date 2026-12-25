@@ -4,6 +4,7 @@ using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.FindWorld;
+using TaskStatus = ACI.Domain.Enums.TaskStatus;
 
 namespace ACI.WebApi.Tests;
 
@@ -108,7 +109,7 @@ public class AssistantFindTests
                 .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
             found["Käthi Keller"].Should().EndWith($", last contact: {last}");
             found["Company membership"].Should().EndWith($", last contact: {last}");
-            found["Zara Dupont"].Should().Be("Contacted, last contact: no call, meeting or e-mail written down", "that is what the status alone hides");
+            found["Zara Dupont"].Should().Be("Contacted, nobody has taken it, last contact: no call, meeting or e-mail written down", "that is what the status alone hides");
         }
     }
 
@@ -122,6 +123,55 @@ public class AssistantFindTests
 
         found["Company membership"].Should().StartWith("Garage Perret SA, Käthi Keller, CHF 12,500, Talks, last contact: ");
         found["Käthi Keller"].Should().Contain($", task \"Send the offer\" late since {Day(Now.AddDays(-2))}, last contact: ").And.NotContain(Private);
+    }
+
+    [Fact]
+    public async Task AHitSaysWhoseItIs_WhereTheyAre_AtWhatHour_AndHowTheContractStands()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            // One has a town of her own, the other is where his company is, and of the third nobody knows it.
+            db.Leads.AddRange(
+                LeadOf(w, "Zara Hirt", l => (l.City, l.CompanyId, l.AssignedToUserId) = ("Lausanne", w.Ids["company"], w.Ben.Id)),
+                LeadOf(w, "Yann Hirt", l => l.CompanyId = w.Ids["company"]),
+                LeadOf(w, "Xenia Hirt"));
+            db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Walter Hirt", Email = "walter@example.com", CompanyId = w.Ids["company"], CreatedAtUtc = Now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Type = "meeting", Subject = "Hirt visits", ContactId = w.Ids["contact"], OccurredAtUtc = LookWorld.Day(3, 13.5), CreatedAtUtc = Now });
+            TaskItem TaskOf(string title, Guid? to, TaskStatus status = TaskStatus.Todo) => new() { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Title = title, AssigneeId = to, Status = status, Completed = status == TaskStatus.Completed, CreatedAtUtc = Now };
+            db.TaskItems.AddRange(TaskOf("Hirt one", w.Ben.Id), TaskOf("Hirt two", null), TaskOf("Hirt three", w.Ben.Id, TaskStatus.Completed), TaskOf("Hirt four", w.Ben.Id, TaskStatus.Cancelled));
+            Contract ContractOf(string title, string status, Action<Contract>? more = null)
+            {
+                var contract = new Contract { Id = Guid.NewGuid(), OrganizationId = w.Club, Title = title, CounterpartyName = "Zara Hirt", CounterpartyEmail = "zara@example.com", Status = status, Body = Secret, CreatedByUserId = w.Anna.Id, CreatedAtUtc = Now.AddDays(-9), SentAtUtc = status == ContractStatuses.Draft ? null : Now.AddDays(-8), UpdatedAtUtc = Now.AddDays(-2) };
+                more?.Invoke(contract);
+                return contract;
+            }
+            db.Contracts.AddRange(ContractOf("Hirt draft", ContractStatuses.Draft), ContractOf("Hirt sent", ContractStatuses.Sent), ContractOf("Hirt declined", ContractStatuses.Declined), ContractOf("Hirt signed", ContractStatuses.SignedByClient, c => c.ClientSignedAtUtc = Now.AddDays(-4)));
+        });
+
+        async Task<Dictionary<string, string?>> LinesAsync(params string[] kinds) => (await AskAsync(world.Anna.Client, "search", new { words = new[] { "Hirt" }, kinds })).GetProperty("found")
+            .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
+
+        const string never = "last contact: no call, meeting or e-mail written down";
+        (await LinesAsync("lead", "contact")).Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            ["Zara Hirt"] = $"Garage Perret SA, Lausanne, New, with Ben Favre, {never}", ["Yann Hirt"] = $"Garage Perret SA, Vevey, New, nobody has taken it, {never}",
+            ["Xenia Hirt"] = $"New, nobody has taken it, {never}", ["Walter Hirt"] = $"Garage Perret SA, Vevey, {never}",
+        });
+        (await LinesAsync("meeting", "task", "contract")).Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            ["Hirt visits"] = "Käthi Keller, at 13:30, by Anna Meier", ["Hirt one"] = "without a day, given to Ben Favre", ["Hirt two"] = "without a day, given to nobody", ["Hirt three"] = "done", ["Hirt four"] = "cancelled",
+            ["Hirt draft"] = "Zara Hirt, draft", ["Hirt sent"] = $"Zara Hirt, sent on {Day(Now.AddDays(-8))}", ["Hirt declined"] = $"Zara Hirt, declined on {Day(Now.AddDays(-2))} (sent on {Day(Now.AddDays(-8))})",
+            ["Hirt signed"] = $"Zara Hirt, signed by client on {Day(Now.AddDays(-4))} (sent on {Day(Now.AddDays(-8))})",
+        });
+        // What a line says of the town finds them too.
+        Named(await AskAsync(world.Anna.Client, "search", new { words = new[] { "Hirt Vevey" }, kinds = new[] { "lead", "contact" } }), "found").Select(f => f.Kind).Should().BeEquivalentTo(["lead", "contact"]);
+    }
+
+    private static Lead LeadOf(FindWorld world, string name, Action<Lead>? more = null)
+    {
+        var lead = new Lead { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = "New", CreatedAtUtc = Now };
+        more?.Invoke(lead);
+        return lead;
     }
 
     [Fact]
