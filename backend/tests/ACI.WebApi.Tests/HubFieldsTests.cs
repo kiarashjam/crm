@@ -15,12 +15,13 @@ namespace ACI.WebApi.Tests;
 /// </summary>
 public class HubFieldsTests
 {
-    private const string Lead = "id name email phone companyName jobTitle city contactPersonName kind source status leadScore description createdAtUtc lastContactedAt "
-        + "assignedToUserId assignedToName firstResponseAtUtc firstResponseDueAtUtc slaBreached convertedToContactId convertedToDealId isConverted";
-    private const string Deal = "id name amount currency stage dealStageName pipelineId pipelineName assigneeName companyName contactName expectedCloseDateUtc probability "
-        + "description isWon closedAtUtc closedReason isPrivate isStale idleSinceUtc";
-    private const string Contact = "id name email phone jobTitle companyName description doNotContact preferredContactMethod convertedFromLeadId";
-    private const string Activity = "id type subject body occurredAtUtc createdByName outcome durationMinutes direction";
+    private const string Lead = "id name email phone language source country city jobTitle description companyId companyName assignedToUserId assignedToName status leadStatusId kind pipelineState isConverted "
+        + "convertedToContactId firstResponseAtUtc establishmentType addressLine postalCode website contactPersonName contactPersonRole contactPersonEmail contactPersonPhone version";
+    private const string Deal = "name value amount currency isWon stage dealStageId dealStageName pipelineId pipelineName companyId companyName contactId contactName assigneeId assigneeName "
+        + "expectedCloseDateUtc closedAtUtc closedReason closedReasonCategory isPrivate version";
+    private const string Contact = "name email phone jobTitle companyId companyName doNotContact convertedFromLeadId version";
+    private const string Activity = "id type subject body occurredAtUtc createdByUserId createdByName";
+    private const string Task = "id title dueDateUtc status completed priority recurrence assigneeId assigneeName leadId leadName dealId dealName contactId contactName";
 
     [Fact]
     public async Task Every_filter_and_field_that_Claudes_side_uses_is_still_there()
@@ -47,7 +48,7 @@ public class HubFieldsTests
         await Sends("/api/activities", new { type = "call", body = "Wants to visit.", occurredAtUtc = now.AddDays(-1), durationMinutes = 15, leadId = lead });
         await Sends("/api/activities", new { type = "meeting", body = "Came to visit.", dealId = deal });
         await Sends("/api/activities", new { type = "note", body = "Likes the lake.", contactId = contact });
-        await Sends("/api/tasks", new { title = "Call Nora", description = "About the visit", dueDateUtc = now.AddDays(-2), assigneeId = me, leadId = lead });
+        var task = await Sends("/api/tasks", new { title = "Call Nora", description = "About the visit", dueDateUtc = now.AddDays(-2), assigneeId = me, leadId = lead });
         await Sends("/api/tasks", new { title = "Send the offer", dueDateUtc = now.AddDays(1), dealId = deal });
         await Sends("/api/tasks", new { title = "Send a card", dueDateUtc = now.AddDays(1), contactId = contact });
         await app.ChangeAsync(db =>
@@ -91,41 +92,41 @@ public class HubFieldsTests
         }
 
         var period = $"from={now.AddDays(-5):yyyy-MM-ddTHH:mm:ssZ}&to={now.AddDays(5):yyyy-MM-ddTHH:mm:ssZ}";
-        await Reads("/api/leads?search=Nora&converted=active&sortBy=createdAt&sortDir=desc&page=1&pageSize=100", "items.", Lead);
-        await Reads("/api/leads", "", "totalCount");
         await Reads($"/api/leads/{lead}", "", Lead);
-        await Reads("/api/deals/board?take=100", "", "staleAfterDays pipelineName columns.key columns.dealStageId columns.name columns.isWon columns.isLost columns.hasMore");
-        await Reads($"/api/deals/board?search=Nora&mine=true&closeTo={now.AddDays(9):yyyy-MM-dd}&take=100", "columns.deals.", Deal);
-        await Reads($"/api/deals/board?unassigned=true&staleOnly=true&pipelineId=", "", "columns");
-        await Reads($"/api/deals/{deal}", "", $"{Deal} value dealStageId companyId contactId assigneeId closedReasonCategory version");
+        await Reads($"/api/deals/{deal}", "", Deal);
         await Reads($"/api/contacts/{contact}", "", Contact);
-        await Reads($"/api/companies/{company}", "", "id name domain industry size description website location version");
-        await Reads($"/api/activities/lead/{lead}", "", Activity);
-        await Reads($"/api/activities/deal/{deal}", "", Activity);
-        await Reads($"/api/activities/contact/{contact}", "", Activity);
-        await Reads("/api/search?q=Nora", "leads.", Lead);
-        await Reads("/api/search?q=Nora", "deals.", Deal);
-        await Reads("/api/search?q=Nora", "contacts.", Contact);
-        await Reads("/api/search?q=Nora", "companies.", "id name industry");
-        await Reads($"/api/calendar?{period}&scope=team", "", "truncated entries.kind entries.title entries.startUtc entries.day entries.link entries.status entries.detail entries.who");
-        await Reads("/api/tasks?overdueOnly=true&scope=mine&pageSize=20", "", "totalCount items.id items.title items.dueDateUtc items.assigneeName items.leadName items.dealName items.contactName");
+        await Reads($"/api/companies/{company}", "", "name domain website location industry size version");
+        foreach (var record in new[] { $"lead/{lead}", $"deal/{deal}", $"contact/{contact}" }) await Reads($"/api/activities/{record}", "", Activity);
+        await Reads($"/api/calendar?{period}&scope=team", "", "truncated entries.kind entries.id entries.title entries.startUtc entries.endUtc entries.day entries.link entries.status entries.detail entries.who");
+        await Reads("/api/tasks?search=Nora&scope=all&pageSize=100", "items.", Task);
+        await Reads($"/api/tasks/{task}", "", Task);
         await Reads("/api/agent/brief", "now.", "timeZone sections.key sections.title sections.count sections.lines.text sections.lines.link");
         await Reads("/api/club-reports/today", "", "date checkIns reservations.count eventsThisWeek.count applications.count anniversaries.firstName anniversaries.lastName anniversaries.date anniversaries.years");
         await Reads("/api/club-reports/today", "reservations.items.", "memberName resourceName partySize startAtUtc status");
         await Reads("/api/club-reports/today", "eventsThisWeek.items.", "id name startAtUtc capacity registeredCount");
         await Reads("/api/club-reports/today", "applications.items.", "firstName lastName requestedTier occupation status");
-        await Reads("/api/members/lookup?name=Nora&renewsWithinDays=30", "", "total items.id items.name items.tier items.status items.joinedAtUtc items.renewsAtUtc");
-        await Reads("/api/members/lookup?name=Nora", "items.nextBooking.", "startAtUtc resourceName partySize");
-        await Reads($"/api/reporting/summary?{period}&scope=org", "", "winRate averageSalesCycleDays weighted.currency weighted.value weighted.missing activities.total activities.byType.key activities.byType.count");
+        await Reads($"/api/reporting/summary?{period}&scope=org&tz=Europe/Zurich", "", "headlineCurrency winRate averageSalesCycleDays weighted.currency weighted.value weighted.missing activities.total activities.byType.key activities.byType.count");
         foreach (var deals in new[] { "open.", "created.", "won.", "lost." })
             await Reads("/api/reporting/summary", deals, "count byCurrency.currency byCurrency.value byCurrency.unreadable");
         await Reads("/api/reporting/summary", "byOwner.", "ownerName currency openCount openValue wonCount wonValue lostCount");
-        await Reads("/api/reporting/summary", "leads.", "active created converted bySource.key bySource.count");
+        await Reads("/api/reporting/summary", "leads.", "active created converted bySource.key bySource.count createdSeries.start createdSeries.count");
         await Reads("/api/reporting/forecast?months=3&scope=org", "", "overdue.count noCloseDate.count");
         await Reads("/api/reporting/forecast", "rows.", "month currency count value weighted missing wonCount wonValue");
-        // Last, as the first pipeline changes the board.
-        await Sends("/api/pipelines", new { name = "Memberships" });
-        await Reads("/api/pipelines", "", "id");
+
+        // What is set up in the workspace.
+        await Sends("/api/products", new { name = "Boat place", sku = "B-1", unitPrice = 900, currency = "CHF" });
+        await Sends("/api/sequences", new { name = "Outreach", description = "For new leads", status = "active", steps = new[] { new { order = 1, type = "email", dayOffset = 2, subject = "Hello", taskTitle = "Call them" } } });
+        var often = new { type = "create_task", config = new { title = "Call them back" } };
+        await Sends("/api/automations", new { name = "Welcome", trigger = "lead.created", actions = new[] { new { type = "branch", condition = new { conditions = new[] { new { field = "source", op = "is", value = "Website" } } }, then = new[] { often }, @else = new[] { often } } } });
+        await owner.GetAsync("/api/catalog");
+        await app.ChangeAsync(db => db.ClubCatalogItems.Add(new ClubCatalogItem { Id = Guid.NewGuid(), OrganizationId = club, Kind = CatalogKinds.Product, Name = "Massage", Category = "Spa", Description = "An hour", Price = 120, Currency = "CHF", CreatedAtUtc = now }));
+        await app.ChangeAsync(db => db.Campaigns.Add(new Campaign { Id = Guid.NewGuid(), OrganizationId = club, Name = "Winter", Subject = "Hello", Status = CampaignStatuses.Sent, SentAtUtc = now, CreatedAtUtc = now }));
+        await Reads("/api/catalog", "", "name kind category description price currency vatRate cadence initiationFee benefits isActive");
+        await Reads("/api/products", "", "name sku unitPrice currency");
+        await Reads("/api/email-templates", "templates.", "name category description versions.language versions.subject versions.body");
+        await Reads("/api/sequences", "", "name description status steps.order steps.type steps.dayOffset steps.subject steps.taskTitle");
+        await Reads("/api/automations", "", "name enabled trigger actions.type actions.config actions.then actions.else runCount activeRuns failedRuns");
+        await Reads("/api/campaigns", "", "name channel category subject status createdAtUtc scheduledAtUtc sentAtUtc recipientCount totals.delivered totals.opened totals.bounced totals.failed");
 
         missing.Should().BeEmpty();
     }
@@ -198,12 +199,10 @@ public class HubFieldsTests
         Task<List<JsonElement>> Calendar(string scope) => List($"/api/calendar?from={now.AddDays(-5):yyyy-MM-ddTHH:mm:ssZ}&to={now.AddDays(5):yyyy-MM-ddTHH:mm:ssZ}&scope={scope}", "entries");
 
         using var all = new FluentAssertions.Execution.AssertionScope();
-        Each(await List("/api/leads?converted=active&sortBy=createdAt&sortDir=desc", "items"), "name").Should().Equal("Anna, the newer", "Zoe, the older");
         var team = await Calendar("team");
         Each(team, "title").Should().Contain("Soon");
         Each(await Calendar("mine"), "title").Should().NotContain("Soon");
-        Each(await List("/api/tasks?overdueOnly=true&scope=team", "items"), "title").Should().BeEquivalentTo("Late", "Mine");
-        Each(await List("/api/tasks?overdueOnly=true&scope=mine", "items"), "title").Should().Equal("Mine");
+        Each(await List("/api/tasks?search=Late&scope=all&pageSize=100", "items"), "title").Should().Equal("Late");
         Each(team.Where(entry => entry.GetProperty("kind").GetString() == "lead_meeting").ToList(), "title").Should().Contain("Meeting with Anna, the newer");
         Each(team, "startUtc").Should().OnlyContain(moment => moment!.EndsWith('Z'), "Claude's side reads a moment only in UTC");
         // It reads these parts out, except "owing". One with another name it only counts.
@@ -292,11 +291,11 @@ public class HubFieldsTests
             db.Pipelines.Add(new Pipeline { Id = pipeline, OrganizationId = team.Org, Name = "Memberships" });
             db.DealStages.AddRange(new DealStage { Id = stage, PipelineId = pipeline, Name = "Enquiry", DisplayOrder = 1 }, new DealStage { Id = Guid.NewGuid(), PipelineId = pipeline, Name = "Signed", DisplayOrder = 2, IsWon = true });
         });
-        async Task<JsonElement> Sends(string address, object body, string alsoReads = "id")
+        async Task<JsonElement> Sends(string address, object body, string alsoReads = "id", bool back = true)
         {
             var (method, path) = (address.Split(' ')[0], address.Split(' ')[1]);
             using var answer = await ClaudeDoor.JsonAsync(await team.Rep.SendAsync(new HttpRequestMessage(new HttpMethod(method), path) { Content = Body(body) }));
-            var fields = JsonSerializer.SerializeToElement(body, Json).EnumerateObject().Select(sent => sent.Name).Concat(alsoReads.Split(' '));
+            var fields = (back ? JsonSerializer.SerializeToElement(body, Json).EnumerateObject().Select(sent => sent.Name) : []).Concat(alsoReads.Split(' '));
             missing.AddRange(fields.Where(field => !Has(answer.RootElement, field) || answer.RootElement.GetProperty(field.Split('.')[0]).ValueKind == JsonValueKind.Null).Select(field => $"{address}: {field}"));
             return answer.RootElement.Clone();
         }
@@ -312,9 +311,9 @@ public class HubFieldsTests
         var deal = await Sends("POST /api/deals", new { name = "Otto's membership", amount = 25000, currency = "CHF", pipelineId = pipeline, dealStageId = stage, companyId = company.GetProperty("id"), contactId = contact.GetProperty("id"), assigneeId = team.OwnerId, expectedCloseDateUtc = day, description = "Gold" }, "id version");
         await Sends(At("deals", deal), new { isWon = true, closedReason = "The terrace", closedReasonCategory = "Other", version = deal.GetProperty("version") }, "dealStageId dealStageName closedAtUtc");
         var task = await Sends("POST /api/tasks", new { title = "Call Otto", dueDateUtc = day, leadId = lead.GetProperty("id") });
-        await Sends(At("tasks", task), new { title = "Call Nora", dueDateUtc = day, reminderDateUtc = day, priority = "high", dealId = deal.GetProperty("id"), contactId = contact.GetProperty("id") });
-        await Sends($"PATCH /api/tasks/{task.GetProperty("id")}/assign", new { assigneeId = team.OwnerId }, "assigneeName");
-        await Sends($"PATCH /api/tasks/{task.GetProperty("id")}/status", new { status = "completed" }, "completedAtUtc");
+        await Sends(At("tasks", task), new { title = "Call Nora", dueDateUtc = day, priority = "high", status = "in_progress", recurrence = "weekly", assigneeId = team.OwnerId, dealId = deal.GetProperty("id"), contactId = contact.GetProperty("id") });
+        var bare = await Sends(At("tasks", task), new { clearDueDate = true, clearAssignee = true, clearDeal = true }, "id", back: false);
+        new[] { "dueDateUtc", "assigneeId", "dealId" }.Should().OnlyContain(field => bare.GetProperty(field).ValueKind == JsonValueKind.Null, "each of these three takes something off");
         await Sends($"POST /api/tasks/{task.GetProperty("id")}/comments", new { body = "She called" }, "id authorName createdAtUtc");
         var call = await Sends("POST /api/activities", new { type = "call", subject = "Called", leadId = lead.GetProperty("id") });
         await Sends(At("activities", call), new { type = "call", subject = "Called twice", body = "Will come", occurredAtUtc = "2026-01-05T09:00:00Z", outcome = "connected", durationMinutes = 5, direction = "outbound" });

@@ -382,7 +382,7 @@ public class TasksController : ControllerBase
             request.Status, 
             ct);
         
-        return Answer(result);
+        return result.ToActionResult();
     }
 
     /// <summary>
@@ -418,7 +418,7 @@ public class TasksController : ControllerBase
             request.AssigneeId, 
             ct);
         
-        return Answer(result);
+        return result.ToActionResult();
     }
 
     /// <summary>

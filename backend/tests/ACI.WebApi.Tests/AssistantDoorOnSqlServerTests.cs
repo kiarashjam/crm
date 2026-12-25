@@ -106,43 +106,4 @@ public class AssistantDoorOnSqlServerTests
         (await claude.GetAsync("/api/tasks")).StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         (await owner.GetAsync("/api/tasks")).StatusCode.Should().Be(HttpStatusCode.OK, "a person's own session is not checked against it");
     });
-
-    [SqlServerFact]
-    public Task TheMemberLookupFindsPeopleAndTheirNextBooking() => RunAsync(async (app, _, owner, club) =>
-    {
-        var now = DateTime.UtcNow;
-        var marie = Guid.NewGuid();
-        await app.ChangeAsync(db =>
-        {
-            db.ClubMembers.Add(new ClubMember
-            {
-                Id = marie, OrganizationId = club, FirstName = "Marie", LastName = "Dupont", Email = "marie@example.com", Tier = "Gold", Status = "Active",
-                JoinedAtUtc = now.AddYears(-3), RenewsAtUtc = now.AddDays(12), DuesAmount = 4200m,
-            });
-            db.ClubMembers.Add(new ClubMember
-            {
-                Id = Guid.NewGuid(), OrganizationId = club, FirstName = "Paul", LastName = "Keller", Email = "paul@example.com", Tier = "Silver", Status = "Active",
-                JoinedAtUtc = now.AddYears(-1), RenewsAtUtc = now.AddDays(200),
-            });
-            foreach (var (days, what, status) in new[] { (1, "Spa", ReservationStatuses.Cancelled), (3, "Salon", ReservationStatuses.Confirmed), (9, "Court 1", ReservationStatuses.Pending) })
-                db.ClubReservations.Add(new ClubReservation
-                {
-                    Id = Guid.NewGuid(), OrganizationId = club, MemberId = marie, MemberName = "Marie Dupont", ResourceId = Guid.NewGuid(), ResourceName = what,
-                    PartySize = 4, StartAtUtc = now.AddDays(days), EndAtUtc = now.AddDays(days).AddHours(2), Status = status,
-                });
-        });
-        var claude = await app.ClaudeAsync(owner, club);
-
-        using var byName = await JsonAsync(await claude.GetAsync("/api/members/lookup?name=dupont%20marie"));
-        byName.RootElement.GetProperty("total").GetInt32().Should().Be(1);
-        var found = byName.RootElement.GetProperty("items").EnumerateArray().Single();
-        found.GetProperty("id").GetGuid().Should().Be(marie);
-        found.GetProperty("nextBooking").GetProperty("resourceName").GetString().Should().Be("Salon");
-        found.GetProperty("nextBooking").GetProperty("partySize").GetInt32().Should().Be(4);
-
-        using var renewing = await JsonAsync(await claude.GetAsync("/api/members/lookup?renewsWithinDays=30"));
-        renewing.RootElement.GetProperty("items").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Should().Equal("Marie Dupont");
-        using var other = await JsonAsync(await claude.GetAsync("/api/members/lookup?name=keller"));
-        other.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("nextBooking").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
-    });
 }

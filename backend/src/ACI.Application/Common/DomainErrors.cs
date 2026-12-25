@@ -1203,9 +1203,6 @@ public static readonly Error AlreadyMember = new(
         public static readonly Error MemberNotFound = new(
             "ClubMember.NotFound", "That member was not found.");
 
-        public static readonly Error MemberLookupTooWide = new(
-            "ClubMember.LookupTooWide", "Give at least two letters of the name, or within how many days the membership renews.");
-
         public static readonly Error RecordNotFound = new(
             "ClubRecord.NotFound", "That record was not found.");
 

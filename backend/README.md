@@ -896,7 +896,6 @@ currency apart) and on its calendar (days, Monday weeks or months, in its time z
 | `GET` | `/api/club-reports?from=&to=&grain=` | Cash revenue (payments received, less refunds and payments taken back), accrual revenue by kind (what was charged, less voids), receivables by days past due (current, 1-30, 31-60, 61-90, over 90) at the end of the period, what is left on gift cards, loyalty points held (at 100 points a unit), monthly recurring revenue of running subscriptions, event fill and no-show rates, members active, lapsed, by tier and joined, check-ins by venue and the top spenders |
 | `GET` | `/api/club-reports/export?from=&to=&grain=` | The same as a CSV, one figure per row; text that reads as a formula is kept as text (`records.export`) |
 | `GET` | `/api/club-reports/today` | The day at the club: check-ins, bookings, open tabs, applications waiting, what is past due, this week's events and the fortnight's anniversaries |
-| `GET` | `/api/members/lookup?name=&renewsWithinDays=` | Who a member is, for somebody about to meet or call them: name, tier, status, since when, renewal and next booking; never dues, a balance or notes. By name (two letters at least), by a renewal within so many days, or both; 400 with neither. 20 at most, and how many there are |
 
 ### Keeping members: at-risk scores, renewals and referrals
 

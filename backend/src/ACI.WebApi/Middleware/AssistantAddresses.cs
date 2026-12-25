@@ -17,11 +17,7 @@ public static class AssistantAddresses
 {
     public static readonly IReadOnlySet<string> Reading = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "GET /api/search",
-        "GET /api/leads",
         "GET /api/leads/{id:guid}",
-        "GET /api/pipelines",
-        "GET /api/deals/board",
         "GET /api/deals/{id:guid}",
         "GET /api/contacts/{id:guid}",
         "GET /api/activities/lead/{leadId:guid}",
@@ -32,8 +28,6 @@ public static class AssistantAddresses
         "GET /api/tasks",
         "GET /api/agent/brief",
         "GET /api/club-reports/today",
-        // Not GET /api/members, which holds every member's dues, balance and notes.
-        "GET /api/members/lookup",
         "GET /api/reporting/summary",
         "GET /api/reporting/forecast",
         // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
@@ -79,8 +73,6 @@ public static class AssistantAddresses
         "POST /api/renewals/stage",
         // The sales work and its tasks: less than the person may (AssistantWorkChanges), and a task's answer without who owes what.
         "PUT /api/tasks/{id:guid}",
-        "PATCH /api/tasks/{id:guid}/status",
-        "PATCH /api/tasks/{id:guid}/assign",
         "POST /api/tasks/{id:guid}/comments",
         "PUT /api/activities/{id:guid}",
         "POST /api/leads",

@@ -191,37 +191,6 @@ public sealed class ClubAssistantReads : IClubAssistantReads
         return (string.IsNullOrWhiteSpace(org?.Currency) ? "CHF" : org!.Currency, RegionalSettings.ZoneOf(org?.TimeZone));
     }
 
-    public async Task<Result<MemberLookupDto>> LookUpMembersAsync(Guid organizationId, string? name, int? renewsWithinDays, CancellationToken ct = default)
-    {
-        var words = (name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        // Not a way to page through everyone: a session of Claude's may call this.
-        if (words.Sum(w => w.Length) < 2 && renewsWithinDays == null) return DomainErrors.Club.MemberLookupTooWide;
-
-        var now = DateTime.UtcNow;
-        var members = Live(organizationId);
-        // Every word, in any order: "Dupont Marie" is Marie Dupont.
-        foreach (var word in words) members = members.Where(m => (m.FirstName + " " + m.LastName).Contains(word));
-        if (renewsWithinDays is int days)
-        {
-            // Coming up as the renewals tool and the morning brief count it.
-            var until = now.AddDays(Math.Clamp(days, 1, 120));
-            members = members.Where(m => m.Status == "Active" && m.RenewsAtUtc >= now && m.RenewsAtUtc < until).NotMarkedNotRenewing(_db);
-        }
-        var ordered = renewsWithinDays == null
-            ? members.OrderBy(m => m.LastName).ThenBy(m => m.FirstName)
-            : members.OrderBy(m => m.RenewsAtUtc).ThenBy(m => m.LastName);
-        var rows = await ordered.Take(20)
-            .Select(m => new MemberLookupRowDto(
-                m.Id, (m.FirstName + " " + m.LastName).Trim(), m.Tier, m.Status, m.JoinedAtUtc, m.RenewsAtUtc,
-                _db.ClubReservations
-                    .Where(r => r.OrganizationId == organizationId && r.MemberId == m.Id && r.EndAtUtc > now && ReservationStatuses.Holding.Contains(r.Status))
-                    .OrderBy(r => r.StartAtUtc)
-                    .Select(r => new MemberNextBookingDto(r.StartAtUtc, r.ResourceName, r.PartySize))
-                    .FirstOrDefault()))
-            .ToListAsync(ct);
-        return new MemberLookupDto(await members.CountAsync(ct), rows);
-    }
-
     /// <summary>The workspace's members, without the renamed rows of members whose personal data was erased.</summary>
     private IQueryable<ClubMember> Live(Guid organizationId) =>
         _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null);

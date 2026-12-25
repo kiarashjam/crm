@@ -39,9 +39,9 @@ public class AssistantWorkChangesTests
         var moved = await SaidAsync(claude.PutAsync($"/api/tasks/{task}", Body(new { dueDateUtc = "2099-05-06T00:00:00Z", priority = "high" })));
         (moved.GetProperty("dueDateUtc").GetDateTime(), moved.GetProperty("priority").GetString()).Should().Be((new DateTime(2099, 5, 6), "high"));
         await SaidAsync(claude.PutAsync($"/api/tasks/{task}", Body(new { dueDateUtc = before.GetProperty("dueDateUtc"), priority = before.GetProperty("priority") })));
-        (await SaidAsync(claude.PatchAsync($"/api/tasks/{task}/assign", Body(new { assigneeId = team.OwnerId })))).GetProperty("assigneeName").GetString().Should().Be("Olga Owner");
+        (await SaidAsync(claude.PutAsync($"/api/tasks/{task}", Body(new { assigneeId = team.OwnerId })))).GetProperty("assigneeName").GetString().Should().Be("Olga Owner");
         (await SaidAsync(claude.PostAsync($"/api/tasks/{task}/comments", Body(new { body = "She called back" })))).GetProperty("authorName").GetString().Should().Be("René Rep");
-        (await SaidAsync(claude.PatchAsync($"/api/tasks/{task}/status", Body(new { status = "completed" })))).GetProperty("status").GetString().Should().Be("completed");
+        (await SaidAsync(claude.PutAsync($"/api/tasks/{task}", Body(new { status = "completed" })))).GetProperty("status").GetString().Should().Be("completed");
 
         (await team.App.Services.Read(db => db.TaskItems.OrderBy(t => t.CreatedAtUtc).Select(t => $"{t.Title}, {t.DueDateUtc:yyyy-MM-dd}, {t.Status}, {t.Description}").ToList()))
             .Should().Equal($"Call Clara, 2099-05-04, Completed, {Closed}", $"Call Clara, 2099-05-11, Todo, {Closed}");
@@ -61,8 +61,8 @@ public class AssistantWorkChangesTests
 
         foreach (var text in new object[] { new { description = "" }, new { notes = "Paid", title = "Call Clara again" } })
             await (await claude.PutAsync($"/api/tasks/{task}", Body(text))).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant");
-        (await claude.PatchAsync($"/api/tasks/{task}/status", Body(new { status = "finished" }))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await claude.PutAsync($"/api/tasks/{task}", Body(new { priority = "urgent" }))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        foreach (var word in new object[] { new { status = "finished" }, new { priority = "urgent" } })
+            (await claude.PutAsync($"/api/tasks/{task}", Body(word))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         (await team.App.Services.Read(db => db.TaskItems.Select(t => $"{t.Title}, {t.Status}, {t.Priority}, {t.Description}").Single())).Should().Be($"Call Clara, Todo, None, {Closed}");
     }
