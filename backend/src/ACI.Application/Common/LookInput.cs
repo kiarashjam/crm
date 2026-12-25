@@ -9,6 +9,9 @@ namespace ACI.Application.Common;
 /// </summary>
 public static class LookInput
 {
+    /// <summary>Of an answer's groups this many are given, and how many more there are.</summary>
+    public const int MostGroups = 50;
+
     /// <summary>The one of <paramref name="known"/> that was meant, whatever its capitals, accents, spaces and hyphens.</summary>
     public static Error? Choice(string what, string? asked, IReadOnlyCollection<string> known, out string? choice)
     {

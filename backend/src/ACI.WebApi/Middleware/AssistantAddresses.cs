@@ -38,8 +38,11 @@ public static class AssistantAddresses
         "GET /api/reporting/forecast",
         // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
         "POST /api/assistant/look/club",
-        // What changed since somebody last looked, from what their own pages show them (IAssistantNews).
+        // What changed since somebody last looked, the recap email's figures and why leads and deals
+        // were lost, from what their own pages show them (IAssistantNews, IAssistantFigures).
         "POST /api/assistant/look/news",
+        "POST /api/assistant/look/recap",
+        "POST /api/assistant/look/reasons",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
