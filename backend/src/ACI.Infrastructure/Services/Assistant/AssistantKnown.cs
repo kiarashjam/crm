@@ -34,7 +34,7 @@ public sealed class AssistantKnown : IAssistantKnown
     public async Task<Result<LookKnownDto>> KnownAsync(LookKnownQuery query, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
         var people = query.People ?? [];
-        if (people.Count is 0 or > MostPeople) return DomainErrors.AssistantFind.Invalid($"Say in \"people\" whom to look for: 1 to {MostPeople}, each with a name, e-mails or phones.");
+        if (people.Count is 0 or > MostPeople || people.Any(p => p is null)) return DomainErrors.AssistantFind.Invalid($"Say in \"people\" whom to look for: 1 to {MostPeople}, each with a name, e-mails or phones.");
         if (query.Kinds?.FirstOrDefault(k => !Kinds.Contains(k)) is { } unknown) return DomainErrors.AssistantFind.UnknownChoice("kind", unknown, Kinds);
         var there = LookKinds.In(await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct), await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct));
         var looked = Kinds.Where(k => there.Contains(k) && (query.Kinds is not { Count: > 0 } || query.Kinds.Contains(k))).ToList();

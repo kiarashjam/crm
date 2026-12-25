@@ -27,8 +27,8 @@ public sealed class AssistantLeadOwners : IAssistantLeadOwners
     public async Task<Result<AssistantLeadOwnersAnswer>> ChangeAsync(Guid userId, Guid organizationId, AssistantLeadOwnersChange change, CancellationToken ct = default)
     {
         var groups = change.Groups ?? [];
-        var ids = groups.SelectMany(g => g.Ids ?? []).ToList();
-        if (ids.Count is 0 or > Most) return DomainErrors.AssistantDoor.Unanswerable($"Say in \"groups\" which leads go to whom: 1 to {Most} leads.");
+        var ids = groups.SelectMany(g => g?.Ids ?? []).ToList();
+        if (ids.Count is 0 or > Most || groups.Any(g => g is null)) return DomainErrors.AssistantDoor.Unanswerable($"Say in \"groups\" which leads go to whom: 1 to {Most} leads.");
         if (ids.Distinct().Count() < ids.Count) return DomainErrors.AssistantDoor.Unanswerable("A lead stands in \"groups\" twice. It can only go to one colleague.");
         // Before the first lead is touched.
         var colleagues = groups.Select(g => g.To).OfType<Guid>().Distinct().ToList();
