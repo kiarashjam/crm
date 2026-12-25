@@ -147,6 +147,9 @@ function sortIn(params: URLSearchParams): NonNullable<DealBoardQuery['sort']> {
   return sort === 'value' || sort === 'created' || sort === 'name' ? sort : 'close';
 }
 
+/** The pipeline of this name, however it is written in a link. */
+const pipelineCalled = (pipelines: Pipeline[], name: string) => pipelines.find((p) => p.name.toLowerCase() === name.toLowerCase());
+
 const NO_PIPELINES: Pipeline[] = [];
 const NO_DEALS: Deal[] = [];
 const NO_CONTACTS: Contact[] = [];
@@ -197,10 +200,11 @@ export default function Pipeline() {
   const pipelines: Pipeline[] = pipelinesQuery.data ?? NO_PIPELINES;
   const pipelinesLoaded = !pipelinesQuery.isPending;
   const [selectedPipelineId, setSelectedPipelineId] = useState<string | null>(null);
+  // The pipeline that a link or a saved view names. It can be known before the pipelines are read.
+  const [namedPipeline, setNamedPipeline] = useState(linked.get('pipeline') ?? '');
   useEffect(() => {
-    const wanted = linked.get('pipeline')?.toLowerCase();
-    if (pipelines.length) setSelectedPipelineId((prev) => prev ?? (pipelines.find((p) => p.name.toLowerCase() === wanted) ?? pipelines[0])?.id ?? null);
-  }, [pipelines, linked]);
+    if (pipelines.length) setSelectedPipelineId((prev) => prev ?? (pipelineCalled(pipelines, namedPipeline) ?? pipelines[0])?.id ?? null);
+  }, [pipelines, namedPipeline]);
   // How this person likes deals shown: the board, a table, a list or cards, saved for them.
   const view = useViewPreference('deals', { layouts: ['board', 'table', 'list', 'grid'] });
   // Every deal, for the table, list and card layouts; read only when one of them is open.
@@ -333,7 +337,8 @@ export default function Pipeline() {
 
   // The board's filters as a saved view keeps them: the page's own (kept in its state) under the
   // names of the board's query, with the tag and field conditions from the address. The
-  // pipeline on screen is not part of a view, so a view opens on whichever one is shown.
+  // pipeline on screen is part of a view only with a stage, which another pipeline does not
+  // have: without one, a view opens on whichever pipeline is shown.
   const boardView = useMemo(() => {
     const kept = new URLSearchParams();
     if (searchQuery.trim()) kept.set('search', searchQuery.trim());
@@ -346,9 +351,12 @@ export default function Pipeline() {
     if (filterStale) kept.set('staleOnly', 'true');
     if (filterOverdue) kept.set('overdueOnly', 'true');
     if (filterStage !== 'all') kept.set('stage', filterStage);
+    // A link that names a pipeline opens that one: it is not a bare page, which the person's default view is laid over.
+    const pipeline = filterStage !== 'all' || linked.has('pipeline') ? pipelines.find((p) => p.id === selectedPipelineId)?.name ?? namedPipeline : '';
+    if (pipeline) kept.set('pipeline', pipeline);
     if (boardSort !== 'close') kept.set('sort', boardSort);
     return appendFlexFilters(kept, flex);
-  }, [searchQuery, filterMyDeals, filterAssignee, filterValueMin, filterValueMax, filterCloseDateFrom, filterCloseDateTo, filterStale, filterOverdue, filterStage, boardSort, flex]);
+  }, [searchQuery, filterMyDeals, filterAssignee, filterValueMin, filterValueMax, filterCloseDateFrom, filterCloseDateTo, filterStale, filterOverdue, filterStage, boardSort, flex, linked, pipelines, selectedPipelineId, namedPipeline]);
 
   /** Open the board as a saved view has it: its own filters set, its tag and field conditions put in the address. */
   const openBoardView = (next: URLSearchParams) => {
@@ -361,6 +369,9 @@ export default function Pipeline() {
     setFilterCloseDateTo(next.get('closeTo') ?? '');
     setFilterStale(next.get('staleOnly') === 'true');
     setFilterOverdue(next.get('overdueOnly') === 'true');
+    const named = next.get('pipeline') ?? '', there = pipelineCalled(pipelines, named);
+    if (named) setNamedPipeline(named);
+    if (there?.id) setSelectedPipelineId(there.id);
     setFilterStage(next.get('stage') || 'all');
     setBoardSort(sortIn(next));
     setSearchParams(writeFlexParams(searchParams, readFlexParams(next)), { replace: true });
@@ -464,8 +475,9 @@ export default function Pipeline() {
 
   // The board's columns; picking a stage shows that one alone.
   const boardColumns = useMemo(() => {
-    const columns = board?.columns ?? [];
-    return filterStage === 'all' ? columns : columns.filter((c) => c.name === filterStage);
+    const columns = board?.columns ?? [], picked = columns.filter((c) => c.name === filterStage);
+    // A stage that this pipeline does not have, one that was renamed since, hides nothing.
+    return picked.length ? picked : columns;
   }, [board, filterStage]);
 
   /**

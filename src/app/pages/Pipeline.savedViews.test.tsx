@@ -97,6 +97,32 @@ beforeEach(() => {
   api.getSavedViews.mockResolvedValue([]);
 });
 
+/** A second pipeline, whose stages have other names, and a board for whichever is asked for. */
+const EVENTS = '44444444-4444-4444-4444-444444444444';
+const HELD = '55555555-5555-5555-5555-555555555555';
+const TASTED = '66666666-6666-6666-6666-666666666666';
+const withEvents = async () => {
+  const [memberships] = await api.getPipelines();
+  api.getPipelines.mockResolvedValue([memberships, {
+    id: EVENTS, organizationId: 'org-1', name: 'Events', displayOrder: 1,
+    dealStages: [
+      { id: HELD, pipelineId: EVENTS, name: 'Date held', displayOrder: 1, isWon: false, isLost: false },
+      { id: TASTED, pipelineId: EVENTS, name: 'Menu tasted', displayOrder: 2, isWon: false, isLost: false },
+    ],
+  }]);
+  api.getDealBoard.mockImplementation(async ({ pipelineId }: { pipelineId?: string }) => (pipelineId !== EVENTS ? board() : {
+    ...board(), pipelineId: EVENTS, pipelineName: 'Events', columns: [
+      column({ key: HELD, dealStageId: HELD, name: 'Date held', count: 1, deals: [card({ name: 'Summer wedding', pipelineId: EVENTS, dealStageId: HELD, stage: 'Date held' })] }),
+      column({ key: TASTED, dealStageId: TASTED, name: 'Menu tasted', displayOrder: 2, count: 1, deals: [card({ name: 'Bank jubilee', pipelineId: EVENTS, dealStageId: TASTED, stage: 'Menu tasted' })] }),
+    ],
+  }));
+};
+const open = (address: string) => render(withQueries(<MemoryRouter initialEntries={[address]}><Pipeline /></MemoryRouter>));
+const HELD_DATES: SavedView = {
+  id: 'v2', list: 'deals', name: 'Dates we hold', shared: false, mine: true, isDefault: true,
+  query: { stage: 'Date held', pipeline: 'Events' }, columns: null, version: 'v1', updatedAtUtc: '2026-12-25T00:00:00Z',
+};
+
 const show = async () => {
   render(withQueries(<MemoryRouter><Pipeline /></MemoryRouter>));
   await screen.findAllByText('Alpine Club', undefined, { timeout: 5000 });
@@ -141,5 +167,48 @@ describe('saved views of the deals board', () => {
     await waitFor(() => expect(api.createSavedView).toHaveBeenCalledWith(expect.objectContaining({
       list: 'deals', name: 'Stale VIPs', query: { staleOnly: 'true', tag: ['t-vip'] },
     })));
+  });
+
+  it('keep the pipeline of a stage', async () => {
+    await withEvents();
+    api.createSavedView.mockImplementation(async (input: Record<string, unknown>) => ({ ...HELD_DATES, ...input }));
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    open('/deals?pipeline=events&stage=Date+held');
+    await screen.findAllByText('Summer wedding', undefined, { timeout: 5000 });
+    await user.click(screen.getByRole('button', { name: /^views$/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /save these filters/i }));
+    await user.type(screen.getByLabelText('Name'), 'Dates we hold');
+    await user.click(screen.getByRole('button', { name: /save view/i }));
+    await waitFor(() => expect(api.createSavedView).toHaveBeenCalledWith(expect.objectContaining({ query: { stage: 'Date held', pipeline: 'Events' } })));
+  });
+
+  it.each([['after', 0], ['before', 60]])('open in their own pipeline as the default view, read %s the pipelines', async (_when, wait) => {
+    await withEvents();
+    const pipelines = await api.getPipelines();
+    api.getPipelines.mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve(pipelines), wait); }));
+    api.getSavedViews.mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve([HELD_DATES]), 60 - wait); }));
+    open('/deals');
+    await screen.findAllByText('Summer wedding', undefined, { timeout: 5000 });
+    expect(screen.queryByText('Bank jubilee')).toBeNull();
+    expect(lastBoardQuery()).toMatchObject({ pipelineId: EVENTS });
+  });
+
+  it('are not laid over a link that names a pipeline', async () => {
+    await withEvents();
+    api.getSavedViews.mockResolvedValue([{ ...STALE_VIPS, isDefault: true }]);
+    open('/deals?pipeline=Events');
+    await screen.findAllByText('Bank jubilee', undefined, { timeout: 5000 });
+    await waitFor(() => expect(api.getSavedViews).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(lastBoardQuery()).toMatchObject({ pipelineId: EVENTS });
+    expect(lastBoardQuery().staleOnly).toBeFalsy();
+  });
+
+  it('show the whole board when their stage was renamed since', async () => {
+    await withEvents();
+    api.getSavedViews.mockResolvedValue([{ ...HELD_DATES, query: { stage: 'Date reserved', pipeline: 'Events' } }]);
+    open('/deals');
+    await screen.findAllByText('Summer wedding', undefined, { timeout: 5000 });
+    expect(screen.getAllByText('Bank jubilee').length).toBeGreaterThan(0);
   });
 });
