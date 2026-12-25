@@ -77,14 +77,14 @@ The same words mean the same in all of them, and what is not known is said to be
 - **Whose it is.** A deal or a task that is given to nobody belongs to whoever made it, as on the pages of the
   app (`WorkScope`). A lead that is given to nobody stays nobody's: leads of the website are made under the
   owner's name. Only the list of next steps counts it for whoever made it, as My Work does.
+- **Days left** of a membership are days of the workspace's calendar: one that ends today has none left and has
+  not lapsed, on the renewals page too (`ClubRenewalService`).
 - **Words** narrow a list with numbers to what has each of them as it is written, "Mueller" being "Müller" too
   (`LookWords`). Names that only sound alike are not in it, and the answer names them. In what was said and
   changed the words count as they sound, as in the search, without "de" or "with".
 - **Last contact** is the last call, meeting or email that was written down (`LastTalks`). Of a lead it is what the
   team did, as on its page: an email of theirs is no answer to them. A status, a note or a meeting that is still
   to come is no contact.
-- **Days left** of a membership are days of the workspace's calendar: one that ends today has none left and has
-  not lapsed, on the renewals page too (`ClubRenewalService`).
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
 - An email of which nobody noted who sent it is in the list for both directions, and says so.
 
