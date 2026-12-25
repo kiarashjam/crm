@@ -268,6 +268,33 @@ public class PrivacySettingsTests
     }
 
     [Fact]
+    public async Task TheNoticeNamesClaude_OnlyWhileTheClubHasOpenedItForItsTeam()
+    {
+        var (factory, _, org, _) = await ClubAsync();
+        using var _ = factory;
+        using var anyone = factory.CreateClient();
+        async Task<string?> AboutClaudeAsync() =>
+            (await Ok(await anyone.GetAsync($"/api/public/privacy?form={FormToken}"), "the page from the form")).GetProperty("processors").EnumerateArray()
+                .Where(p => p.GetProperty("name").GetString() == "Anthropic (Claude)").Select(p => p.GetProperty("purpose").GetString()).SingleOrDefault();
+        async Task TurnAsync(bool on)
+        {
+            await using var db = factory.Services.EveryWorkspace();
+            (await db.Organizations.SingleAsync(o => o.Id == org)).ClaudeForTeam = on;
+            await db.SaveChangesAsync();
+        }
+
+        factory.Door().HubUrl = "https://hub.example.com";
+        (await AboutClaudeAsync()).Should().BeNull("the club has not opened it");
+        await TurnAsync(true);
+        (await AboutClaudeAsync()).Should().Contain("as they may see them");
+        factory.Door().HubUrl = null;
+        (await AboutClaudeAsync()).Should().BeNull("without the address of the server nobody can connect");
+        factory.Door().HubUrl = "https://hub.example.com";
+        await TurnAsync(false);
+        (await AboutClaudeAsync()).Should().BeNull();
+    }
+
+    [Fact]
     public async Task TheNoticeFromAForm_IsLimitedPerLink_AndTheOperatorsNoticeIsNot()
     {
         var (factory, _, _, _) = await ClubAsync();

@@ -127,7 +127,8 @@ say which fields of an open address Claude may not touch.
 The two settings are in [SECRETS_SETUP.md](../SECRETS_SETUP.md), section 5d. The hub belongs to one
 company, and CadenceE has other customers. So only an account of `PLATFORM_ADMIN_EMAILS` that manages
 the workspace's settings can open it to Claude. Anybody who manages them can close it. Before it opens,
-the page names the workspace and the address of its owner: two workspaces can have the same name.
+the page names the workspace and the address of its owner: two workspaces can have the same name. From then
+on the public privacy page of that workspace names Claude (Anthropic) among those who process its data.
 
 | To stop | Do this |
 |---|---|
