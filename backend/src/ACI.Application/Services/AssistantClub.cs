@@ -128,8 +128,9 @@ public sealed record ClubBookingLook(
 }
 
 /// <param name="MayChange">Whether this person makes and changes bookings.</param>
-/// <param name="Days">Each day with a booking or an event, when at most a month was asked for.</param>
-public sealed record ClubBookingPage(int Total, int Page, IReadOnlyList<ClubBookingLook> Items, bool MayChange, IReadOnlyList<ClubDayLook>? Days) : LookPage<ClubBookingLook>(Total, Page, Items);
+/// <param name="Days">Each day with a booking or an event, when at most a month was asked for: all bookings, whatever state was asked for.</param>
+/// <param name="DaysHaveAll">Always true. Before there was this field, they had only the bookings in the state that was asked for.</param>
+public sealed record ClubBookingPage(int Total, int Page, IReadOnlyList<ClubBookingLook> Items, bool MayChange, IReadOnlyList<ClubDayLook>? Days, bool DaysHaveAll = true) : LookPage<ClubBookingLook>(Total, Page, Items);
 
 /// <summary>How many people come on a day, for the kitchen. Bookings that were called off or not kept are left out.</summary>
 /// <param name="Morning">People at the club's tables (the spaces for dining) from before 11:00; <paramref name="Lunch"/> from then on, <paramref name="Dinner"/> from 16:00.</param>
@@ -186,12 +187,13 @@ public sealed record ClubVisitPage(
 /// <param name="CameSince">As in <see cref="ClubAtRiskLook"/>.</param>
 public sealed record ClubCircleMemberLook(Guid MemberId, string Name, string Tier, DateTime? LastVisit, string? CameSince);
 
-/// <param name="Ends">The day it ends, and renews when <paramref name="Renews"/>.</param>
+/// <param name="Ends">The day it ends, and renews when <paramref name="Renews"/>; of one that was ended before, the day it was.</param>
 /// <param name="FeeEntered">Whether a fee is entered for it. How much stays in the app, on the company's page.</param>
 /// <param name="WhyWritten">Whether that page says why it does not renew.</param>
+/// <param name="RemarkWritten">Whether it has notes, which stay on that page too.</param>
 public sealed record ClubCompanyMembershipLook(
     Guid Id, Guid CompanyId, string Company, string Name, string State, int Seats, int SeatsTaken, IReadOnlyList<ClubSeatLook> Members,
-    DateOnly Since, DateOnly Ends, bool Renews, bool FeeEntered, bool WhyWritten);
+    DateOnly Since, DateOnly Ends, bool Renews, bool FeeEntered, bool WhyWritten, bool RemarkWritten);
 
 public sealed record ClubSeatLook(Guid MemberId, string Name);
 

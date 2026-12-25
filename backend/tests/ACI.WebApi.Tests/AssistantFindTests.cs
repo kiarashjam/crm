@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using ACI.Application.Services;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.FindWorld;
@@ -99,12 +100,12 @@ public class AssistantFindTests
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "Contacted", CreatedAtUtc = Now });
         });
 
-        // Ben called about her deal, which is a call with her; what she wrote herself is told apart, and so is a note.
+        // Ben called about her deal, which is a call with her; what she wrote herself is told apart, and so is a note. What stands over it is only on the record.
         var (yesterday, call) = ($"{Day(Now.AddDays(-1))}, e-mail, Ben Favre; last note on {Day(Now.AddDays(-1))}, Ben Favre", $"{Day(Now.AddDays(-6))}, call, Ben Favre; they wrote on {Day(Now.AddDays(-3))}");
-        foreach (var (client, last) in new[] { (world.Ben.Client, yesterday), (world.Anna.Client, call) })
+        foreach (var (client, last, more) in new[] { (world.Ben.Client, yesterday, ": \"note\", which may tell of a call or a visit"), (world.Anna.Client, call, null) })
         {
             foreach (var kind in new[] { "lead", "contact", "company", "deal" })
-                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(last, kind);
+                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(last + more, kind);
             var found = (await AskAsync(client, "search", new { words = new[] { "Käthi Keller", "Company membership", "Zara Dupont" }, kinds = new[] { "lead", "contact", "deal" } })).GetProperty("found")
                 .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
             found["Käthi Keller"].Should().EndWith($", last contact: {last}");
@@ -320,6 +321,10 @@ public class AssistantFindTests
 
         Fact(company, "clubMembership").Should().Be($"Crew, Active, 0 of 5 seats taken, renews: no, it ends on {Day(Now.AddDays(305))}, no fee is entered; Corporate Gold, Active, 1 of 5 seats taken, renews: {Day(Now.AddDays(275))}, no fee is entered");
         Related(company).Should().Contain(("member", "Bruno Aebi"));
+        // Their own day says nothing of a seat: it goes with the membership of the company.
+        Fact(await world.RecordAsync(world.Vera.Client, "member"), "throughCompany").Should().Be($"Garage Perret SA, whose membership renews: {Day(Now.AddDays(275))}");
+        await world.App.ChangeAsync(db => db.ClubCorporateMemberships.Single(m => m.Name == "Corporate Gold").NotRenewing = true);
+        Fact(await world.RecordAsync(world.Vera.Client, "member"), "throughCompany").Should().Be($"Garage Perret SA, whose membership renews: no, it ends on {Day(Now.AddDays(275))}");
 
         await world.App.ChangeAsync(db => { foreach (var m in db.ClubCorporateMemberships.ToList()) m.Status = CorporateMembershipStatuses.Ended; });
         Fact(await world.RecordAsync(world.Vera.Client, "company"), "clubMembership").Should().Be("Trial, Ended", "without one that runs, the last one there was");
@@ -430,6 +435,13 @@ public class AssistantFindTests
         room.GetProperty("detail").GetString().Should().Contain("room for 6").And.NotContain("people");
         Fact(await RecordAsync(world.Vera.Client, "booking", room.GetProperty("id").GetGuid()), "people").Should().Be("60");
         Fact(await world.RecordAsync(world.Vera.Client, "booking"), "people").Should().Be("6");
+
+        // "0 came" of a party that is over reads as if nobody had: at many nobody ticks the guests off.
+        Fact(wedding, "came").Should().BeNull("it has not begun");
+        await world.App.ChangeAsync(db => db.ClubPrivateEvents.Single(e => e.Id == world.Ids["private_event"]).StartAtUtc = Now.AddDays(-3));
+        Fact(await world.RecordAsync(world.Vera.Client, "private_event"), "came").Should().Be("nobody was ticked off, which need not mean that nobody came");
+        await world.App.ChangeAsync(db => db.ClubPrivateEventGuests.Single().CheckedInAtUtc = Now.AddDays(-3));
+        Fact(await world.RecordAsync(world.Vera.Client, "private_event"), "came").Should().Be("1");
     }
 
     [Theory]
@@ -516,8 +528,13 @@ public class AssistantFindTests
                 db.ClubEvents.Add(ev);
                 db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = w.Club, EventId = ev.Id, MemberId = w.Ids["member"], Name = "Bruno Aebi", Status = status, RegisteredAtUtc = Now.AddDays(-30) });
             }
-            foreach (var (title, status) in new[] { ("Member at risk: Bruno Aebi", ACI.Domain.Enums.TaskStatus.Todo), ("Thank Bruno Aebi", ACI.Domain.Enums.TaskStatus.Completed), ("Call Bruno", ACI.Domain.Enums.TaskStatus.Todo) })
-                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, AssigneeId = w.Anna.Id, Title = title, Status = status, DueDateUtc = Now.AddDays(2), CreatedAtUtc = Now });
+            var tasks = new[] { ("Member at risk: Bruno Aebi", TaskStatus.Todo), ("Thank Bruno Aebi", TaskStatus.Completed), ("Call Bruno", TaskStatus.Todo), ("Invite them for a coffee", TaskStatus.Todo), ("Win them back", TaskStatus.Todo) }.ToDictionary(t => t.Item1, t =>
+                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, AssigneeId = w.Anna.Id, Title = t.Item1, Status = t.Item2, DueDateUtc = Now.AddDays(2), CreatedAtUtc = Now }).Entity.Id);
+            // Only the rule and the list of those at risk know whom these two are about.
+            var rule = new AutomationRule { Id = Guid.NewGuid(), OrganizationId = w.Club, Name = "Welcome", Trigger = "member.created", ActionsJson = "[]" };
+            var run = new AutomationRun { Id = Guid.NewGuid(), OrganizationId = w.Club, RuleId = rule.Id, RuleName = "Welcome", Trigger = "member.created", RecordType = "member", RecordId = w.Ids["member"], MemberId = w.Ids["member"] };
+            db.AddRange(rule, run, new AutomationRunStep { Id = Guid.NewGuid(), OrganizationId = w.Club, RunId = run.Id, StepType = "create_task", Summary = "", TaskId = tasks["Invite them for a coffee"], AtUtc = Now });
+            db.ClubMemberRisks.Add(new ClubMemberRisk { Id = Guid.NewGuid(), OrganizationId = w.Club, MemberId = w.Ids["member"], Level = RiskLevels.AtRisk, SaveTaskId = tasks["Win them back"] });
         });
 
         var member = await world.RecordAsync(world.Vera.Client, "member");
@@ -525,7 +542,8 @@ public class AssistantFindTests
         member.GetProperty("history").EnumerateArray().Select(h => $"{h.GetProperty("what")}: {h.GetProperty("text")}").Should().Equal(
             "visit: Bar, with 2 guests", "booking: Terrace, 2 people, nobody marked whether they came", "booking: Sauna, 1 person, did not come", "booking: Padel court, 4 people, cancelled", "event: Night walk, cancelled",
             "event: Advent market, did not come", "event: Regatta", "booking: Wine cellar, 14 people");
-        Related(member).Where(r => r.Item1 == "task").Should().Equal(("task", "Member at risk: Bruno Aebi"));
+        Related(member).Where(r => r.Kind == "task").Select(r => r.Title).Should().BeEquivalentTo("Member at risk: Bruno Aebi", "Invite them for a coffee", "Win them back");
+        member.GetProperty("related").EnumerateArray().First(r => r.GetProperty("title").GetString() == "Invite them for a coffee").GetProperty("detail").GetString().Should().Be("due, Anna Meier");
     }
 
     [Fact]
@@ -682,16 +700,21 @@ public class AssistantFindTests
     // ── people and words ───────────────────────────────────────────────────
 
     [Fact]
-    public async Task ColleaguesAreANameATeamAndWhetherTheyCanBeGivenWork()
+    public async Task ColleaguesAreANameATeamTheirRoleInWords_AndWhetherTheyCanBeGivenWork()
     {
-        await using var world = await OpenAsync();
+        await using var world = await OpenAsync((w, db) =>
+            db.OrganizationMembers.Single(m => m.UserId == w.Ben.Id).PermissionPreset = MemberPermissions.FrontDeskPreset.Key);
 
         var people = await ReadAsync(await world.Vera.Client.GetAsync("/api/assistant/look/people"));
 
         people.GetRawText().Should().NotContain("@", "how to reach a colleague is not Claude's to say");
-        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork" }));
-        people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean()))
-            .Should().Equal(("Anna Meier", "Riviera", true), ("Ben Favre", null, true), ("Olivia Roth", null, true), ("Vera Lang", null, false));
+        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork", "role", "mayDo" }));
+        people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean(), p.GetProperty("role").GetString()))
+            .Should().Equal(("Anna Meier", "Riviera", true, "Sales rep, changed"), ("Ben Favre", null, false, "Front desk"), ("Olivia Roth", null, true, "Owner"), ("Vera Lang", null, false, "Read-only accountant"));
+        people.GetProperty("items").EnumerateArray().Take(2).Select(p => p.GetProperty("mayDo").GetString()).Should().Equal(
+            ["May create or edit records, delete records, export lists, take payments or charge accounts, manage club members, run the front desk.", "Checks members in, takes reservations, runs tabs and redeems gift cards. Reads the rest."],
+            "of permissions that were changed the name of the role says too little");
+        (await RecordAsync(world.Vera.Client, "colleague", world.Ben.Id)).GetProperty("facts").GetProperty("role").GetString().Should().Be("Front desk");
     }
 
     [Fact]

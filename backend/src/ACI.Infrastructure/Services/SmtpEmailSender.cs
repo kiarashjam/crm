@@ -207,7 +207,7 @@ public sealed class SmtpEmailSender : IEmailSender
     /// </summary>
     public async Task<OutboxSendResult> SendOutboxAsync(OutboxEmail email, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(_options.SmtpHost) || string.IsNullOrWhiteSpace(_options.FromAddress))
+        if (!_options.CanSend)
         {
             _logger.LogWarning("Email:SmtpHost or Email:FromAddress is not set, so outbox email {MessageId} was NOT sent", email.OutboundMessageId);
             return OutboxSendResult.NotConfigured;

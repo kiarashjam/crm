@@ -322,6 +322,14 @@ public class AssistantClubTests
                 + string.Concat(d.GetProperty("events").EnumerateArray().Select(e => $"; {e.GetProperty("name")} {e.GetProperty("people")}, {e.GetProperty("waiting")} waiting, {e.GetProperty("state")}")))
             .Should().Equal($"{Named(1)}: 2, 6, 4, 1 not confirmed; Court 2", $"{Named(2)}: 0, 0, 3, 3 not confirmed; Gala 1, 1 waiting, Published", $"{Named(4)}: 0, 0, 0, 0 not confirmed; Wedding 40, 0 waiting, Enquiry");
         Items(answer).Where(b => b.GetProperty("name").GetString()!.Contains("Wedding")).Select(b => b.GetProperty("people").GetInt32()).Should().Equal([40, 40], "as many as are expected, not as many as each space holds");
+        // Which state somebody asks for is a question about the list: the table is for the kitchen, and says so.
+        var unconfirmed = await BookingsAsync(new { what = "bookings", from = Named(1), to = Named(31), state = "Pending" });
+        unconfirmed.GetProperty("total").GetInt32().Should().Be(4, "two tables, and the two spaces that are held for the wedding");
+        (unconfirmed.GetProperty("days").GetRawText(), unconfirmed.GetProperty("daysHaveAll").GetBoolean()).Should().Be((answer.GetProperty("days").GetRawText(), true));
+        // One that began the evening before and ends after midnight is of that evening.
+        await IdAsync(BookAsync(owner, dining, Day(9, 23), Day(10, 1), 6));
+        (await BookingsAsync(new { what = "bookings", from = Named(10), to = Named(10) })).GetProperty("days").GetArrayLength().Should().Be(0);
+        (await BookingsAsync(new { what = "bookings", from = Named(9), to = Named(10) })).GetProperty("days").EnumerateArray().Select(d => $"{d.GetProperty("day")}: {d.GetProperty("dinner")}").Should().Equal($"{Named(9)}: 6");
         foreach (var asked in new object[] { new { what = "bookings" }, new { what = "bookings", from = Named(1), to = Named(32) }, new { what = "bookings", from = Named(1), to = Named(3), member = anna } })
             (await BookingsAsync(asked)).GetProperty("days").ValueKind.Should().Be(JsonValueKind.Null, JsonSerializer.Serialize(asked));
         (await BookingsAsync(new { what = "bookings", from = Named(2), to = Named(2), space = "court" })).GetProperty("days").GetArrayLength().Should().Be(0, "the gala is not on the court");
@@ -652,29 +660,31 @@ public class AssistantClubTests
         var answer = await LookAsync(owner, new { what = "company_memberships" });
 
         Groups(answer).Should().Be("Active 1, Ended 1");
-        var held = Items(answer)[0];
+        Names(answer).Should().Equal(new[] { "Over", "Seats" }, "the one ended today, whatever day it would have renewed");
+        var (ended, held) = (Items(answer)[0], Items(answer)[1]);
         (held.GetProperty("company").GetString(), held.GetProperty("seats").GetInt32(), held.GetProperty("seatsTaken").GetInt32(), held.GetProperty("renews").GetBoolean()).Should().Be(("Acme", 3, 1, true));
         held.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Should().Equal("Anna Keller");
         held.GetProperty("since").GetString().Should().Be(Named(-30));
-        (held.GetProperty("feeEntered").GetBoolean(), held.GetProperty("whyWritten").GetBoolean()).Should().Be((false, false));
-        Items(answer)[1].GetProperty("renews").GetBoolean().Should().BeFalse("it ended");
+        (held.GetProperty("feeEntered").GetBoolean(), held.GetProperty("whyWritten").GetBoolean(), held.GetProperty("remarkWritten").GetBoolean()).Should().Be((false, false, true));
+        (ended.GetProperty("ends").GetString(), ended.GetProperty("renews").GetBoolean()).Should().Be((Named(0), false));
         answer.GetRawText().Should().NotContainAny("Quarrel", "Pays late", "accounts@");
         Names(await LookAsync(owner, new { what = "company_memberships", state = "ended" })).Should().Equal("Over");
-        Names(await LookAsync(owner, new { what = "company_memberships", from = Named(0), to = Named(366) })).Should().Equal("Seats");
+        Names(await LookAsync(owner, new { what = "company_memberships", from = Named(0), to = Named(1) })).Should().Equal("Over");
+        Names(await LookAsync(owner, new { what = "company_memberships", from = Named(1), to = Named(500) })).Should().Equal("Seats");
 
         // The company's own page says the same, of the one that runs, and never "renews" of one that does not.
-        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}, no fee is entered$");
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}, notes stand on the company's page, no fee is entered$");
         await app.ChangeAsync(db =>
         {
             var ending = db.ClubCorporateMemberships.Single(m => m.Id == seats);
             (ending.NotRenewing, ending.NotRenewingReason, ending.DuesSubscriptionId) = (true, "They move to Basel", Guid.NewGuid());
         });
-        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}, why stands on the company's page, the fee stands on the company's page$");
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}, why stands on the company's page, notes stand on the company's page, the fee stands on the company's page$");
         var ends = await LookAsync(owner, new { what = "company_memberships", state = "active" });
         (Items(ends)[0].GetProperty("feeEntered").GetBoolean(), Items(ends)[0].GetProperty("whyWritten").GetBoolean()).Should().Be((true, true));
         ends.GetRawText().Should().NotContain("Basel");
         await app.ChangeAsync(db => db.ClubCorporateMemberships.Remove(db.ClubCorporateMemberships.Single(m => m.Id == seats)));
-        (await OnThePageAsync()).Should().Be($"Over, Ended on {Named(0)}");
+        (await OnThePageAsync()).Should().Be($"Over, Ended on {Named(0)}, notes stand on the company's page");
 
         async Task<string?> OnThePageAsync() => (await AnswerAsync(await owner.GetAsync($"/api/assistant/look/record/company/{company}"))).GetProperty("facts").GetProperty("clubMembership").GetString();
     }

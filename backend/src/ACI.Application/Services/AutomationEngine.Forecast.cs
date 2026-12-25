@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ACI.Application.Common;
 using ACI.Application.Interfaces;
 using ACI.Domain.Common;
@@ -15,7 +16,11 @@ public sealed record AutomationForecast(string Name, bool WritesToPerson, IReadO
 /// <param name="At">When it comes; null at once.</param>
 /// <param name="Only">What is still to be decided by then: "if status is Signed"; null when nothing is.</param>
 /// <param name="WhoId">The colleague it reaches, whom somebody else may share the name with; null for the lead or the member.</param>
-public sealed record AutomationForecastStep(string Do, string? What, string? Who, DateTime? At, string? Only, Guid? WhoId = null);
+/// <param name="NamesDay">
+/// Of an email: false when it names neither a day nor a time. There is no placeholder for one (<see cref="MergeFields"/>), so only
+/// its own words could. Null when there is a number or a weekday in them, which can stand for anything.
+/// </param>
+public sealed record AutomationForecastStep(string Do, string? What, string? Who, DateTime? At, string? Only, Guid? WhoId = null, bool? NamesDay = null);
 
 /// <summary>What the rules would do, before anything happens.</summary>
 /// <remarks>
@@ -177,7 +182,8 @@ public sealed partial class AutomationEngine
             {
                 if (type == AutomationStepTypes.SendEmail) walk.WaitUntil(SendWindows.NextOpening(walk.Hours, prospect.Zone, walk.AtUtc));
                 if (await ForeseeAsync(prospect, walk, type, config, only != null, ct) is not { } foreseen) continue;
-                walk.Steps.Add(new AutomationForecastStep(foreseen.Do, foreseen.What, foreseen.Who ?? prospect.NameOf(foreseen.WhoId), walk.Later ? walk.AtUtc : null, only, foreseen.WhoId));
+                walk.Steps.Add(new AutomationForecastStep(foreseen.Do, foreseen.What, foreseen.Who ?? prospect.NameOf(foreseen.WhoId), walk.Later ? walk.AtUtc : null, only, foreseen.WhoId,
+                    foreseen.Do == "email" && !MayNameDay().IsMatch($"{Value(config, "subject")} {Value(config, "body")}") ? false : null));
                 walk.Writes |= foreseen.Writes;
             }
         }
@@ -241,4 +247,8 @@ public sealed partial class AutomationEngine
                 return null;
         }
     }
+
+    /// <summary>What can say in the words of an email when something is: a number, a weekday, "tomorrow".</summary>
+    [GeneratedRegex(@"\d|day\b|tomorrow|tonight|noon|di\b|dimanche|demain|soir|tag\b|mittwoch|morgen|heute", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MayNameDay();
 }

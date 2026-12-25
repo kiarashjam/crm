@@ -23,7 +23,8 @@ public sealed partial class AssistantWorkReads
     /// <summary>Whether to phone a lead, and why.</summary>
     /// <param name="Group">One of <see cref="CallGroups"/>, or why they are not in the list.</param>
     /// <param name="Since">What the list goes by within a group.</param>
-    private sealed record CallReason(string Group, DateTime Since, string Why)
+    /// <param name="AgainDue">The day on which they were to hear from us again, once it has passed and nobody has reached them since.</param>
+    private sealed record CallReason(string Group, DateTime Since, string Why, DateOnly? AgainDue = null)
     {
         public int Place => Array.IndexOf(CallGroups, Group);
     }
@@ -34,8 +35,7 @@ public sealed partial class AssistantWorkReads
     /// </summary>
     private async Task<Result<object>> CallsAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
     {
-        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId && !l.IsConverted);
-        if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
+        var leads = LeadsOf(scope).Where(l => !l.IsConverted);
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
         var open = (await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct)).Where(l => l.State == "open" && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson)).ToList();
         var ids = open.Select(l => l.Id).ToList();
@@ -63,19 +63,25 @@ public sealed partial class AssistantWorkReads
             if (lead.Contract?.HasEnded == true) return Not(ContractEnded);
             if (tasks.Contains(lead.Id)) return Not(IsATask);
             if (talk.Spoke is DateTime spoke && here.DayOf(spoke) == today && !(talk.They?.At > spoke)) return Not(SpokenToday);
-            if (lead.Contract is { } contract) return new(HaveContract, contract.Since ?? talk.At ?? lead.CreatedAtUtc, contract.In(here.Zone));
 
-            var again = LeadTracker.FollowUpDay(lead.PipelineState);
+            var (again, tracked) = (LeadTracker.FollowUpDay(lead.PipelineState), LeadTracker.LastContact(lead.PipelineState, today)?.Day);
+            // Whoever writes a call down seldom changes the tracker with it, so its reason is over once they were reached on that day or later.
+            bool Over(DateOnly? day) => talk.Reached is DateTime at && day is DateOnly since && here.DayOf(at) >= since;
+            var due = again < today && !Over(again) ? again : null;
+            if (lead.Contract is { } contract) return new(HaveContract, contract.Since ?? talk.At ?? lead.CreatedAtUtc, contract.In(here.Zone), due);
             if (again > today) return Not(LaterOn);
             if (asksFor?.Status == MeetingBookingStatuses.Booked || step is "prepare_meeting" or "hold_meeting") return Not(MeetsUs);
-            if (asksFor != null) return new(AskedForSomething, asksFor.CreatedAtUtc, $"asked on the website for a meeting on {here.DayOf(asksFor.StartsAtUtc):yyyy-MM-dd} at {LookText.Time(asksFor.StartsAtUtc, here.Zone)}, and nobody has answered");
-            if (talk.They is { } they && !(talk.At >= they.At)) return new(AskedForSomething, they.At, $"{they.How} on {Ago(they.At)}, and nobody has been in touch since");
-            if (again is DateOnly day) return new(AskedForSomething, here.Start(day), $"was to hear from us again on {Ago(here.Start(day))}");
-            if (step == "book_meeting") return new(AskedForSomething, talk.At ?? lead.CreatedAtUtc, "asked to hear from us again, no day written down");
+            if (asksFor != null) return new(AskedForSomething, asksFor.CreatedAtUtc, $"asked on the website for a meeting on {here.DayOf(asksFor.StartsAtUtc):yyyy-MM-dd} at {LookText.Time(asksFor.StartsAtUtc, here.Zone)}, and nobody has answered", due);
+            // The tracker has only the day, which is kept as its beginning.
+            if (talk.They is { } they && !(talk.At >= they.At))
+                return new(AskedForSomething, they.At, $"{they.How} on {Ago(they.At)}, {(talk.Reached == here.Start(here.DayOf(they.At)) ? "the day on which the tracker says that they were reached: which came first is not written down" : "and nobody has been in touch since")}", due);
+            if (again is DateOnly day && !Over(day)) return new(AskedForSomething, here.Start(day), $"was to hear from us again on {Ago(here.Start(day))}", due);
+            // They asked for it in the very talk that the tracker names, so only a later one is an answer.
+            if (step == "book_meeting" && again == null && !Over(tracked?.AddDays(1))) return new(AskedForSomething, talk.At ?? lead.CreatedAtUtc, "asked to hear from us again, no day written down");
             if (step == "reschedule") return new(AskedForSomething, talk.At ?? lead.CreatedAtUtc, "missed the meeting, and no new one is written down");
-            if (step == "try_again") return new(NotReached, talk.At ?? lead.CreatedAtUtc, "nobody reached them at the last try");
+            if (step == "try_again" && !Over(tracked)) return new(NotReached, talk.At ?? lead.CreatedAtUtc, "nobody reached them at the last try");
             // What the others need first is no call: an outcome to write down, a contract to send.
-            if (step != "start_outreach") return null;
+            if (step is not ("start_outreach" or "book_meeting" or "try_again")) return null;
             if (talk.At is DateTime last) return new(LongAgo, last, $"nobody has been in touch since {Ago(last)}");
             return lead.Waits ? new(WaitForAnswer, lead.CreatedAtUtc, $"came on {Ago(lead.CreatedAtUtc)} and waits for a first answer") : new(NeverContacted, lead.CreatedAtUtc, $"came on {Ago(lead.CreatedAtUtc)}, and no call, meeting or e-mail is written down");
         }
@@ -93,13 +99,14 @@ public sealed partial class AssistantWorkReads
             // That nothing is written down is said once: these two reasons say it already.
             var isSaid = l.Reason.Group is WaitForAnswer or NeverContacted && talk.Note == null;
             return new AssistantCallRow(l.Lead.Id, l.Lead.Name, l.Lead.Company, l.Lead.Phone, string.IsNullOrWhiteSpace(l.Lead.Phone) ? l.Lead.Email : null, l.Reason.Why, l.Lead.Status, l.Lead.Owner,
-                isSaid ? null : talk.In(here.Zone), ours, theirs);
+                isSaid ? null : talk.In(here.Zone), ours, theirs, l.Reason.AgainDue);
         }) with
         {
             Order = CallOrder,
             NotListed = LookText.Join("; ", [.. judged.Where(l => l.Reason.Place < 0).GroupBy(l => l.Reason.Group).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key}: {NamesOf(g.Select(l => l.Lead.Name).ToList())}"),
                 elsewhere == 0 ? null : $"something other than a call comes next: {elsewhere}"]),
             GivenToNobody = found.Count(l => l.Lead.OwnerId == null),
+            AgainOverdue = found.Count(l => l.Reason.AgainDue != null),
             Groups = CallGroups.Select(group => new AssistantWorkGroup(group, found.Count(l => l.Reason.Group == group))).Where(g => g.Count > 0).ToList(),
         };
     }

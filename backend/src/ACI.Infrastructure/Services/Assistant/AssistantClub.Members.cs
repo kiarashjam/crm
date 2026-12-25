@@ -153,15 +153,16 @@ public sealed partial class AssistantClub
     {
         if (LookInput.Choice("state of a company membership", question.State, CorporateMembershipStatuses.All, out var state) is { } unknown) return unknown;
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to, otherwise: DateTime.MinValue) is { } wrong) return wrong;
+        // One that was ended by hand keeps the day on which it would have renewed.
         var rows = await _db.ClubCorporateMemberships.AsNoTracking()
-            .Where(m => m.OrganizationId == organizationId && m.RenewsAtUtc >= from && (to == null || m.RenewsAtUtc < to) && (state == null || m.Status == state))
-            .OrderBy(m => m.RenewsAtUtc).ThenBy(m => m.Id).ToListAsync(ct);
+            .Where(m => m.OrganizationId == organizationId && (m.EndedAtUtc ?? m.RenewsAtUtc) >= from && (to == null || (m.EndedAtUtc ?? m.RenewsAtUtc) < to) && (state == null || m.Status == state))
+            .OrderBy(m => m.EndedAtUtc ?? m.RenewsAtUtc).ThenBy(m => m.Id).ToListAsync(ct);
         var seated = (await _db.ClubCorporateNominees.AsNoTracking().Where(n => n.OrganizationId == organizationId && n.RemovedAtUtc == null)
             .OrderBy(n => n.MemberName).ThenBy(n => n.MemberId).ToListAsync(ct)).ToLookup(n => n.CorporateMembershipId, n => new ClubSeatLook(n.MemberId, n.MemberName));
         return Page(question, rows.Select(m => new ClubCompanyMembershipLook(
             m.Id, m.CompanyId, m.CompanyName, m.Name, m.Status, m.Seats, seated[m.Id].Count(), seated[m.Id].ToList(),
-            RegionalSettings.TodayIn(zone, m.StartsAtUtc), RegionalSettings.TodayIn(zone, m.RenewsAtUtc), !m.NotRenewing && m.Status == CorporateMembershipStatuses.Active,
-            m.DuesSubscriptionId != null, m.NotRenewing && !string.IsNullOrWhiteSpace(m.NotRenewingReason))).ToList(), m => m.State);
+            RegionalSettings.TodayIn(zone, m.StartsAtUtc), RegionalSettings.TodayIn(zone, m.EndedAtUtc ?? m.RenewsAtUtc), !m.NotRenewing && m.Status == CorporateMembershipStatuses.Active,
+            m.DuesSubscriptionId != null, m.NotRenewing && !string.IsNullOrWhiteSpace(m.NotRenewingReason), !string.IsNullOrWhiteSpace(m.Notes))).ToList(), m => m.State);
     }
 
     private async Task<Result<object>> PrivateEventsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)

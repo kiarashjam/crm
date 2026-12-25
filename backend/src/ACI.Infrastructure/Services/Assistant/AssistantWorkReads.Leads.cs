@@ -143,7 +143,7 @@ public sealed partial class AssistantWorkReads
             && (statuses?.Contains(MatchKeys.Fold(l.Status)) ?? true)
             && (sources?.Contains(MatchKeys.Fold(l.Source ?? NoSource)) ?? true)).ToList();
         // Whom nobody spoke to is told by what was put down, so where the question is about that, all of them are read.
-        var spoken = query.QuietSince == null && sort is not ("last_contact" or nearest) ? null : await LastTalks.OfLeadsAsync(_db, fitting.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
+        var spoken = query.QuietSince == null && sort is not ("last_contact" or "score" or nearest) ? null : await LastTalks.OfLeadsAsync(_db, fitting.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
         if (query.QuietSince is DateOnly quietSince) { var start = here.Start(quietSince); fitting = fitting.Where(l => !(spoken![l.Id].At >= start)).ToList(); }
         DateTime AloneSince(LeadFacts l) => spoken![l.Id].At ?? l.CreatedAtUtc;
 
@@ -166,7 +166,7 @@ public sealed partial class AssistantWorkReads
 
         var answer = new AssistantWorkList<AssistantLeadRow>(found.Count, asked.Page, null)
         {
-            State = state, Note = asked.Note, NeverContacted = spoken == null ? null : found.Count(l => spoken[l.Id].At == null), Order = sort == nearest ? NearestOrder : null,
+            State = state, Note = asked.Note, NeverContacted = spoken == null ? null : found.Count(l => spoken[l.Id].At == null), Order = sort switch { nearest => NearestOrder, "score" => BestOrder, _ => null },
             OtherStates = state != "open" ? null : fitting.Where(l => !InState(l) && (anyTown ? l.Town == null : InTown(l)) && HasWords(l)).GroupBy(l => l.State).ToDictionary(g => g.Key, g => g.Count()),
             // Without the talks nobody can say of all whether a first call is still to come.
             AllHave = AllHave(found, ("status", l => l.Status), ("step", l => l.Step), ("nextStep", l => spoken != null ? NextOf(l, spoken[l.Id], here)?.Action : l.Next?.Kind == ContractStand.FirstCall ? null : l.Next?.Action), ("source", l => l.Source), ("owner", l => l.Owner ?? "nobody"),
@@ -198,26 +198,52 @@ public sealed partial class AssistantWorkReads
         }
         if (groupBy != null && query.Take == null || asked.Take == 0) return answer;
 
-        var page = PageOf(asked, (sort switch
+        var inOrder = (sort switch
         {
             "oldest" => found.OrderBy(l => l.CreatedAtUtc),
             "waiting_longest" => found.OrderByDescending(l => l.Waits).ThenBy(l => l.CreatedAtUtc),
-            "score" => found.OrderByDescending(l => l.Score ?? int.MinValue),
+            "score" => found.OrderByDescending(l => l.Score ?? int.MinValue).ThenBy(AloneSince),
             "name" => found.OrderBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal),
             // Whom nobody has spoken to for longest first: whoever was never contacted has waited since they came.
             "last_contact" => found.OrderBy(AloneSince),
             nearest => found.OrderByDescending(Nearness).ThenBy(AloneSince),
             _ => found.OrderByDescending(l => l.CreatedAtUtc),
-        }).ThenBy(l => l.Id));
+        }).ThenBy(l => l.Id);
+        var page = PageOf(asked, inOrder);
+        // A few rules make the score, so many share one: ten of twenty-five would be told as "the best".
+        if (sort == "score" && page.Count > 0 && page[^1].Score is var points && inOrder.Skip((asked.Page - 1) * asked.Take + page.Count).Count(l => l.Score == points) is > 0 and var after)
+            asked.Say($"{found.Count(l => l.Score == points)} of these leads have {(points is int n ? $"{n} points" : "no score")}, like the last one shown, and {after} of those are not shown: do not call the ones shown the best of them, the score does not say which is better.");
         // One that the workspace does not have any more stands beside the one that took its place.
         int StatusPlace(string status) => PlaceIn(order, status) is var at && at < order.Count || LeadStatusVocabulary.StageIndex(status) is not (>= 0 and var stage) ? at : PlaceIn(order, LeadStatusVocabulary.Default[stage]);
         var stopped = await StoppedAsync(page, organizationId, ct);
         var last = spoken ?? await LastTalks.OfLeadsAsync(_db, page.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
+        var words = await WordsOfAsync(page, last, organizationId, here, ct);
+        if (page.Count > WithWords) asked.Say($"What they asked for and what was last written about them is only on a page of {WithWords} or fewer.");
         return answer with
         {
+            Note = asked.Note,
             Items = page.Select(l => new AssistantLeadRow(
                 l.Id, l.Name, l.Company, l.Town, l.TownIs, l.Phone, l.Email, l.State, l.Status, l.Step, NextOf(l, last[l.Id], here)?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
-                last[l.Id].In(here.Zone), spoken == null ? null : here.DayOf(AloneSince(l)), l.Score, l.Reason, stopped.Contains(l.Id), l.Contract?.In(here.Zone))).ToList(),
+                last[l.Id].In(here.Zone), spoken == null ? null : here.DayOf(AloneSince(l)), l.Score, l.Reason, stopped.Contains(l.Id), l.Contract?.In(here.Zone),
+                words(l.Id).Ours, words(l.Id).Theirs)).ToList(),
+        };
+    }
+
+    /// <summary>On a longer page the words of each would push the others out of the answer.</summary>
+    private const int WithWords = 30;
+
+    /// <summary>The first words of what each of them asked for, and of what was last written about them.</summary>
+    private async Task<Func<Guid, (string? Ours, AssistantTheirWords? Theirs)>> WordsOfAsync(IReadOnlyCollection<LeadFacts> page, IReadOnlyDictionary<Guid, LastTalk> last, Guid organizationId, Place here, CancellationToken ct)
+    {
+        const int letters = 160;
+        if (page.Count > WithWords) return _ => (null, null);
+        var ids = page.Select(l => l.Id).ToList();
+        var messages = await _db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && ids.Contains(l.Id)).Select(l => new { l.Id, l.Description }).ToDictionaryAsync(l => l.Id, l => LookText.Clip(l.Description, letters), ct);
+        var words = await LastTalks.WordsAsync(_db, ids.Select(id => last[id]), organizationId, here.Zone, ct, letters);
+        return id =>
+        {
+            var (ours, theirs) = words(last[id]);
+            return (ours, messages[id] is { } message ? new(theirs?.LastEntry, message) : theirs);
         };
     }
 
@@ -251,7 +277,8 @@ public sealed partial class AssistantWorkReads
     /// <summary>Where a name stands in a list that has an order; after all of them when it is not in it.</summary>
     private static int PlaceIn(IReadOnlyList<string> order, string name) => order.TakeWhile(o => MatchKeys.Fold(o) != MatchKeys.Fold(name)).Count();
 
-    private const string NearestOrder = "First whoever has signed and waits for our signature, then who has our contract, then whose step is the contract, then who has signed, then who was met, each the longest left alone first.";
+    private const string BestOrder = "The highest score first, and among equals whoever was left alone for longest.",
+        NearestOrder = "First whoever has signed and waits for our signature, then who has our contract, then whose step is the contract, then who has signed, then who was met, each the longest left alone first.";
 
     /// <summary>How near a lead is to a contract, by the contract itself, or else by whichever of tracker and status says more: people keep one of the two.</summary>
     private static int Nearness(LeadFacts lead) => lead.Contract switch

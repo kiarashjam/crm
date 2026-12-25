@@ -338,6 +338,8 @@ public sealed partial class AssistantRecords : IAssistantRecords
         if (person == null) return null;
         var page = new Page(LookKinds.Colleague, id, person.Name, null);
         page.Fact("team", person.Team);
+        page.Fact("role", person.Role);
+        page.Fact("mayDo", person.MayDo);
         page.Fact("mayGetWork", person.MayGetWork);
         return page;
     }

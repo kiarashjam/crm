@@ -244,7 +244,7 @@ public class AssistantDealsTests
         await Leaves(new { ids = new[] { club, Guid.NewGuid() } }, "Summer party");
 
         var one = (await LookAsync(team.Rep, "deals", new { ids = new[] { club }, sort = "quiet" })).GetProperty("items")[0];
-        one.GetProperty("lastContact").GetString().Should().Be($"{Day(-4)}, call, René Rep; last note on {Day(-1)}, René Rep", "a note is not a talk");
+        one.GetProperty("lastContact").GetString().Should().Be($"{Day(-4)}, call, René Rep; last note on {Day(-1)}, René Rep, which may tell of a call or a visit", "a note is not a talk");
         one.GetProperty("quietSince").GetString().Should().Be(Day(-1), "but something happened");
         one.GetProperty("stage").GetString().Should().Be("Proposal");
     }
@@ -277,10 +277,10 @@ public class AssistantDealsTests
         var deals = all.GetProperty("items").EnumerateArray().ToDictionary(d => d.GetProperty("name").GetString()!);
         (deals["Birthday"].GetProperty("owner").GetString(), deals["Birthday"].GetProperty("madeBy").GetString()).Should().Be((null, "René Rep"));
         (deals["Company year"].GetProperty("owner").GetString(), deals["Company year"].GetProperty("madeBy").GetString()).Should().Be(("René Rep", null));
-        deals["Birthday"].GetProperty("lastContact").GetString().Should().Be($"{Day(-9)}, call, Olga Owner; last note on {Day(-1)}, Olga Owner", "with the contact; the e-mail is on somebody else's private deal");
+        deals["Birthday"].GetProperty("lastContact").GetString().Should().Be($"{Day(-9)}, call, Olga Owner; last note on {Day(-1)}, Olga Owner, which may tell of a call or a visit", "with the contact; the e-mail is on somebody else's private deal");
         deals["Summer party"].GetProperty("lastContact").GetString().Should().Be($"{Day(-6)}, meeting, Olga Owner", "with the lead it came from");
         deals["Alpine wedding"].GetProperty("lastContact").GetString().Should().Be("no call, meeting or e-mail written down");
-        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be($"{Day(-3)}, e-mail, Olga Owner; last note on {Day(-1)}, Olga Owner");
+        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be($"{Day(-3)}, e-mail, Olga Owner; last note on {Day(-1)}, Olga Owner, which may tell of a call or a visit");
     }
 
     [Fact]

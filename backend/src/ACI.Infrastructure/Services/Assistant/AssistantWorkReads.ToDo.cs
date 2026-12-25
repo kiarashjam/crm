@@ -14,11 +14,11 @@ namespace ACI.Infrastructure.Services.Assistant;
 
 public sealed partial class AssistantWorkReads
 {
-    private const string Tasks = "tasks", NextSteps = "next_steps", MeetingRequests = "meeting_requests", ContractsOut = "contracts_out", Sequences = "sequences";
+    private const string Tasks = "tasks", NextSteps = "next_steps", MeetingRequests = "meeting_requests", ContractsOut = "contracts_out", Sequences = "sequences", Nobody = "nobody";
 
     /// <summary>What narrows every one of these lists.</summary>
-    /// <param name="Who">me, team, or a colleague's id, as asked or as this list takes it.</param>
-    /// <param name="Whose">The person <paramref name="Who"/> is; null for the team.</param>
+    /// <param name="Who">me, team, nobody, or a colleague's id, as asked or as this list takes it.</param>
+    /// <param name="Whose">The person <paramref name="Who"/> is; null for the team, and for what nobody was given.</param>
     private sealed record Scope(Guid UserId, Guid OrganizationId, string Who, Guid? Whose, AssistantRecordRef? Record, DateTime? From, DateTime? Before);
 
     public async Task<Result<object>> ToDoAsync(Guid userId, Guid organizationId, AssistantToDoQuery query, CancellationToken ct = default)
@@ -43,7 +43,8 @@ public sealed partial class AssistantWorkReads
 
         var who = MatchKeys.Fold(query.Who);
         if (who == "") who = what is Tasks or NextSteps && !asked.Words.Any && query.Record == null ? "me" : "team";
-        var whose = who switch { "team" => null, "me" => userId, _ => await ColleagueAsync(asked, who, organizationId, ct) };
+        var whose = who switch { "team" or Nobody => null, "me" => userId, _ => await ColleagueAsync(asked, who, organizationId, ct) };
+        OnlyOf(Nobody, who == Nobody ? who : null, Tasks, NextSteps, MeetingRequests);
         if (query.Record is { } record)
         {
             string[] kinds = what switch
@@ -93,6 +94,7 @@ public sealed partial class AssistantWorkReads
         var today = here.Start(here.DayOf(here.Now));
         var tasks = _db.TaskItems.AsNoTracking().VisibleTo(_db, scope.UserId, scope.OrganizationId);
         if (scope.Whose is Guid person) tasks = tasks.Where(WorkScope.TaskOf(person));
+        if (scope.Who == Nobody) tasks = tasks.Where(t => t.AssigneeId == null);
         tasks = status switch
         {
             open => tasks.Where(t => !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled),
@@ -172,10 +174,13 @@ public sealed partial class AssistantWorkReads
             (await DoNotContactRules.LeadsAsync(_db, scope.OrganizationId, ofLeads, ct)).Union(await DoNotContactRules.ContactsAsync(_db, scope.OrganizationId, ofContacts, ct)).ToHashSet());
     }
 
-    /// <summary>Whether a title says to phone somebody, in the three languages of the app. "Rappel" alone is a reminder, and an "appellation" is a wine.</summary>
+    /// <summary>
+    /// Whether a title says to phone somebody, in the three languages of the app. "Rappel" alone is a reminder, an "appel d'offres" a tender and an
+    /// "appellation" a wine; and German puts the end of the word behind the name: "Ruf Frau Meier an".
+    /// </summary>
     public static bool SaysToPhone(string title) => ToPhone().IsMatch(MatchKeys.Fold(title));
 
-    [GeneratedRegex(@"\b(call(s|ing)?|phone|phoning|ring|tel|appel(s|er|ez|le)?|rappel(er|ez|le)|coup de fil|(an|ruck|zuruck)(zu)?ruf(e|en)?)\b|telephon|telefon")]
+    [GeneratedRegex(@"\b(call(s|ing)?|phone|phoning|ring|tel|appel(s|er|ez|le)?(?!\s+d.offres?)|rappel(er|ez|le)|coup de fil|(an|ruck|zuruck)(zu)?ruf(e|en)?)\b|telephon|telefon|\bruf(e|en)?\b.{1,60}\b(an|zuruck)\b")]
     private static partial Regex ToPhone();
 
     /// <summary>
@@ -192,14 +197,20 @@ public sealed partial class AssistantWorkReads
 
     // ── What to do next for each lead ────────────────────────────────────────
 
+    /// <summary>The leads of whoever was asked for. As My Work takes them: one given to nobody is the work of whoever made it.</summary>
+    private IQueryable<Lead> LeadsOf(Scope scope)
+    {
+        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId);
+        if (scope.Who == Nobody) leads = leads.Where(l => l.AssignedToUserId == null);
+        return scope.Whose is Guid person ? leads.Where(WorkScope.LeadOf(person)) : leads;
+    }
+
     /// <summary>The steps that are a call, as the tracker names them. Whom to phone is worked out from more than these (<see cref="CallsAsync"/>).</summary>
     private static readonly string[] CallSteps = ["start_outreach", "try_again"];
 
     private async Task<Result<object>> NextStepsAsync(Asked asked, Place here, Scope scope, bool? calls, CancellationToken ct)
     {
-        // As My Work takes them: a lead given to nobody is the work of whoever made it.
-        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId && !l.IsConverted);
-        if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
+        var leads = LeadsOf(scope).Where(l => !l.IsConverted);
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
 
         var judged = await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct);
@@ -227,8 +238,7 @@ public sealed partial class AssistantWorkReads
 
     private async Task<Result<object>> MeetingRequestsAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
     {
-        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId);
-        if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
+        var leads = LeadsOf(scope);
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
         var requests = _db.MeetingBookings.AsNoTracking().Where(b => b.OrganizationId == scope.OrganizationId && b.Status == MeetingBookingStatuses.Requested);
         if (scope.From is DateTime start) requests = requests.Where(b => b.StartsAtUtc >= start);
@@ -284,8 +294,9 @@ public sealed partial class AssistantWorkReads
             c.Id, c.Title, c.CounterpartyName, c.Status, c.SentAtUtc, c.FirstViewedAtUtc, c.LeadId, c.DealId, HasReason = c.ClosedReason != null,
             SentBy = _db.Users.Where(u => u.Id == (c.SentByUserId ?? c.CreatedByUserId)).Select(u => u.Name).FirstOrDefault(),
             Since = (c.Status == ContractStatuses.Sent ? c.SentAtUtc : c.Status == ContractStatuses.SignedByClient ? c.ClientSignedAtUtc : c.Status == ContractStatuses.Countersigned ? c.CounterSignedAtUtc : c.UpdatedAtUtc) ?? c.UpdatedAtUtc,
-            For = deals.Where(d => d.Id == (c.DealId ?? _db.Leads.Where(l => l.Id == c.LeadId).Select(l => l.ConvertedToDealId).FirstOrDefault())).Select(d => new { d.Amount, d.Currency }).FirstOrDefault(),
-            Lead = _db.Leads.Where(l => l.Id == c.LeadId).Select(l => new { l.Phone, l.ContactPersonPhone }).FirstOrDefault(),
+            For = deals.Where(d => d.Id == (c.DealId ?? _db.Leads.Where(l => l.Id == c.LeadId).Select(l => l.ConvertedToDealId).FirstOrDefault()))
+                .Select(d => new { d.Amount, d.Currency, Owner = d.Assignee != null ? d.Assignee.Name : null }).FirstOrDefault(),
+            Lead = _db.Leads.Where(l => l.Id == c.LeadId).Select(l => new { l.Phone, l.ContactPersonPhone, Owner = l.AssignedToUser != null ? l.AssignedToUser.Name : null }).FirstOrDefault(),
             Contact = deals.Where(d => d.Id == c.DealId && d.Contact != null).Select(d => new { d.ContactId, d.Contact!.Phone }).FirstOrDefault(),
         }).ToListAsync(ct);
         var found = rows.Where(c => listed.Contains(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).ToList();
@@ -305,7 +316,7 @@ public sealed partial class AssistantWorkReads
                 c.Id, c.Title, c.CounterpartyName, Blank(c.Lead?.ContactPersonPhone) ?? Blank(c.Lead?.Phone) ?? Blank(c.Contact?.Phone), ended ? null : c.Status == ContractStatuses.Sent ? "them" : "us",
                 ended ? null : here.DayOf(c.Since), ended ? null : here.DaysSince(c.Since), ended ? here.DayOf(c.Since) : null, ended && c.HasReason,
                 c.SentAtUtc is DateTime sent ? here.DayOf(sent) : null, c.FirstViewedAtUtc is DateTime opened ? here.DayOf(opened) : null, c.SentBy, talk?.In(here.Zone), ours, theirs, people.Stopped(c.LeadId, c.Contact?.ContactId),
-                c.For?.Amount, c.For?.Amount == null ? null : here.CurrencyOf(c.For.Currency), c.LeadId, c.DealId);
+                c.For?.Amount, c.For?.Amount == null ? null : here.CurrencyOf(c.For.Currency), c.LeadId, c.DealId, c.Lead?.Owner ?? c.For?.Owner);
         }) with
         {
             Note = note,

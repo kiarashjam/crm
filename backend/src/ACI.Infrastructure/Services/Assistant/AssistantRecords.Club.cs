@@ -37,11 +37,13 @@ public sealed partial class AssistantRecords
         page.Fact("language", m.PreferredLanguage);
         page.Fact("circles", await CirclesAsync(id, who, ct));
         page.KeepInTheApp(m.Email, m.Phone);
-        page.Fact("throughCompany", await (
+        // Their seat ends with the membership of the company, whatever day stands above.
+        if (await (
             from n in _db.ClubCorporateNominees.AsNoTracking()
             join c in _db.ClubCorporateMemberships.AsNoTracking() on n.CorporateMembershipId equals c.Id
             where n.OrganizationId == who.Org && n.MemberId == id && n.RemovedAtUtc == null && c.Status == CorporateMembershipStatuses.Active
-            select c.CompanyName).FirstOrDefaultAsync(ct));
+            select new { c.CompanyName, c.RenewsAtUtc, c.NotRenewing }).FirstOrDefaultAsync(ct) is { } seat)
+            page.Fact("throughCompany", $"{seat.CompanyName}, whose membership renews: {RenewalMarks.Renews(seat.RenewsAtUtc, !seat.NotRenewing, who.Zone)}");
 
         // Members have no timeline of their own: a call with one is noted on their contact.
         await ContactsAsync(page, c => c.Id == m.ContactId, who, ct);
@@ -53,10 +55,14 @@ public sealed partial class AssistantRecords
         await PastBookingsAsync(page, id, now, who, ct);
         await SignUpsAsync(page, id, now, who, ct);
         await VisitsAsync(page, id, who, ct);
-        // A task has no member of its own: the ones that CadenceE makes for a member at risk have the name in the title.
+        // A task has no member of its own: the ones that CadenceE makes for a member at risk have the name in the title, and of
+        // the others ("Invite them for a coffee") only the rule that made them knows whom they are about.
         var name = $"{m.FirstName} {m.LastName}";
         var named = !string.IsNullOrWhiteSpace(m.FirstName) && !string.IsNullOrWhiteSpace(m.LastName);
-        await TasksAsync(page, t => (m.ContactId != null && t.ContactId == m.ContactId) || (named && t.Title.Contains(name)), who, ct);
+        var made = await _db.ClubMemberRisks.AsNoTracking().Where(r => r.OrganizationId == who.Org && r.MemberId == id && r.SaveTaskId != null).Select(r => r.SaveTaskId!.Value).ToListAsync(ct);
+        made.AddRange(await _db.AutomationRuns.AsNoTracking().Where(r => r.OrganizationId == who.Org && r.MemberId == id)
+            .Join(_db.AutomationRunSteps.Where(s => s.TaskId != null), r => r.Id, s => s.RunId, (_, s) => s.TaskId!.Value).ToListAsync(ct));
+        await TasksAsync(page, t => (m.ContactId != null && t.ContactId == m.ContactId) || (named && t.Title.Contains(name)) || made.Contains(t.Id), who, ct);
         return page;
     }
 
@@ -165,7 +171,7 @@ public sealed partial class AssistantRecords
         page.Fact("taken", taken);
         page.Fact("free", e.Capacity == 0 ? null : Math.Max(0, e.Capacity - taken));
         page.Fact("waiting", signUps.Count(r => r.Status == RegistrationStatuses.Waitlisted) + e.UnnamedWaitlist);
-        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", signUps.Count(r => r.Status == RegistrationStatuses.CheckedIn));
+        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", Came(signUps.Count(r => r.Status == RegistrationStatuses.CheckedIn)));
         // The waiting list is served in the order people signed up. Guests have no page of their own: what there is to say of them stands here.
         var place = 0;
         var guests = new List<string>();
@@ -179,6 +185,9 @@ public sealed partial class AssistantRecords
         return page;
     }
 
+    /// <summary>At many events nobody ticks the guests off, and "0" would say that nobody came.</summary>
+    private static object Came(int tickedOff) => tickedOff > 0 ? tickedOff : "nobody was ticked off, which need not mean that nobody came";
+
     private async Task<Page?> PrivateEventAsync(Guid id, Asker who, CancellationToken ct)
     {
         var e = await _db.ClubPrivateEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
@@ -190,7 +199,7 @@ public sealed partial class AssistantRecords
         page.Fact("ends", e.EndAtUtc);
         page.Fact("guests", e.GuestCount);
         page.Fact("onTheList", guests.Count);
-        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", guests.Count(g => g.CheckedInAtUtc != null));
+        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", Came(guests.Count(g => g.CheckedInAtUtc != null)));
         page.List("named", guests.Select(g => g.CheckedInAtUtc == null ? g.Name : $"{g.Name}, has come").ToList());
         var rooms = await (
             from b in _db.ClubReservations.AsNoTracking()
@@ -292,11 +301,15 @@ public sealed partial class AssistantRecords
         if (!who.Club) return;
         var all = await _db.ClubCorporateMemberships.AsNoTracking().Where(c => c.OrganizationId == who.Org && c.CompanyId == companyId)
             .OrderByDescending(c => c.StartsAtUtc)
-            .Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc, c.NotRenewing, Why = c.NotRenewing && c.NotRenewingReason != null && c.NotRenewingReason != "", c.EndedAtUtc, Fee = c.DuesSubscriptionId != null }).ToListAsync(ct);
+            .Select(c => new
+            {
+                c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc, c.NotRenewing, Why = c.NotRenewing && c.NotRenewingReason != null && c.NotRenewingReason != "", c.EndedAtUtc, Fee = c.DuesSubscriptionId != null,
+                Notes = c.Notes != null && c.Notes != "" ? "notes stand on the company's page" : null,
+            }).ToListAsync(ct);
         var running = all.Where(c => c.Status == CorporateMembershipStatuses.Active).ToList();
         if (running.Count == 0)
         {
-            page.Fact("clubMembership", all.Select(c => LookText.Join(" ", $"{c.Name}, {c.Status}", c.EndedAtUtc is DateTime ended ? $"on {who.Day(ended)}" : null)).FirstOrDefault());
+            page.Fact("clubMembership", all.Select(c => LookText.Join(", ", c.Name, c.EndedAtUtc is DateTime ended ? $"{c.Status} on {who.Day(ended)}" : c.Status, c.Notes)).FirstOrDefault());
             return;
         }
         var ids = running.Select(c => c.Id).ToList();
@@ -305,7 +318,7 @@ public sealed partial class AssistantRecords
             .Select(n => new { n.CorporateMembershipId, n.MemberId, n.MemberName, n.AddedAtUtc }).ToListAsync(ct);
         page.Fact("clubMembership", string.Join("; ", running.Select(c => LookText.Join(", ",
             c.Name, c.Status, $"{people.Count(p => p.CorporateMembershipId == c.Id)} of {c.Seats} seats taken", $"renews: {RenewalMarks.Renews(c.RenewsAtUtc, !c.NotRenewing, who.Zone)}",
-            c.Why ? "why stands on the company's page" : null, c.Fee ? "the fee stands on the company's page" : "no fee is entered"))));
+            c.Why ? "why stands on the company's page" : null, c.Notes, c.Fee ? "the fee stands on the company's page" : "no fee is entered"))));
         foreach (var p in people) page.Relate(LookKinds.Member, p.MemberId, p.MemberName, "member through the company", p.AddedAtUtc);
     }
 }

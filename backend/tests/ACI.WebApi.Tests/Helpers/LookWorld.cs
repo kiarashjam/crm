@@ -140,7 +140,7 @@ public static class LookWorld
             (look + "club", new { what = "spaces" }, page + Each("items.", "id name kind holds shared takesBookings deposit noShowFee currency about")),
             (look + "club", new { what = "free", people = 20, day = Named(1) }, page + " people minutes" + period + Each("items.", "spaceId space kind from to holds deposit currency") + Each("notFree.", "spaceId space why")),
             (look + "club", new { what = "free", space = "library", day = Named(1) }, page + Each("items.before.", "name people from to state") + Each("items.after.", "name people from to state") + " items.taken items.seatsLeft"),
-            (look + "club", new { what = "bookings" }, page + " mayChange" + groups + period + Each("items.", "id spaceId space memberId name privateEventId people starts ends state madeBy made version")),
+            (look + "club", new { what = "bookings" }, page + " mayChange daysHaveAll" + groups + period + Each("items.", "id spaceId space memberId name privateEventId people starts ends state madeBy made version")),
             (look + "club", new { what = "bookings", from = Named(0), to = Named(10) }, page + Each("days.", "day morning lunch dinner notConfirmed elsewhere.key elsewhere.count") + Each("days.events.", "name starts ends people waiting private state")),
             (look + "club", new { what = "renewals" }, page + groups + period + Each("items.", "memberId name tier memberState source subscriptionId subscription ends endsAtUtc daysLeft stage setByHand owner lastContact version")),
             (look + "club", new { what = "at_risk" }, page + Each("items.", "memberId name level tier lastVisit cameSince renews")),
@@ -151,7 +151,7 @@ public static class LookWorld
             (look + "club", new { what = "visits", member = anna }, "cameSince"),
             (look + "club", new { what = "circles" }, page + Each("items.", "name family members newThisMonth engaged eventsHeld")),
             (look + "club", new { what = "circles", circle = "Wine" }, page + Each("items.", "memberId name tier lastVisit cameSince")),
-            (look + "club", new { what = "company_memberships" }, page + groups + Each("items.", "id companyId company name state seats seatsTaken members since ends renews feeEntered whyWritten") + Each("items.members.", "memberId name")),
+            (look + "club", new { what = "company_memberships" }, page + groups + Each("items.", "id companyId company name state seats seatsTaken members since ends renews feeEntered whyWritten remarkWritten") + Each("items.members.", "memberId name")),
             (look + "club", new { what = "private_events" }, page + groups + period + Each("items.", "id title state starts ends for companyId contactId people spaces named arrived holds menuEntered depositAsked remarkWritten")),
             (look + "club", new { what = "counts" }, "from to start.day start.members start.perhapsMore end.day end.members end.perhapsMore beginLater members.key members.count activeByTier.key activeByTier.count months.month months.joined months.left leftUnknownWhen"
                 + Each("events.", "events limitedEvents capacity seatsTaken fillRate ended checkedIn noShows notMarked noShowRate") + " visits.checkIns visits.byVenue.name visits.byVenue.count"),

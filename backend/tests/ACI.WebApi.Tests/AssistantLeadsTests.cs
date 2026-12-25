@@ -94,7 +94,15 @@ public class AssistantLeadsTests
         Names(alone).Should().Equal(["Imported", "Waits longest", "Called twice", "Waits too", "Said yes"], "whoever came the day before yesterday was not left alone for longer than somebody nobody called for five days");
         alone.GetProperty("items").EnumerateArray().Select(l => l.GetProperty("aloneSince").GetString()).Should().Equal(Day(-30), Day(-9), Day(-5), Day(-2), Day(-1));
         alone.GetProperty("neverContacted").GetInt32().Should().Be(3);
-        Names(await LookAsync(team.Rep, "leads", new { sort = "score", take = 2 })).Should().Equal("Called twice", "Waits longest");
+        var best = await LookAsync(team.Rep, "leads", new { sort = "score", take = 2 });
+        Names(best).Should().Equal("Called twice", "Waits longest");
+        best.GetProperty("note").ValueKind.Should().Be(JsonValueKind.Null, "nobody else has as many points as the last one");
+        var equals = await LookAsync(team.Rep, "leads", new { sort = "score", take = 3 });
+        Names(equals).Should().Equal(["Called twice", "Waits longest", "Imported"], "among equals whoever was left alone for longest comes first");
+        equals.GetProperty("items")[2].GetProperty("aloneSince").GetString().Should().Be(Day(-30));
+        equals.GetProperty("note").GetString().Should().Be("3 of these leads have no score, like the last one shown, and 2 of those are not shown: do not call the ones shown the best of them, the score does not say which is better.");
+        equals.GetProperty("order").GetString().Should().Be("The highest score first, and among equals whoever was left alone for longest.");
+        (await LookAsync(team.Rep, "leads", new { sort = "score", take = 3, page = 2 })).GetProperty("note").ValueKind.Should().Be(JsonValueKind.Null, "after the last one there are no others");
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "tag" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["VIP"] = 2, ["Golf"] = 1, ["No tag"] = 3 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "source", state = "all" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Website"] = 3, ["Referral"] = 1, ["No source"] = 5 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "loss_reason" })).Should().BeEquivalentTo(
@@ -272,6 +280,44 @@ public class AssistantLeadsTests
     [SqlServerFact]
     public Task ALeadSaysHowItsContractStands_AndWhoHasOneIsNotToBeCalledForTheFirstTime_OnSqlServer() => OnSqlServerAsync(ContractsAsync);
 
+    /// <summary>On both hosts: what each asked for and what was last written about them, theirs apart from ours. "No call written down" stands beside the note that tells of the call.</summary>
+    private static async Task WordsAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            Lead Named(string name) => db.Leads.Single(l => l.Name == name);
+            Named("Waits longest").Description = $"A table for ten every Friday. {new string('x', 300)}";
+            Named("Said yes").LastContactedAt = null;
+            Written("Said yes", "note", null, "Phone call", "He wants the contract by post.");
+            Written("Waits too", "email", "inbound", "Re: Welcome", "Is the terrace open in winter?");
+
+            void Written(string lead, string type, string? direction, string title, string text) => db.Activities.Add(new Activity
+            {
+                Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, LeadId = Named(lead).Id, Type = type, Direction = direction, Subject = title, Body = text, OccurredAtUtc = Now.AddDays(-1), CreatedAtUtc = Now,
+            });
+        });
+
+        var leads = (await LookAsync(team.Rep, "leads", new { })).GetProperty("items").EnumerateArray().ToDictionary(l => l.GetProperty("name").GetString()!);
+        string? Theirs(string lead, string what) => leads[lead].GetProperty("strangers") is { ValueKind: JsonValueKind.Object } theirs ? theirs.GetProperty(what).GetString() : null;
+        Theirs("Waits longest", "message").Should().StartWith("A table for ten every Friday. xxx").And.HaveLength(160).And.EndWith("…");
+        Theirs("Waits longest", "lastEntry").Should().BeNull();
+        leads["Said yes"].GetProperty("lastEntry").GetString().Should().Be($"{Day(-1)}, note, René Rep: Phone call. He wants the contract by post.");
+        leads["Said yes"].GetProperty("lastContact").GetString().Should().EndWith($"; last note on {Day(-1)}, René Rep: \"Phone call\", which may tell of a call or a visit");
+        (leads["Waits too"].GetProperty("lastEntry").GetString(), Theirs("Waits too", "lastEntry")).Should().Be((null, $"{Day(-1)}, e-mail: Re: Welcome. Is the terrace open in winter?"));
+        leads["Imported"].GetProperty("strangers").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task ALeadInTheListSaysWhatItAskedFor_AndWhatWasLastWrittenAboutIt()
+    {
+        await using var team = await OpenAsync();
+        await WordsAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task ALeadInTheListSaysWhatItAskedFor_AndWhatWasLastWrittenAboutIt_OnSqlServer() => OnSqlServerAsync(WordsAsync);
+
     /// <summary>On both hosts: where a lead comes from, by itself or by its company, and what is said when nobody knows.</summary>
     private static async Task TownsAsync(ClubTeam team)
     {
@@ -436,7 +482,9 @@ public class AssistantLeadsTests
             }
         });
 
-        var many = Rows(await LookAsync(team.Rep, "leads", new { sort = "last_contact", take = 100 }));
+        var hundred = await LookAsync(team.Rep, "leads", new { sort = "last_contact", take = 100 });
+        hundred.GetProperty("note").GetString().Should().Be("What they asked for and what was last written about them is only on a page of 30 or fewer.");
+        var many = Rows(hundred);
         many.Select(l => l.GetProperty("name").GetString()).Should().Equal(Enumerable.Range(31, 100).Reverse().Select(n => $"Person {n}"), "each was called a day after the one before");
         var few = Rows(await LookAsync(team.Rep, "leads", new { take = 30, ids = many.Take(30).Select(l => l.GetProperty("id").GetString()) })).ToDictionary(l => l.GetProperty("name").GetString()!);
         foreach (var lead in many.Take(30))
