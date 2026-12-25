@@ -146,8 +146,10 @@ public class AssistantEffectsTests
         await RulesAsync(team,
             Rule("In a week", "lead.created", null, Wait(7), Assign(team.RepId), ToDo("Take it over")),
             Rule("Today", "lead.created", null, ToDo("Say hello")));
-        Rules(await ComesTrueAsync(team, team.Rep, "new_lead", null, new { name = "Dora Dahl", email = "dora@example.com", status = "New" }))
-            .Should().Equal("In a week: assign > René Rep; task Take it over > René Rep", "Today: task Say hello > Olga Owner");
+        await team.App.ChangeAsync(db => db.Organizations.Single(o => o.Id == team.Org).OutboundWebhookUrl = null);
+        var last = await ComesTrueAsync(team, team.Rep, "new_lead", null, new { name = "Dora Dahl", email = "dora@example.com", status = "New" });
+        Rules(last).Should().Equal("In a week: assign > René Rep; task Take it over > René Rep", "Today: task Say hello > Olga Owner");
+        Also(last).Should().BeEmpty("the club has no webhook any more");
     }
 
     private async Task DealAsync(ClubTeam team)

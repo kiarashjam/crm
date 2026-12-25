@@ -328,6 +328,7 @@ public class AssistantWorkChangesTests
         // What it says of before gives them back, also to nobody.
         var before = answer.GetProperty("before").EnumerateArray().Select(g => (To: g.GetProperty("to") is { ValueKind: JsonValueKind.String } to ? to.GetGuid() : (Guid?)null, Ids: g.GetProperty("ids").EnumerateArray().Select(id => id.GetGuid()).ToArray())).ToArray();
         (await SaidAsync(HandOverAsync(claude, before))).GetProperty("changed").GetInt32().Should().Be(1);
+        (await SaidAsync(HandOverAsync(claude, (null, [dora])))).GetProperty("changed").GetInt32().Should().Be(0, "a customer keeps who had them");
         (await OwnersAsync(team)).Should().Equal("Anna: nobody", "Beat: Olga Owner", "Carla: René Rep", "Dora: René Rep");
     }
 
