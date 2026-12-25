@@ -36,6 +36,13 @@ public interface IAutomationEngine
     /// <summary>Starts a run of every rule on the trigger whose conditions the record meets.</summary>
     Task DispatchAsync(string trigger, AutomationEvent evt, CancellationToken ct = default);
 
+    /// <summary>
+    /// The rules that would start if this happened to the record as <paramref name="record"/> has it,
+    /// and what they would do; nothing is started or saved.
+    /// </summary>
+    /// <param name="atUtc">When it would happen; null for now.</param>
+    Task<IReadOnlyList<AutomationForecast>> ForecastAsync(string trigger, AutomationEvent evt, object record, DateTime? atUtc = null, CancellationToken ct = default);
+
     /// <summary>One due run, claimed and carried on from its step: what the automation runner does for each.</summary>
     Task ResumeAsync(DueAutomationRun due, CancellationToken ct = default);
 }
@@ -197,17 +204,7 @@ public sealed partial class AutomationEngine : IAutomationEngine
         {
             try
             {
-                // A renewal rule says how many days ahead it fires; the event is the period's end.
-                if (definition?.TakesDaysBefore == true && !DueWithin(rule, evt)) continue;
-                // Fired for this already (the hourly renewal scan sees the same period again and
-                // again): nothing to read or decide.
-                if (await _runs.HasFiredAsync(rule.Id, key, ct)) continue;
-                // Checked before the rule is marked fired: a record that does not meet them now
-                // may set it off later.
-                var conditions = AutomationConditions.Parse(rule.ConditionsJson);
-                if (!AutomationConditions.IsEmpty(conditions)
-                    && (view == null || view.Gone != null || !AutomationConditions.Holds(conditions, FactsOf(view, evt.Facts))))
-                    continue;
+                if (!await StartsAsync(rule, definition, evt, view, ct)) continue;
                 var run = NewRun(rule, trigger, evt, subject, view?.Name);
                 if (!await _runs.StartAsync(run, ct)) continue;
                 await _runs.CountRunAsync(rule.Id, ct);
@@ -220,6 +217,21 @@ public sealed partial class AutomationEngine : IAutomationEngine
                 _logger.LogWarning(ex, "Automation {RuleId} failed for {Source}", rule.Id, evt.SourceKey);
             }
         }
+    }
+
+    /// <summary>Whether the rule starts for what happened, on the record as it is then.</summary>
+    private async Task<bool> StartsAsync(AutomationRule rule, AutomationTrigger? definition, AutomationEvent evt, AutomationRecordView? view, CancellationToken ct)
+    {
+        // A renewal rule says how many days ahead it fires; the event is the period's end.
+        if (definition?.TakesDaysBefore == true && !DueWithin(rule, evt)) return false;
+        // Fired for this already (the hourly renewal scan sees the same period again and
+        // again): nothing to read or decide.
+        if (await _runs.HasFiredAsync(rule.Id, Clip(evt.SourceKey, 80) ?? "", ct)) return false;
+        // Checked before the rule is marked fired: a record that does not meet them now
+        // may set it off later.
+        var conditions = AutomationConditions.Parse(rule.ConditionsJson);
+        return AutomationConditions.IsEmpty(conditions)
+            || (view is { Gone: null } && AutomationConditions.Holds(conditions, FactsOf(view, evt.Facts)));
     }
 
     /// <summary>Whether every rule with conditions has fired for the key already, so the record need not be read.</summary>

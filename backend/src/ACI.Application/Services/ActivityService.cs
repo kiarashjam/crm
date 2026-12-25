@@ -300,6 +300,9 @@ public class ActivityService : IActivityService
             _logger.LogWarning("Activity {ActivityId} not found for update", id);
             return DomainErrors.Activity.NotFound;
         }
+        // What the CRM itself wrote down of somebody's change stands under their name too.
+        if (request.OnlyOwn && (existing.UserId != userId || existing.Type == "system"))
+            return new Error(DomainErrors.AssistantDoor.NotForAssistant.Code, "From Claude, a person changes only what they wrote down themselves. The rest is changed in the app.");
 
         // What it said before the edit: only someone the edit newly mentions is told.
         var textBefore = Mentions.TextOf(existing.Subject, existing.Body);

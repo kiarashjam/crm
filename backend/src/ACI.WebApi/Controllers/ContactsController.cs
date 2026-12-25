@@ -334,6 +334,7 @@ public class ContactsController : ControllerBase
     {
         var userId = _currentUser.UserId;
         if (userId == null) return Unauthorized();
+        if (AssistantSession.Of(User) != null && request.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
 
         // The version the edit was made from, from the body or from If-Match.
         var (version, versionError) = Request.ExpectedVersion(request.Version);

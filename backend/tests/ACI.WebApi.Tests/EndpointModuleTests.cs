@@ -75,6 +75,7 @@ public class EndpointModuleTests
         ["MyRecapsController"] = "the caller's own recap emails, which hold both modules' figures",
         ["AssistantNewsController"] = "what changed since somebody last looked, and the recap's figures: each part follows its own module",
         ["AssistantFindController"] = "finds and opens records of both modules, and asks for each kind whether its module is on",
+        ["AssistantWorkController"] = "tasks belong to both; what is only of one module is refused with that module off (the service checks)",
     };
 
     private static IEnumerable<Type> Controllers() =>

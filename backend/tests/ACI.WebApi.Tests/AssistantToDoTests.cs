@@ -1,0 +1,295 @@
+using System.Net;
+using System.Text.Json;
+using ACI.Application.Common;
+using ACI.Domain.Entities;
+using ACI.Domain.Enums;
+using ACI.WebApi.Tests.Helpers;
+using static ACI.WebApi.Tests.Helpers.ClubTeam;
+using static ACI.WebApi.Tests.Helpers.Workspaces;
+using TaskStatus = ACI.Domain.Enums.TaskStatus;
+
+namespace ACI.WebApi.Tests;
+
+/// <summary>What there is to do, as Claude looks through it: tasks, next steps, meetings to answer, contracts that are out, and whom sequences write to.</summary>
+public class AssistantToDoTests
+{
+    private static readonly DateTime Now = DateTime.UtcNow;
+    private static readonly TimeZoneInfo Zone = RegionalSettings.ZoneOf(null);
+
+    private static DateOnly On(int days) => RegionalSettings.TodayIn(Zone, Now).AddDays(days);
+    private static DateTime Start(int days) => RegionalSettings.StartOfDayUtc(On(days), Zone);
+    private static string Day(int days) => On(days).ToString("yyyy-MM-dd");
+
+    private static IEnumerable<string> Names(JsonElement answer, string field = "title") => answer.GetProperty("items").EnumerateArray().Select(i => i.GetProperty(field).GetString()!);
+
+    private static int Total(JsonElement answer) => answer.GetProperty("total").GetInt32();
+
+    /// <summary>What a question about one of the lists leaves, in this order.</summary>
+    private static async Task<JsonElement> LeavesAsync(HttpClient who, string what, object question, string field, params string[] names)
+    {
+        var asked = JsonSerializer.SerializeToElement(question, Json).EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value);
+        asked["what"] = what;
+        var answer = await LookAsync(who, "work", asked);
+        Names(answer, field).Should().Equal(names, $"{what} {JsonSerializer.Serialize(question, Json)}");
+        Total(answer).Should().Be(names.Length);
+        return answer;
+    }
+
+    /// <summary>On both hosts: whose tasks they are, which are late, and what each filter leaves.</summary>
+    private static async Task TasksAsync(ClubTeam team)
+    {
+        var (company, contact, lead, secret) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await team.App.ChangeAsync(db =>
+        {
+            db.Companies.Add(new Company { Id = company, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Müller & Söhne", CreatedAtUtc = Now });
+            db.Contacts.Add(new Contact { Id = contact, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Zoë Müller", Email = "zoe@example.com", CompanyId = company, CreatedAtUtc = Now });
+            db.Leads.Add(new Lead { Id = lead, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ueli Örtli", Email = "ueli@example.com", Status = "New", CreatedAtUtc = Now });
+            db.Deals.Add(new Deal { Id = secret, UserId = team.OwnerId, OrganizationId = team.Org, Name = "The founder's secret", Value = "", IsPrivate = true, CreatedAtUtc = Now });
+
+            Task("Call the bank", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddMinutes(-1); t.Priority = TaskPriority.Low; });
+            Task("Send the flowers", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(15); t.ContactId = contact; t.Status = TaskStatus.InProgress; });
+            Task("Order chairs", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(15); t.Priority = TaskPriority.High; });
+            Task("No day yet", t => { t.UserId = team.RepId; t.LeadId = lead; t.Description = "Owes CHF 4,000"; });
+            Task("Made for nobody", t => t.DueDateUtc = Start(-8));
+            Task("About the secret", t => { t.AssigneeId = team.OwnerId; t.DealId = secret; t.DueDateUtc = Start(3); });
+            Task("Finished last week", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(-20); t.Status = TaskStatus.Completed; t.Completed = true; t.CompletedAtUtc = Start(-6); });
+            Task("Finished long ago", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(-6); t.Status = TaskStatus.Completed; t.Completed = true; t.CompletedAtUtc = Start(-40); });
+            Task("Called off", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(-2); t.Status = TaskStatus.Cancelled; });
+
+            void Task(string title, Action<TaskItem> more)
+            {
+                var task = new TaskItem { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Title = title, CreatedAtUtc = Now };
+                more(task);
+                db.TaskItems.Add(task);
+            }
+        });
+        Task<JsonElement> Leaves(HttpClient who, object question, params string[] tasks) => LeavesAsync(who, "tasks", question, "title", tasks);
+
+        // One's own, as the Tasks page counts them: given to me, or made by me and given to nobody.
+        await Leaves(team.Rep, new { }, "Call the bank", "Order chairs", "Send the flowers", "No day yet");
+        await Leaves(team.Owner, new { }, "Made for nobody", "About the secret");
+        await Leaves(team.Owner, new { who = team.RepId }, "Call the bank", "Order chairs", "Send the flowers", "No day yet");
+        await Leaves(team.Rep, new { who = "team" }, "Made for nobody", "Call the bank", "Order chairs", "Send the flowers", "No day yet");
+        await Leaves(team.Rep, new { who = team.OwnerId }, "Made for nobody");
+        foreach (var (who, scope) in new[] { (team.Rep, "me"), (team.Owner, "team") })
+        {
+            using var page = await ClaudeDoor.JsonAsync(await who.GetAsync($"/api/tasks?pageSize=100&status=todo&scope={(scope == "me" ? "mine" : "team")}"));
+            Total(await LookAsync(who, "work", new { what = "tasks", who = scope, status = "todo" })).Should().Be(page.RootElement.GetProperty("totalCount").GetInt32());
+        }
+
+        await Leaves(team.Rep, new { late = true }, "Call the bank");
+        await Leaves(team.Rep, new { late = false }, "Order chairs", "Send the flowers", "No day yet");
+        await Leaves(team.Rep, new { status = "completed" }, "Finished last week", "Finished long ago");
+        await Leaves(team.Rep, new { status = "completed", from = Day(-7), to = Day(-6) }, "Finished last week");
+        await Leaves(team.Rep, new { status = "Cancelled" }, "Called off");
+        await Leaves(team.Rep, new { status = "in_progress" }, "Send the flowers");
+        await Leaves(team.Rep, new { status = "all", priority = "HIGH" }, "Order chairs");
+        await Leaves(team.Rep, new { from = Day(0), to = Day(0) }, "Order chairs", "Send the flowers");
+        await Leaves(team.Rep, new { words = "zoe FLOWERS" }, "Send the flowers");
+        await Leaves(team.Rep, new { words = "ortli" }, "No day yet");
+        await Leaves(team.Rep, new { record = new { kind = "company", id = company } }, "Send the flowers");
+        await Leaves(team.Rep, new { record = new { kind = "lead", id = lead }, who = "team" }, "No day yet");
+        await Leaves(team.Owner, new { record = new { kind = "deal", id = secret } }, "About the secret");
+
+        var flowers = (await LookAsync(team.Rep, "work", new { what = "tasks", words = "flowers" })).GetProperty("items")[0];
+        flowers.GetProperty("due").GetString().Should().Be($"{Start(0).AddHours(15):yyyy-MM-ddTHH:mm:ss}Z");
+        flowers.GetProperty("late").GetBoolean().Should().BeFalse("the day is not over");
+        flowers.GetProperty("assignee").GetString().Should().Be("René Rep");
+        flowers.GetProperty("about")[0].GetProperty("name").GetString().Should().Be("Zoë Müller");
+        var late = (await LookAsync(team.Rep, "work", new { what = "tasks", late = true })).GetProperty("items")[0];
+        late.GetProperty("due").GetString().Should().Be(Day(-1), "the last minute of a day stands for all of it");
+        late.GetProperty("late").GetBoolean().Should().BeTrue();
+
+        var hidden = await team.Rep.PostAsync("/api/assistant/look/work", Body(new { what = "tasks", who = "team", record = new { kind = "deal", id = secret } }));
+        await hidden.ShouldBeRefusedAsync(HttpStatusCode.NotFound, "not_found", "a private deal is not there for others");
+    }
+
+    [Fact]
+    public async Task TheTasksAreThoseOfTheTasksPage()
+    {
+        await using var team = await OpenAsync();
+        await TasksAsync(team);
+
+        var claude = await team.App.ClaudeAsync(team.Rep, team.Org);
+        (await LookAsync(claude, "work", new { what = "tasks" })).ToString().Should().Contain("No day yet").And.NotContain("4,000", "the club's rules write there what a member owes");
+    }
+
+    [SqlServerFact]
+    public Task TheTasksAreThoseOfTheTasksPage_OnSqlServer() => OnSqlServerAsync(TasksAsync);
+
+    /// <summary>On both hosts: the steps, the most pressing first, the requests nobody answered, the contracts not signed on both sides, and who still gets a sequence's emails.</summary>
+    private static async Task SalesAsync(ClubTeam team)
+    {
+        var (secret, webLead) = (Guid.NewGuid(), Guid.NewGuid());
+        await team.App.ChangeAsync(db =>
+        {
+            Lead("Anna Alt", "New", null, l => l.AssignedToUserId = team.RepId);
+            var web = Lead("Berta Bär", "New", null, l => { l.Id = webLead; l.City = "Köniz"; });
+            var signs = Lead("Carl Chevrolet", "Contract Pending", """{"outreachStatus":"contacted","contactOutcome":"meeting_scheduled","meetingDate":"2026-01-10","meetingAttended":true,"stillInterested":true,"contractStatus":"yes","contractSentDate":"2026-01-12","contractSigned":"pending"}""",
+                l => { l.AssignedToUserId = team.RepId; l.LastContactedAt = Start(-3); });
+            Lead("Dora Dürr", "Lost / Not Interested", """{"contactOutcome":"not_interested"}""", l => l.AssignedToUserId = team.RepId);
+            Lead("Lost by a click", "Lost / Not Interested", null, l => l.AssignedToUserId = team.RepId);
+            Lead("Emil is a member", "Signed", null, l => l.IsConverted = true);
+            db.Deals.Add(new Deal { Id = secret, UserId = team.OwnerId, OrganizationId = team.Org, Name = "The founder's secret", Value = "", IsPrivate = true, CreatedAtUtc = Now });
+
+            Meeting(web, 3, MeetingBookingStatuses.Requested, m => { m.MeetingType = "address"; m.Place = "Café Glück"; m.DurationMinutes = 30; m.CreatedAtUtc = Start(-2); });
+            Meeting(signs, -1, MeetingBookingStatuses.Requested);
+            Meeting(signs, 5, MeetingBookingStatuses.Booked);
+            Meeting(signs, 6, MeetingBookingStatuses.Declined);
+
+            Contract("Gold for Carl", "Carl Chevrolet", ContractStatuses.Sent, c => { c.SentAtUtc = Start(-9); c.SentByUserId = team.RepId; c.LeadId = signs.Id; c.DepositAmount = 5000; });
+            Contract("Gold for Zoë", "Zoë Müller", ContractStatuses.SignedByClient, c => { c.SentAtUtc = Start(-20); c.ClientSignedAtUtc = Start(-2); });
+            Contract("Secret dinner", "The founder", ContractStatuses.Sent, c => { c.SentAtUtc = Start(-1); c.DealId = secret; });
+            Contract("Not sent yet", "Anna Alt", ContractStatuses.Draft);
+            Contract("Done", "Emil", ContractStatuses.Countersigned, c => c.SentAtUtc = Start(-30));
+
+            var (outreach, off) = (Sequence("Outreach", "active"), Sequence("Last year's", "paused"));
+            Enrolled(outreach, "Carl Chevrolet", "active", 4, e => { e.TargetId = signs.Id; e.CurrentStep = 1; e.EnrolledByUserId = team.RepId; });
+            Enrolled(outreach, "Zoë Müller", "active", 2, e => { e.TargetType = "contact"; e.CurrentStep = 2; });
+            Enrolled(outreach, "Berta Bär", "paused", 1);
+            Enrolled(off, "Anna Alt", "active", 1);
+            Enrolled(outreach, "Dora Dürr", "completed", 0);
+
+            Lead Lead(string name, string status, string? tracker, Action<Lead> more)
+            {
+                var lead = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = status, PipelineState = tracker, CreatedAtUtc = Now };
+                more(lead);
+                return db.Leads.Add(lead).Entity;
+            }
+            void Meeting(Lead lead, int day, string status, Action<MeetingBooking>? more = null)
+            {
+                var meeting = new MeetingBooking { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = lead.Id, BookingId = $"{Guid.NewGuid()}", StartsAtUtc = Start(day).AddHours(14), Status = status, CreatedAtUtc = Now, UpdatedAtUtc = Now };
+                more?.Invoke(meeting);
+                db.MeetingBookings.Add(meeting);
+            }
+            void Contract(string title, string person, string status, Action<Contract>? more = null)
+            {
+                var contract = new Contract { Id = Guid.NewGuid(), OrganizationId = team.Org, Title = title, CounterpartyName = person, CounterpartyEmail = "signer@example.com", Body = "The whole text", Status = status,
+                    CreatedByUserId = team.OwnerId, CreatedAtUtc = Now, UpdatedAtUtc = Now, SigningTokenHash = $"the-link-{Guid.NewGuid():N}" };
+                more?.Invoke(contract);
+                db.Contracts.Add(contract);
+            }
+            Guid Sequence(string name, string status)
+            {
+                var sequence = new OutreachSequence { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, Name = name, Status = status, CreatedAtUtc = Now };
+                for (var i = 0; i < 3; i++) sequence.Steps.Add(new OutreachStep { Id = Guid.NewGuid(), SortOrder = i, Type = "email", DayOffset = 3, Subject = "Hello", Body = "The email itself" });
+                return db.OutreachSequences.Add(sequence).Entity.Id;
+            }
+            void Enrolled(Guid sequence, string name, string status, int next, Action<OutreachEnrollment>? more = null)
+            {
+                var person = new OutreachEnrollment
+                {
+                    Id = Guid.NewGuid(), OrganizationId = team.Org, SequenceId = sequence, TargetId = Guid.NewGuid(), TargetName = name, TargetEmail = "getter@example.com", Status = status,
+                    EnrolledByUserId = team.OwnerId, EnrolledAtUtc = Now, NextActionAtUtc = Start(next).AddHours(9),
+                };
+                more?.Invoke(person);
+                db.OutreachEnrollments.Add(person);
+            }
+        });
+        Task<JsonElement> Steps(HttpClient who, object question, params string[] leads) => LeavesAsync(who, "next_steps", question, "name", leads);
+        Task<JsonElement> Requests(HttpClient who, object question, params string[] leads) => LeavesAsync(who, "meeting_requests", question, "name", leads);
+        Task<JsonElement> Contracts(HttpClient who, object question, params string[] titles) => LeavesAsync(who, "contracts_out", question, "title", titles);
+
+        // My Work gives a lead that nobody has to whoever made it.
+        var mine = await Steps(team.Rep, new { }, "Dora Dürr", "Carl Chevrolet", "Anna Alt");
+        mine.GetProperty("givenToNobody").GetInt32().Should().Be(0);
+        mine.GetProperty("who").GetString().Should().Be("me");
+        mine.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("key").GetString()).Should().Equal("chase signature", "record reason", "start outreach");
+        var step = mine.GetProperty("items")[1];
+        step.GetProperty("action").GetString().Should().Be("Follow up on the signature. It is still pending.");
+        step.GetProperty("lastContact").GetString().Should().Be(Day(-3));
+        (await Steps(team.Owner, new { }, "Berta Bär")).GetProperty("givenToNobody").GetInt32().Should().Be(1);
+        await Steps(team.Reader, new { });
+        await Steps(team.Owner, new { who = team.RepId }, "Dora Dürr", "Carl Chevrolet", "Anna Alt");
+        await Steps(team.Rep, new { who = "team", words = "koniz" }, "Berta Bär");
+        await Steps(team.Rep, new { words = "signature" }, "Carl Chevrolet");
+        await Steps(team.Rep, new { who = "team", record = new { kind = "lead", id = webLead } }, "Berta Bär");
+
+        var request = (await Requests(team.Rep, new { }, "Carl Chevrolet", "Berta Bär")).GetProperty("items");
+        request[0].GetProperty("past").GetBoolean().Should().BeTrue("it can only be declined now");
+        request[1].GetProperty("startsAt").GetDateTime().Should().Be(Start(3).AddHours(14));
+        request[1].GetProperty("place").GetString().Should().Be("Café Glück");
+        request[1].GetProperty("asked").GetString().Should().Be(Day(-2));
+        await Requests(team.Rep, new { who = "me" }, "Carl Chevrolet");
+        await Requests(team.Rep, new { from = Day(3), to = Day(3) }, "Berta Bär");
+        await Requests(team.Rep, new { words = "gluck" }, "Berta Bär");
+
+        await Contracts(team.Owner, new { }, "Gold for Carl", "Gold for Zoë", "Secret dinner");
+        var contracts = (await Contracts(team.Rep, new { }, "Gold for Carl", "Gold for Zoë")).GetProperty("items");
+        contracts[0].GetProperty("waitsFor").GetString().Should().Be("them");
+        contracts[0].GetProperty("waitingDays").GetInt32().Should().BeInRange(9, 10);
+        contracts[0].GetProperty("sentBy").GetString().Should().Be("René Rep");
+        contracts[1].GetProperty("waitsFor").GetString().Should().Be("us");
+        contracts[1].GetProperty("waitingDays").GetInt32().Should().BeInRange(2, 3, "since they signed");
+        await Contracts(team.Rep, new { who = "me" }, "Gold for Carl");
+        await Contracts(team.Rep, new { to = Day(-10) }, "Gold for Zoë");
+        await Contracts(team.Owner, new { record = new { kind = "deal", id = secret } }, "Secret dinner");
+        contracts.ToString().Should().NotContain("The whole text").And.NotContain("signer@example.com").And.NotContain("the-link").And.NotContain("5000");
+
+        // Somebody held, or in a sequence that is itself paused, gets nothing on that day.
+        var people = (await LookAsync(team.Reader, "work", new { what = "sequences" })).GetProperty("items");
+        people.EnumerateArray().Select(p => $"{p.GetProperty("name")}: {p.GetProperty("about").GetProperty("kind")} {p.GetProperty("about").GetProperty("name")}, {p.GetProperty("status")}, step {p.GetProperty("step")} of {p.GetProperty("steps")}, {p.GetProperty("next")}")
+            .Should().BeEquivalentTo($"Outreach: contact Zoë Müller, active, step 3 of 3, {Day(2)}", $"Outreach: lead Carl Chevrolet, active, step 2 of 3, {Day(4)}",
+                "Outreach: lead Berta Bär, paused, step 1 of 3, ", "Last year's: lead Anna Alt, active, step 1 of 3, ");
+        people[0].GetProperty("startedBy").GetString().Should().Be("Olga Owner", "the next email comes first, and it is Zoë's");
+        people.ToString().Should().NotContain("getter@example.com").And.NotContain("The email itself");
+        Total(await LookAsync(team.Rep, "work", new { what = "sequences", who = "me" })).Should().Be(1);
+        Total(await LookAsync(team.Rep, "work", new { what = "sequences", words = "bar" })).Should().Be(1);
+        Total(await LookAsync(team.Rep, "work", new { what = "sequences", record = new { kind = "lead", id = webLead } })).Should().Be(0, "it is another Berta's");
+    }
+
+    [Fact]
+    public async Task TheRestIsWhatWaitsForSomebody()
+    {
+        await using var team = await OpenAsync();
+        await SalesAsync(team);
+
+        // With Sales off the tasks are still there; the rest are its pages.
+        await team.App.ChangeAsync(db => db.Organizations.Single().SalesModuleOff = true);
+        await LookAsync(team.Rep, "work", new { what = "tasks" });
+        foreach (var what in new[] { "next_steps", "meeting_requests", "contracts_out", "sequences" })
+        {
+            var refused = await team.Rep.PostAsync("/api/assistant/look/work", Body(new { what }));
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, what);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("Module.Off");
+        }
+    }
+
+    [SqlServerFact]
+    public Task TheRestIsWhatWaitsForSomebody_OnSqlServer() => OnSqlServerAsync(SalesAsync);
+
+    [Theory]
+    [InlineData("""{}""", "unknown_choice", "There is no list \"\". Choose one of: tasks, next_steps, meeting_requests, contracts_out, sequences.")]
+    [InlineData("""{"what":"calls"}""", "unknown_choice", "There is no list \"calls\"")]
+    [InlineData("""{"what":"tasks","status":"done soon"}""", "unknown_choice", "There is no status \"done soon\". Choose one of: open, todo, in_progress, completed, cancelled, all.")]
+    [InlineData("""{"what":"tasks","priority":"urgent"}""", "unknown_choice", "There is no priority \"urgent\". Choose one of: none, low, medium, high.")]
+    [InlineData("""{"what":"tasks","who":"Lea"}""", "unknown_choice", "There is no colleague")]
+    [InlineData("""{"what":"tasks","record":{"kind":"member","id":"3f2504e0-4f89-11d3-9a0c-0305e82c3301"}}""", "unknown_choice", "There is no kind \"member\". Choose one of: lead, deal, contact, company.")]
+    [InlineData("""{"what":"tasks","status":"completed","late":true}""", "invalid", "Only open tasks can be late.")]
+    [InlineData("""{"what":"next_steps","from":"2026-01-01"}""", "invalid", "\"from\" is only for tasks, meeting_requests, contracts_out.")]
+    [InlineData("""{"what":"contracts_out","status":"open"}""", "invalid", "\"status\" is only for tasks.")]
+    [InlineData("""{"what":"tasks","from":"2026-02-01","to":"2026-01-01"}""", "invalid", "\"from\" and \"to\" are the wrong way round.")]
+    public async Task WhatAListCannotBeAskedIsRefused_NotLeftOut(string question, string errorType, string words)
+    {
+        await using var team = await OpenAsync();
+        (await RefusedAsync(team.Rep, "work", JsonDocument.Parse(question).RootElement, errorType)).Should().StartWith(words);
+    }
+
+    [Fact]
+    public async Task ThePagesHoldEveryTaskAndStepOnce()
+    {
+        await using var team = await OpenAsync();
+        await team.App.ChangeAsync(db =>
+        {
+            db.TaskItems.AddRange(Enumerable.Range(1, 25).Select(_ => new TaskItem { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Title = "Call", DueDateUtc = Start(1), CreatedAtUtc = Now }));
+            db.Leads.AddRange(Enumerable.Range(1, 25).Select(_ => new Lead { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = "Same Name", Email = $"{Guid.NewGuid():N}@example.com", Status = "New", CreatedAtUtc = Now }));
+        });
+
+        foreach (var what in new[] { "tasks", "next_steps" })
+        {
+            var seen = new List<string>();
+            for (var page = 1; page <= 4; page++) seen.AddRange(Names(await LookAsync(team.Rep, "work", new { what, page, take = 8 }), "id"));
+            seen.Should().HaveCount(25, what).And.OnlyHaveUniqueItems(what);
+        }
+    }
+}

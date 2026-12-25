@@ -61,6 +61,11 @@ public static class TaskReminderPolicy
     public static bool IsOverdue(TaskItem task, DateTime nowUtc) =>
         task.DueDateUtc != null && task.DueDateUtc < nowUtc;
 
+    /// <summary>What the automations are told of an overdue task. They act as whoever is reminded of it, else as whoever made it.</summary>
+    public static AutomationEvent Overdue(TaskItem task, Guid? recipientId) => new(
+        task.OrganizationId, recipientId ?? task.UserId, task.Id.ToString(), task.Title,
+        LeadId: task.LeadId, DealId: task.DealId, TaskId: task.Id, AssigneeId: recipientId);
+
     /// <summary>
     /// Stable identity for a generated in-app reminder, so the generator can run
     /// every few minutes without piling up duplicates.

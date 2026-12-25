@@ -64,6 +64,8 @@ public static partial class DomainErrors
         public const string Prefix = "AssistantDoor.";
         public const string InvalidCode = Prefix + "invalid";
         public const string ConnectionEndedCode = Prefix + "connection_ended";
+        public const string UnknownChoiceCode = Prefix + "unknown_choice";
+        public const string NotFoundCode = Prefix + "not_found";
 
         public static readonly Error NotOpen = new(Prefix + "not_open", "This workspace is not open to Claude.");
         public static readonly Error Invalid = new(InvalidCode, "This connection could not be made. Start again from Claude.");
@@ -72,6 +74,20 @@ public static partial class DomainErrors
         public static readonly Error SignInAgain = new(Prefix + "sign_in_again", "Sign in again first, so we know it is you.");
         public static readonly Error PlatformAdminsOnly = new(Prefix + "platform_admins_only", "Only the people who run CadenceE can open a workspace to Claude.");
         public static readonly Error NotForAssistant = new(Prefix + "not_for_assistant", "Claude cannot use this part of the CRM.");
+
+        /// <summary>One answer for a record that does not exist and one this person may not see.</summary>
+        public static readonly Error NoSuchRecord = new(NotFoundCode, "There is no such record, or it is not one you may see.");
+
+        /// <summary>A question that cannot be answered as it was asked, with what to change about it.</summary>
+        public static Error Unanswerable(string why) => new(InvalidCode, why);
+
+        /// <summary>A filter that names nothing here, with the first of what there is, so it can be asked again.</summary>
+        public static Error UnknownChoice(string what, string asked, IReadOnlyCollection<string> known)
+        {
+            var some = string.Join(", ", known.Take(30));
+            return new(UnknownChoiceCode, $"There is no {what} \"{(asked.Length > 100 ? asked[..100] : asked)}\"."
+                + (some.Length == 0 ? "" : $" Choose one of: {some}{(known.Count > 30 ? ", …" : ".")}"));
+        }
 
         public static Error SsoRequired(string workspace) => new(
             Prefix + "sso_required", $"{workspace} asks its team to sign in with Google or Microsoft. Sign in that way, then allow Claude again.");

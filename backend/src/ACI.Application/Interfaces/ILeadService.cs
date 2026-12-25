@@ -1,5 +1,6 @@
 using ACI.Application.Common;
 using ACI.Application.DTOs;
+using ACI.Application.Services;
 
 namespace ACI.Application.Interfaces;
 
@@ -47,10 +48,16 @@ public interface ILeadService
     /// </summary>
     Task<Result<LeadDto>> CreateAsync(Guid userId, Guid? organizationId, CreateLeadRequest request, CancellationToken ct = default);
 
+    /// <summary>What creating this lead would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeCreateAsync(Guid userId, Guid? organizationId, CreateLeadRequest request, CancellationToken ct = default);
+
     /// <summary>
     /// Updates an existing lead.
     /// </summary>
     Task<Result<LeadDto>> UpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateLeadRequest request, CancellationToken ct = default);
+
+    /// <summary>What this edit would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeUpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateLeadRequest request, CancellationToken ct = default);
 
     /// <summary>
     /// Assigns (or unassigns, when <paramref name="assignedToUserId"/> is null) a lead to an org member.

@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,12 +30,27 @@ internal static class DoNotContactRules
     }
 
     /// <summary>The lead's person contact is do not contact, or another contact with its address is.</summary>
-    public static Task<bool> LeadAsync(AppDbContext db, Guid? organizationId, Guid leadId, Guid? personContactId, string? email, CancellationToken ct)
+    public static async Task<bool> LeadAsync(AppDbContext db, Guid? organizationId, Guid leadId, CancellationToken ct) =>
+        (await LeadsAsync(db, organizationId, [leadId], ct)).Count > 0;
+
+    /// <summary>Which of these leads that is so for.</summary>
+    public static async Task<HashSet<Guid>> LeadsAsync(AppDbContext db, Guid? organizationId, IReadOnlyCollection<Guid> leadIds, CancellationToken ct)
     {
-        var address = Normalize(email);
-        return db.Contacts.AnyAsync(c => c.OrganizationId == organizationId && c.DoNotContact
-            && (c.Id == personContactId
-                || c.ConvertedFromLeadId == leadId
-                || (address != "" && c.Email.Trim().ToLower() == address)), ct);
+        var leads = (await db.Leads.AsNoTracking()
+            .Where(l => l.OrganizationId == organizationId && leadIds.Contains(l.Id))
+            .Select(l => new { l.Id, l.ConvertedToContactId, l.Kind, l.Email, l.ContactPersonEmail })
+            .ToListAsync(ct))
+            .Select(l => (l.Id, PersonId: l.ConvertedToContactId, Address: Normalize(LeadKindRules.EmailOf(l.Kind, l.Email, l.ContactPersonEmail)))).ToList();
+        var personIds = leads.Select(l => l.PersonId).OfType<Guid>().ToList();
+        var addresses = leads.Select(l => l.Address).Where(a => a.Length > 0).Distinct().ToList();
+        var stopped = await db.Contacts.AsNoTracking()
+            .Where(c => c.OrganizationId == organizationId && c.DoNotContact
+                && (personIds.Contains(c.Id)
+                    || (c.ConvertedFromLeadId != null && leadIds.Contains(c.ConvertedFromLeadId.Value))
+                    || addresses.Contains(c.Email.Trim().ToLower())))
+            .Select(c => new { c.Id, c.ConvertedFromLeadId, c.Email })
+            .ToListAsync(ct);
+        return leads.Where(l => stopped.Any(c => c.Id == l.PersonId || c.ConvertedFromLeadId == l.Id || (l.Address.Length > 0 && Normalize(c.Email) == l.Address)))
+            .Select(l => l.Id).ToHashSet();
     }
 }

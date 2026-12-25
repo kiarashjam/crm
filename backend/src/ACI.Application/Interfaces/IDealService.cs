@@ -1,5 +1,6 @@
 using ACI.Application.Common;
 using ACI.Application.DTOs;
+using ACI.Application.Services;
 
 namespace ACI.Application.Interfaces;
 
@@ -39,10 +40,16 @@ public interface IDealService
     /// </summary>
     Task<Result<DealDto>> CreateAsync(Guid userId, Guid? organizationId, CreateDealRequest request, CancellationToken ct = default);
 
+    /// <summary>What creating this deal would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeCreateAsync(Guid userId, Guid? organizationId, CreateDealRequest request, CancellationToken ct = default);
+
     /// <summary>
     /// Updates an existing deal.
     /// </summary>
     Task<Result<DealDto>> UpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateDealRequest request, CancellationToken ct = default);
+
+    /// <summary>What this edit would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeUpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateDealRequest request, CancellationToken ct = default);
 
     /// <summary>
     /// Deletes a deal.

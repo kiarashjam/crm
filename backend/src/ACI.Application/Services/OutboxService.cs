@@ -212,6 +212,12 @@ public interface IOutbox
 
     /// <summary>Whether something queued for this sender record (a sequence enrollment) has still not gone.</summary>
     Task<bool> HasQueuedAsync(Guid sourceId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Why an email to these addresses would be refused (do not contact, unsubscribed, bounced, no
+    /// consent to marketing); null when it would be queued.
+    /// </summary>
+    Task<Error?> RefusalAsync(Guid organizationId, IReadOnlyList<string> addresses, Guid? leadId, Guid? contactId, string? purpose, Guid? memberId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -932,7 +938,7 @@ public sealed class OutboxService : IOutbox, IOutboundWebhookPublisher
     /// not contact, an objection to sales outreach, does not stop it either; what the mail
     /// service reported about the address still does, since the mail would not arrive.
     /// </remarks>
-    private async Task<Error?> RefusalAsync(Guid organizationId, IReadOnlyList<string> addresses, Guid? leadId, Guid? contactId, string? purpose, Guid? memberId, CancellationToken ct)
+    public async Task<Error?> RefusalAsync(Guid organizationId, IReadOnlyList<string> addresses, Guid? leadId, Guid? contactId, string? purpose, Guid? memberId, CancellationToken ct = default)
     {
         if (purpose == ConsentPurposes.Marketing)
         {

@@ -57,6 +57,14 @@ public static class AssistantAddresses
         "POST /api/assistant/look/search",
         "POST /api/assistant/look/activity",
         "POST /api/assistant/look/changes",
+        // POST because of all they can be asked; they change nothing (AssistantSalesController, AssistantWorkController).
+        "POST /api/assistant/look/deals",
+        "POST /api/assistant/look/leads",
+        "POST /api/assistant/look/work",
+        "POST /api/assistant/look/effects",
+        // One task and one company as they are, so that a change to them can be taken back.
+        "GET /api/tasks/{id:guid}",
+        "GET /api/companies/{id:guid}",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -69,6 +77,25 @@ public static class AssistantAddresses
         "POST /api/events/{eventId:guid}/attendees",
         "PUT /api/events/{eventId:guid}/attendees/{attendeeId:guid}",
         "POST /api/renewals/stage",
+        // The sales work and its tasks: less than the person may (AssistantWorkChanges), and a task's answer without who owes what.
+        "PUT /api/tasks/{id:guid}",
+        "PATCH /api/tasks/{id:guid}/status",
+        "PATCH /api/tasks/{id:guid}/assign",
+        "POST /api/tasks/{id:guid}/comments",
+        "PUT /api/activities/{id:guid}",
+        "POST /api/leads",
+        "PUT /api/leads/{id:guid}",
+        "PUT /api/leads/{id:guid}/assign",
+        "POST /api/leads/meetings/{id:guid}/approve",
+        "POST /api/leads/meetings/{id:guid}/decline",
+        "PATCH /api/sequences/enrollments/{id:guid}",
+        "POST /api/deals",
+        "PUT /api/deals/{id:guid}",
+        "POST /api/contacts",
+        "PUT /api/contacts/{id:guid}",
+        "POST /api/companies",
+        "PUT /api/companies/{id:guid}",
+        "POST /api/assistant/tags",
     };
 
     /// <summary>The address a request found, as the lists name it; null when it found none.</summary>

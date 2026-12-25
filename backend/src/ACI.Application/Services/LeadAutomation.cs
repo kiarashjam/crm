@@ -10,6 +10,11 @@ public interface ILeadAutomation
     /// <summary>An open establishment with this name in this city: the same place entered twice.</summary>
     Task<Lead?> FindOpenEstablishmentAsync(Guid userId, Guid? organizationId, string name, string city, Guid? exceptId, CancellationToken ct = default);
     Task PrepareNewAsync(Lead lead, CancellationToken ct = default);
+    /// <summary>
+    /// <see cref="PrepareNewAsync"/> for a lead that is only being foreseen: no company is made
+    /// for it, and nobody's turn in the routing is used up.
+    /// </summary>
+    Task PrepareUnsavedAsync(Lead lead, CancellationToken ct = default);
     Task RecordStatusAsync(Lead lead, string? fromStatus, string toStatus, Guid actorId, CancellationToken ct = default);
     Task RescoreAsync(Lead lead, CancellationToken ct = default);
     /// <summary>
@@ -42,11 +47,15 @@ public sealed class LeadAutomation : ILeadAutomation
     public Task<Lead?> FindOpenEstablishmentAsync(Guid userId, Guid? organizationId, string name, string city, Guid? exceptId, CancellationToken ct = default) =>
         _ops.FindOpenEstablishmentAsync(userId, organizationId, name, city, exceptId, ct);
 
-    public async Task PrepareNewAsync(Lead lead, CancellationToken ct = default)
+    public Task PrepareNewAsync(Lead lead, CancellationToken ct = default) => PrepareAsync(lead, save: true, ct);
+
+    public Task PrepareUnsavedAsync(Lead lead, CancellationToken ct = default) => PrepareAsync(lead, save: false, ct);
+
+    private async Task PrepareAsync(Lead lead, bool save, CancellationToken ct)
     {
-        await EnrichAsync(lead, ct);
+        await EnrichAsync(lead, save, ct);
         if (lead.AssignedToUserId == null)
-            await AssignAsync(lead, ct);
+            await AssignAsync(lead, save, ct);
         if (!lead.ScoreIsManual)
             await RescoreAsync(lead, ct);
         var hours = await _ops.GetSlaHoursAsync(lead.OrganizationId, ct);
@@ -112,7 +121,7 @@ public sealed class LeadAutomation : ILeadAutomation
         }
     }
 
-    private async Task EnrichAsync(Lead lead, CancellationToken ct)
+    private async Task EnrichAsync(Lead lead, bool save, CancellationToken ct)
     {
         if (lead.CompanyId != null) return;
         if (!LeadDomainEnricher.TryCompanyFromEmail(lead.Email, out var domain, out var companyName)) return;
@@ -120,7 +129,7 @@ public sealed class LeadAutomation : ILeadAutomation
         var company = await _ops.FindCompanyByDomainAsync(lead.UserId, lead.OrganizationId, domain, ct);
         if (company == null)
         {
-            company = await _companies.AddAsync(new Company
+            company = new Company
             {
                 Id = Guid.NewGuid(),
                 UserId = lead.UserId,
@@ -129,7 +138,8 @@ public sealed class LeadAutomation : ILeadAutomation
                 Domain = domain,
                 Website = "https://" + domain,
                 CreatedAtUtc = DateTime.UtcNow,
-            }, ct);
+            };
+            if (save) company = await _companies.AddAsync(company, ct);
         }
 
         lead.CompanyId = company.Id;
@@ -140,7 +150,7 @@ public sealed class LeadAutomation : ILeadAutomation
             lead.CompanySize = company.Size;
     }
 
-    private async Task AssignAsync(Lead lead, CancellationToken ct)
+    private async Task AssignAsync(Lead lead, bool save, CancellationToken ct)
     {
         var rules = (await _ops.GetAssignmentRulesAsync(lead.OrganizationId, ct))
             .Where(r => r.IsActive)
@@ -160,9 +170,10 @@ public sealed class LeadAutomation : ILeadAutomation
 
             var index = Math.Abs(rule.LastIndex) % pool.Count;
             lead.AssignedToUserId = pool[index];
-            rule.LastIndex = index + 1;
             if (rule.QueueId != null) lead.QueueId = rule.QueueId;
             if (rule.TerritoryId != null) lead.TerritoryId = rule.TerritoryId;
+            if (!save) return;
+            rule.LastIndex = index + 1;
             await _ops.SaveAssignmentRuleAsync(rule, ct);
             return;
         }

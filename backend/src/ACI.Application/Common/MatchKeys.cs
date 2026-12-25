@@ -30,12 +30,20 @@ public static class MatchKeys
     }
 
     /// <summary>
-    /// Lower case, no accents, single spaces: "  Zoë   Martin" and "zoe martin" are one name.
+    /// <see cref="Fold"/>, so "  Zoë   Martin" and "zoe martin" are one name.
     /// A name of fewer than two letters says nothing.
     /// </summary>
     public static string? Name(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return null;
+        var name = Fold(value);
+        if (name.Length < 2) return null;
+        return name.Length > 256 ? name[..256] : name;
+    }
+
+    /// <summary>Lower case, no accents, single spaces; empty for nothing.</summary>
+    public static string Fold(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
         var decomposed = value.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
         var plain = new StringBuilder(decomposed.Length);
         foreach (var ch in decomposed)
@@ -43,9 +51,7 @@ public static class MatchKeys
             if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
             plain.Append(char.IsWhiteSpace(ch) ? ' ' : ch);
         }
-        var name = string.Join(' ', plain.ToString().Normalize(NormalizationForm.FormC).Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        if (name.Length < 2) return null;
-        return name.Length > 256 ? name[..256] : name;
+        return string.Join(' ', plain.ToString().Normalize(NormalizationForm.FormC).Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 
     /// <summary>"https://www.Acme.ch/about" and "acme.ch" are one domain.</summary>

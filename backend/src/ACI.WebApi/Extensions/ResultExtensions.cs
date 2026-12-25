@@ -111,6 +111,8 @@ public static class ResultExtensions
 
         // The door for Claude, each status as its contract gives it (DomainErrors.AssistantDoor).
         DomainErrors.AssistantDoor.InvalidCode => StatusCodes.Status400BadRequest,
+        DomainErrors.AssistantDoor.UnknownChoiceCode => StatusCodes.Status400BadRequest,
+        DomainErrors.AssistantDoor.NotFoundCode => StatusCodes.Status404NotFound,
         DomainErrors.AssistantDoor.ConnectionEndedCode => StatusCodes.Status401Unauthorized,
         var code when code.StartsWith(DomainErrors.AssistantDoor.Prefix, StringComparison.Ordinal) => StatusCodes.Status403Forbidden,
 

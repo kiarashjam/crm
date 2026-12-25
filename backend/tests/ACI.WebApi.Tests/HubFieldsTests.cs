@@ -29,7 +29,7 @@ public class HubFieldsTests
         var (owner, me) = await SignInAsync(app, "owner@example.com");
         var club = await CreateAsync(app, me, "Lake Club");
         owner.In(club);
-        var (now, noon, member) = (DateTime.UtcNow, WorkspaceToday.AddHours(12), Guid.NewGuid());
+        var (now, noon, member, company) = (DateTime.UtcNow, WorkspaceToday.AddHours(12), Guid.NewGuid(), Guid.NewGuid());
         var missing = new List<string>();
 
         // What is sent has to come back: a field with another name here would be dropped without a word.
@@ -58,7 +58,7 @@ public class HubFieldsTests
                 ExpectedCloseDateUtc = closes, IsWon = won, ClosedAtUtc = won == null ? null : now.AddMinutes(-1),
             };
             db.Deals.AddRange(Of("Late", now.AddDays(-40)), Of("Without a day", null), Of("Won", null, true), Of("Lost", null, false));
-            db.Companies.Add(new Company { Id = Guid.NewGuid(), UserId = me, OrganizationId = club, Name = "Nora Hotels", CreatedAtUtc = now });
+            db.Companies.Add(new Company { Id = company, UserId = me, OrganizationId = club, Name = "Nora Hotels", CreatedAtUtc = now });
             db.ClubMembers.Add(new ClubMember
             {
                 Id = member, OrganizationId = club, OwnerUserId = me, FirstName = "Nora", LastName = "Meier", Email = "nora.meier@example.com", Tier = "Gold", Status = "Active",
@@ -97,8 +97,9 @@ public class HubFieldsTests
         await Reads("/api/deals/board?take=100", "", "staleAfterDays pipelineName columns.key columns.dealStageId columns.name columns.isWon columns.isLost columns.hasMore");
         await Reads($"/api/deals/board?search=Nora&mine=true&closeTo={now.AddDays(9):yyyy-MM-dd}&take=100", "columns.deals.", Deal);
         await Reads($"/api/deals/board?unassigned=true&staleOnly=true&pipelineId=", "", "columns");
-        await Reads($"/api/deals/{deal}", "", Deal);
+        await Reads($"/api/deals/{deal}", "", $"{Deal} value dealStageId companyId contactId assigneeId closedReasonCategory version");
         await Reads($"/api/contacts/{contact}", "", Contact);
+        await Reads($"/api/companies/{company}", "", "id name domain industry size description website location version");
         await Reads($"/api/activities/lead/{lead}", "", Activity);
         await Reads($"/api/activities/deal/{deal}", "", Activity);
         await Reads($"/api/activities/contact/{contact}", "", Activity);
@@ -234,6 +235,93 @@ public class HubFieldsTests
             "total page items.when items.what items.who items.text items.fromOutside items.kind items.id items.on.kind items.on.id items.on.name");
         await Reads("changes", anna.PostAsync("/api/assistant/look/changes", Body(new { })),
             "total page items.when items.who items.action items.kind items.id items.title items.text items.fields.field items.fields.from items.fields.to");
+        missing.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Every_field_of_the_lists_of_work_is_still_there()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        await team.App.ChangeAsync(db =>
+        {
+            var now = DateTime.UtcNow;
+            var nora = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora Novak", Email = "nora@example.com", Status = "New", CreatedAtUtc = now };
+            db.Leads.Add(nora);
+            db.Deals.Add(new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora's membership", CreatedAtUtc = now });
+            db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Title = "Call Nora", LeadId = nora.Id, CreatedAtUtc = now });
+            db.MeetingBookings.Add(new MeetingBooking { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, BookingId = "1", Status = MeetingBookingStatuses.Requested, StartsAtUtc = now, CreatedAtUtc = now, UpdatedAtUtc = now });
+            db.Contracts.Add(new Contract { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, Title = "Gold", CounterpartyName = "Nora Novak", CounterpartyEmail = "nora@example.com", Status = ContractStatuses.Sent, SentAtUtc = now, CreatedByUserId = team.OwnerId, CreatedAtUtc = now, UpdatedAtUtc = now });
+            var sequence = new OutreachSequence { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, Name = "Outreach", Status = "active", CreatedAtUtc = now };
+            db.OutreachSequences.Add(sequence);
+            db.OutreachEnrollments.Add(new OutreachEnrollment { Id = Guid.NewGuid(), OrganizationId = team.Org, SequenceId = sequence.Id, TargetId = nora.Id, TargetName = "Nora Novak", EnrolledByUserId = team.OwnerId, EnrolledAtUtc = now });
+        });
+        var missing = new List<string>();
+        async Task Reads(string what, object question, string fields)
+        {
+            var answer = await ClubTeam.LookAsync(team.Owner, what, question);
+            missing.AddRange(fields.Split(' ').Where(field => !Has(answer, field)).Select(field => $"{what}: {field}"));
+        }
+
+        const string list = "total page state groups.key groups.count groups.id moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
+        await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} groups.sum sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
+            + "items.created items.daysInStage items.quietSince");
+        await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} items.town items.status items.step items.nextStep items.source items.came items.waitingDays items.score items.doNotContact");
+        await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.late items.assignee items.about.kind items.about.id "
+            + "items.about.name items.repeats items.created items.finished");
+        await Reads("work", new { what = "next_steps" }, "total page who givenToNobody groups.key groups.count items.id items.name items.company items.status items.step items.action items.because items.owner "
+            + "items.lastContact items.doNotContact");
+        await Reads("work", new { what = "meeting_requests" }, "total page who items.id items.leadId items.name items.startsAt items.minutes items.how items.place items.past items.asked items.waitingDays items.owner");
+        await Reads("work", new { what = "contracts_out" }, "total page who items.id items.title items.person items.waitsFor items.waitingDays items.sent items.sentBy items.leadId items.dealId");
+        await Reads("work", new { what = "sequences" }, "total page who items.id items.name items.about.kind items.about.id items.about.name items.status items.step items.steps items.next items.startedBy");
+        var welcome = new { type = "send_email", config = new { subject = "Welcome", body = "Good to meet you" } };
+        (await team.Owner.PostAsync("/api/automations", Body(new { name = "Welcome", trigger = "lead.created", actions = new[] { welcome } }))).EnsureSuccessStatusCode();
+        await team.App.ChangeAsync(db => db.Organizations.Single().OutboundWebhookUrl = "https://hooks.example.com");
+        await Reads("effects", new { change = "new_lead", values = new { name = "Otto Oberli", email = "otto@example.com", status = "New" } },
+            "statusBefore statusAfter rules.name rules.writesToPerson rules.steps.do rules.steps.what rules.steps.who rules.steps.at rules.steps.only tells also.what also.who also.amount also.currency also.at");
+        missing.Should().BeEmpty();
+    }
+
+    /// <summary>What a change sends has to come back: a field with another name here would be dropped without a word.</summary>
+    [Fact]
+    public async Task Every_field_that_a_change_of_the_sales_work_sends_is_still_there()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var (pipeline, stage, day, missing) = (Guid.NewGuid(), Guid.NewGuid(), "2099-05-04T00:00:00Z", new List<string>());
+        await team.App.ChangeAsync(db =>
+        {
+            db.Pipelines.Add(new Pipeline { Id = pipeline, OrganizationId = team.Org, Name = "Memberships" });
+            db.DealStages.AddRange(new DealStage { Id = stage, PipelineId = pipeline, Name = "Enquiry", DisplayOrder = 1 }, new DealStage { Id = Guid.NewGuid(), PipelineId = pipeline, Name = "Signed", DisplayOrder = 2, IsWon = true });
+        });
+        async Task<JsonElement> Sends(string address, object body, string alsoReads = "id")
+        {
+            var (method, path) = (address.Split(' ')[0], address.Split(' ')[1]);
+            using var answer = await ClaudeDoor.JsonAsync(await team.Rep.SendAsync(new HttpRequestMessage(new HttpMethod(method), path) { Content = Body(body) }));
+            var fields = JsonSerializer.SerializeToElement(body, Json).EnumerateObject().Select(sent => sent.Name).Concat(alsoReads.Split(' '));
+            missing.AddRange(fields.Where(field => !Has(answer.RootElement, field) || answer.RootElement.GetProperty(field.Split('.')[0]).ValueKind == JsonValueKind.Null).Select(field => $"{address}: {field}"));
+            return answer.RootElement.Clone();
+        }
+        static string At(string place, JsonElement record) => $"PUT /api/{place}/{record.GetProperty("id")}";
+
+        var company = await Sends("POST /api/companies", new { name = "Alpine Tours", domain = "alpine.example.com", industry = "Travel", size = "11-50", description = "Walks", website = "https://alpine.example.com", location = "Zug" }, "id version");
+        await Sends(At("companies", company), new { location = "Baar", version = company.GetProperty("version") });
+        var contact = await Sends("POST /api/contacts", new { name = "Nora Novak", email = "nora@example.com", phone = "+41 44 000 00 00", jobTitle = "Director", companyId = company.GetProperty("id"), description = "Sails" }, "id version");
+        await Sends(At("contacts", contact), new { preferredContactMethod = "phone", doNotContact = true, version = contact.GetProperty("version") });
+        var lead = await Sends("POST /api/leads", new { name = "Otto Oberli", email = "otto@example.com", phone = "1", status = "New", source = "Website", companyId = company.GetProperty("id"), description = "Sails", jobTitle = "Director", language = "de" }, "id version");
+        lead = await Sends(At("leads", lead), new { pipelineState = "{\"outreachStatus\":\"contacted\"}", status = "New", version = lead.GetProperty("version") }, "isConverted");
+        await Sends(At("leads", lead) + "/assign", new { assignedToUserId = team.OwnerId }, "assignedToName");
+        var deal = await Sends("POST /api/deals", new { name = "Otto's membership", amount = 25000, currency = "CHF", pipelineId = pipeline, dealStageId = stage, companyId = company.GetProperty("id"), contactId = contact.GetProperty("id"), assigneeId = team.OwnerId, expectedCloseDateUtc = day, description = "Gold" }, "id version");
+        await Sends(At("deals", deal), new { isWon = true, closedReason = "The terrace", closedReasonCategory = "Other", version = deal.GetProperty("version") }, "dealStageId dealStageName closedAtUtc");
+        var task = await Sends("POST /api/tasks", new { title = "Call Otto", dueDateUtc = day, leadId = lead.GetProperty("id") });
+        await Sends(At("tasks", task), new { title = "Call Nora", dueDateUtc = day, reminderDateUtc = day, priority = "high", dealId = deal.GetProperty("id"), contactId = contact.GetProperty("id") });
+        await Sends($"PATCH /api/tasks/{task.GetProperty("id")}/assign", new { assigneeId = team.OwnerId }, "assigneeName");
+        await Sends($"PATCH /api/tasks/{task.GetProperty("id")}/status", new { status = "completed" }, "completedAtUtc");
+        await Sends($"POST /api/tasks/{task.GetProperty("id")}/comments", new { body = "She called" }, "id authorName createdAtUtc");
+        var call = await Sends("POST /api/activities", new { type = "call", subject = "Called", leadId = lead.GetProperty("id") });
+        await Sends(At("activities", call), new { type = "call", subject = "Called twice", body = "Will come", occurredAtUtc = "2026-01-05T09:00:00Z", outcome = "connected", durationMinutes = 5, direction = "outbound" });
+        (await team.Rep.PostAsync("/api/tags", Body(new { name = "VIP" }))).EnsureSuccessStatusCode();
+        using var tagged = await ClaudeDoor.JsonAsync(await team.Rep.PostAsync("/api/assistant/tags", Body(new { record = new { kind = "lead", id = lead.GetProperty("id") }, add = new[] { "VIP" } })));
+        missing.AddRange("record.kind record.id record.name tags added removed".Split(' ').Where(field => !Has(tagged.RootElement, field)).Select(field => $"tags: {field}"));
+
         missing.Should().BeEmpty();
     }
 
