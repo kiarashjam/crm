@@ -198,7 +198,7 @@ public class AssistantFiguresTests
                 db.Deals.Add(deal);
                 return deal.Id;
             }
-            void Step(Guid deal, string? from, string to, double at, Guid by) =>
+            void Step(Guid deal, string? from, string? to, double at, Guid by) =>
                 db.DealStageChanges.Add(new DealStageChange { Id = Guid.NewGuid(), DealId = deal, FromStageName = from, ToStageName = to, ChangedByUserId = by, ChangedAtUtc = Day(-3, at) });
             Step(Deal("Villa", 900.50m, team.OwnerId, team.RepId, won: true), "Offer sent", "Won", 9, team.OwnerId);
             Deal("Made by him", 100.50m, team.RepId, won: true, currency: "EUR");
@@ -210,6 +210,7 @@ public class AssistantFiguresTests
             Step(loft, "Visit", "Offer sent", 10, team.RepId);
             Step(Deal("New one", 300.50m, team.RepId, made: -3), null, "Enquiry", 8, team.RepId);
             Step(Deal("Secret", 99999, team.OwnerId, isPrivate: true, made: -3), "Enquiry", "Visit", 9, team.OwnerId);
+            Step(Deal("Barge", null, team.OwnerId), "Enquiry", null, 9, team.OwnerId);
 
             void Entry(string type, string subject, int days, Guid? lead = null, Guid? deal = null, string? direction = null, Guid? by = null) => db.Activities.Add(new Activity
             {
@@ -242,7 +243,7 @@ public class AssistantFiguresTests
         Order(answer, "deals_won").Should().BeEquivalentTo("Villa (CHF 900.50)", "Made by him (EUR 100.50)");
         (Into("leads_moved"), Into("deals_moved"), Into("calls")).Should().Be(("Connected 1: Nora Novak", "Offer sent 1: Loft", null));
         Did(await DidAsync(team.Rep, team.OwnerId, Named(-3), Named(-2))).Should().NotContain(d => d.Contains("Secret"), "a private deal is nobody else's business");
-        Did(await DidAsync(team.Owner, team.OwnerId, Named(-3), Named(-2))).Should().Contain(d => d.Contains("Secret"));
+        Did(await DidAsync(team.Owner, team.OwnerId, Named(-3), Named(-2))).Should().Contain(d => d.Contains("Secret")).And.Contain(d => d.Contains("Barge (from Enquiry to no stage)"), "a stage without a name is one too");
         Did(await DidAsync(team.Rep, null, Named(0))).Should().BeEmpty("he did nothing today");
 
         string? Into(string what) => Items(answer).Single(i => i.GetProperty("what").GetString() == what).GetProperty("into") is { ValueKind: JsonValueKind.Array } into
