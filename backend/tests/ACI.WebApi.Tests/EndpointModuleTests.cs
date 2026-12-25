@@ -73,6 +73,7 @@ public class EndpointModuleTests
         ["PlatformController"] = "the platform above every workspace: whether the caller is one of the people who run it",
         ["RecapsController"] = "the recap emails hold both modules' figures, each part following its own module",
         ["MyRecapsController"] = "the caller's own recap emails, which hold both modules' figures",
+        ["AssistantFindController"] = "finds and opens records of both modules, and asks for each kind whether its module is on",
     };
 
     private static IEnumerable<Type> Controllers() =>

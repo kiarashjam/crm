@@ -1,0 +1,69 @@
+using ACI.Application.Common;
+using ACI.Application.Interfaces;
+using ACI.Application.Services;
+using ACI.WebApi.Filters;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace ACI.WebApi.Controllers;
+
+/// <summary>
+/// What Claude looks up to open a record and name things as the workspace does. A
+/// person's own session may ask too, and is told the same.
+/// </summary>
+/// <remarks>
+/// Nothing here changes anything. Every answer holds what this person sees in the app less what
+/// is closed to Claude; the kinds of a module that is off do not exist (<see cref="LookKinds"/>).
+/// </remarks>
+[ApiController]
+[Route("api/assistant/look")]
+[Authorize]
+[WorkspaceRequired]
+[Produces("application/json")]
+public class AssistantFindController : ControllerBase
+{
+    private readonly IAssistantRecords _records;
+    private readonly IAssistantWorkspace _workspace;
+    private readonly ICurrentUserService _user;
+
+    public AssistantFindController(IAssistantRecords records, IAssistantWorkspace workspace, ICurrentUserService user)
+    {
+        _records = records;
+        _workspace = workspace;
+        _user = user;
+    }
+
+    private (Guid UserId, Guid Org) Asker => (_user.UserId!.Value, _user.CurrentOrganizationId!.Value);
+
+    /// <summary>One record of any kind, with what belongs to it and what happened to it.</summary>
+    /// <response code="400">There is no such kind (errorType unknown_choice).</response>
+    /// <response code="404">Not there, or not one this person may see: the same answer (errorType not_found).</response>
+    [HttpGet("record/{kind}/{id:guid}")]
+    public async Task<ActionResult<LookRecordDto>> Record(string kind, Guid id, CancellationToken ct)
+    {
+        if (!LookKinds.All.Contains(kind)) return Refusal(DomainErrors.AssistantFind.UnknownChoice("kind", kind, LookKinds.All));
+        return Answer(await _records.OpenAsync(kind, id, Asker.UserId, Asker.Org, ct));
+    }
+
+    /// <summary>The colleagues work can be given to.</summary>
+    [HttpGet("people")]
+    public async Task<IActionResult> People(CancellationToken ct) => Ok(new { items = await _workspace.PeopleAsync(Asker.Org, ct) });
+
+    /// <summary>The workspace's own words: statuses, sources, reasons, tracker steps, pipelines, tags, tiers, currencies and spaces.</summary>
+    [HttpGet("choices")]
+    public async Task<ActionResult<LookChoicesDto>> Choices(CancellationToken ct) => await _workspace.ChoicesAsync(Asker.UserId, Asker.Org, ct);
+
+    private ActionResult<T> Answer<T>(Result<T> result) => result.IsSuccess ? result.Value : Refusal(result.Error);
+
+    /// <summary>A refusal carries what Claude's side acts on (errorType) and passes on (message).</summary>
+    private static ObjectResult Refusal(Error error)
+    {
+        var status = error == DomainErrors.AssistantFind.NotFound ? StatusCodes.Status404NotFound : StatusCodes.Status400BadRequest;
+        return new ObjectResult(new ProblemDetails
+        {
+            Status = status,
+            Detail = error.Description,
+            Extensions = { ["errorType"] = error.Code, ["message"] = error.Description },
+        }) { StatusCode = status };
+    }
+}

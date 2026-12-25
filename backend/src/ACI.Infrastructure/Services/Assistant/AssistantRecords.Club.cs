@@ -1,0 +1,230 @@
+using System.Linq.Expressions;
+using ACI.Application.Common;
+using ACI.Application.Services;
+using ACI.Domain.Entities;
+using ACI.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace ACI.Infrastructure.Services.Assistant;
+
+/// <summary>The records of the Club module, without amounts, notes and how to reach a member.</summary>
+public sealed partial class AssistantRecords
+{
+    private IQueryable<ClubMember> MembersIn(Asker who) =>
+        _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == who.Org && m.ErasedAtUtc == null);
+
+    private async Task<Page?> MemberAsync(Guid id, Asker who, CancellationToken ct)
+    {
+        var m = await MembersIn(who).FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (m == null) return null;
+        var page = new Page(LookKinds.Member, id, LookText.Join(" ", m.FirstName, m.LastName) ?? "", LookText.Words(m.Status));
+        page.Fact("tier", m.Tier);
+        page.Fact("joined", who.Day(m.JoinedAtUtc));
+        page.Fact("starts", m.StartUndetermined ? "still to be decided" : who.Day(m.StartsOnUtc));
+        page.Fact("renews", who.Day(m.RenewsAtUtc));
+        page.Fact("language", m.PreferredLanguage);
+        page.Fact("circles", await CirclesAsync(id, who, ct));
+        page.Fact("throughCompany", await (
+            from n in _db.ClubCorporateNominees.AsNoTracking()
+            join c in _db.ClubCorporateMemberships.AsNoTracking() on n.CorporateMembershipId equals c.Id
+            where n.OrganizationId == who.Org && n.MemberId == id && n.RemovedAtUtc == null && c.Status == CorporateMembershipStatuses.Active
+            select c.CompanyName).FirstOrDefaultAsync(ct));
+
+        // Members have no timeline of their own: a call with one is noted on their contact.
+        await ContactsAsync(page, c => c.Id == m.ContactId, who, ct);
+        await LeadsAsync(page, l => l.Id == m.LeadId, who, ct);
+        await DealsAsync(page, d => d.Id == m.DealId, who, ct);
+        await MembersAsync(page, x => x.Id == m.ReferredByMemberId, who, ct, _ => "introduced them");
+        var now = DateTime.UtcNow;
+        await BookingsAsync(page, b => b.MemberId == id && b.EndAtUtc >= now && ReservationStatuses.Holding.Contains(b.Status), who, ct);
+        await SignUpsAsync(page, id, now, who, ct);
+        await VisitsAsync(page, id, who, ct);
+        return page;
+    }
+
+    /// <summary>The circles the member is in: what they chose of the club's interests (ClubCircleService).</summary>
+    private async Task<List<string>> CirclesAsync(Guid memberId, Asker who, CancellationToken ct)
+    {
+        var field = (await _fields.ListDefinitionsAsync(who.UserId, who.Org, RecordTypes.Member, ct)).FirstOrDefault(f => f.Key == ClubCircleService.DefaultField);
+        if (field == null) return [];
+        var chosen = (await _fields.EntriesAsync(RecordTypes.Member, [memberId], ct)).Where(e => e.FieldId == field.Id).Select(e => e.TextValue);
+        return CustomFieldValues.Options(field).Where(o => chosen.Contains(o, StringComparer.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>The events they are down for are related to them, those they came to are history.</summary>
+    private async Task SignUpsAsync(Page page, Guid memberId, DateTime now, Asker who, CancellationToken ct)
+    {
+        var all = await (
+            from r in _db.ClubEventRegistrations.AsNoTracking()
+            join e in _db.ClubEvents.AsNoTracking() on r.EventId equals e.Id
+            where r.OrganizationId == who.Org && r.MemberId == memberId
+                && (r.Status == RegistrationStatuses.CheckedIn
+                    || (e.EndAtUtc >= now && e.Status != ClubEventStatuses.Cancelled && r.Status != RegistrationStatuses.Cancelled))
+            select new { e.Id, e.Name, e.StartAtUtc, r.Status, r.CheckedInAtUtc }).ToListAsync(ct);
+        foreach (var e in all)
+            if (e.Status == RegistrationStatuses.CheckedIn) page.Happened(e.CheckedInAtUtc ?? e.StartAtUtc, "event", null, e.Name, LookKinds.Event, e.Id);
+            else page.Relate(LookKinds.Event, e.Id, e.Name, LookText.Join(", ", who.Time(e.StartAtUtc), LookText.Words(e.Status)), e.StartAtUtc);
+    }
+
+    private async Task VisitsAsync(Page page, Guid memberId, Asker who, CancellationToken ct)
+    {
+        var visits = _db.ClubVisits.AsNoTracking().Where(v => v.OrganizationId == who.Org && v.MemberId == memberId);
+        var last = await visits.OrderByDescending(v => v.VisitedAtUtc).Take(Page.MaxHistory).Select(v => new { v.VisitedAtUtc, v.Venue, v.GuestCount }).ToListAsync(ct);
+        page.Happened(
+            last.Select(v => new LookHistoryDto(LookText.Utc(v.VisitedAtUtc), "visit", null, LookText.Join(", ", v.Venue, v.GuestCount > 0 ? $"with {LookText.Count(v.GuestCount, "guest", "guests")}" : null))),
+            last.Count < Page.MaxHistory ? 0 : await visits.CountAsync(ct) - last.Count);
+    }
+
+    private async Task<Page?> ApplicantAsync(Guid id, Asker who, CancellationToken ct)
+    {
+        var a = await _db.ClubApplications.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
+        if (a == null) return null;
+        var page = new Page(LookKinds.Applicant, id, LookText.Join(" ", a.FirstName, a.LastName) ?? "", LookText.Words(a.Status)) { Version = a.Version };
+        // Once they are a member, how to reach them stays in the app.
+        if (a.MemberId == null) page.Reach(a.Email, a.Phone);
+        page.Fact("tier", a.RequestedTier);
+        page.Fact("applied", who.Day(a.SubmittedAtUtc));
+        page.Fact("decided", who.Day(a.ReviewedAtUtc));
+        page.Fact("decidedBy", await NameAsync(a.ReviewedByUserId, ct));
+        page.Fact("language", a.Language);
+        page.Stranger("reasonForJoining", a.ReasonForJoining);
+        page.Stranger("occupation", a.Occupation);
+        page.Stranger("introducedBy", a.ReferredByName);
+        await LeadsAsync(page, l => l.Id == a.LeadId, who, ct);
+        await ContactsAsync(page, c => c.Id == a.ContactId, who, ct);
+        await ContractsAsync(page, c => c.Id == a.ContractId, who, ct);
+        await MembersAsync(page, m => m.Id == a.MemberId || m.Id == a.ProposerMemberId || m.Id == a.SeconderMemberId || m.Id == a.ReferredByMemberId, who, ct,
+            m => m == a.MemberId ? "the member they became" : m == a.ProposerMemberId ? "proposes them" : m == a.SeconderMemberId ? "seconds them" : "introduced them");
+        return page;
+    }
+
+    private async Task<Page?> EventAsync(Guid id, Asker who, CancellationToken ct)
+    {
+        var e = await _db.ClubEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
+        if (e == null) return null;
+        var signUps = await _db.ClubEventRegistrations.AsNoTracking()
+            .Where(r => r.OrganizationId == who.Org && r.EventId == id && r.Status != RegistrationStatuses.Cancelled)
+            .Select(r => new { r.MemberId, r.Name, r.Status, r.RegisteredAtUtc }).ToListAsync(ct);
+        var taken = signUps.Count(r => RegistrationStatuses.HoldsSeat(r.Status)) + e.UnnamedSeats;
+        var page = new Page(LookKinds.Event, id, e.Name, LookText.Words(e.Status));
+        page.Fact("starts", e.StartAtUtc);
+        page.Fact("ends", e.EndAtUtc);
+        page.Fact("place", e.Location);
+        page.Fact("about", LookText.Clip(e.Description));
+        page.Fact("openTo", LookText.Words(e.Visibility));
+        page.Fact("seats", e.Capacity == 0 ? "no limit" : e.Capacity);
+        page.Fact("taken", taken);
+        page.Fact("free", e.Capacity == 0 ? null : Math.Max(0, e.Capacity - taken));
+        page.Fact("waiting", signUps.Count(r => r.Status == RegistrationStatuses.Waitlisted) + e.UnnamedWaitlist);
+        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", signUps.Count(r => r.Status == RegistrationStatuses.CheckedIn));
+        foreach (var r in signUps)
+            if (r.MemberId is Guid member) page.Relate(LookKinds.Member, member, r.Name, LookText.Words(r.Status), r.RegisteredAtUtc);
+        return page;
+    }
+
+    private async Task<Page?> PrivateEventAsync(Guid id, Asker who, CancellationToken ct)
+    {
+        var e = await _db.ClubPrivateEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
+        if (e == null) return null;
+        var guests = await _db.ClubPrivateEventGuests.AsNoTracking().Where(g => g.OrganizationId == who.Org && g.PrivateEventId == id)
+            .Select(g => g.CheckedInAtUtc).ToListAsync(ct);
+        var page = new Page(LookKinds.PrivateEvent, id, e.Title, LookText.Words(e.Status));
+        page.Fact("starts", e.StartAtUtc);
+        page.Fact("ends", e.EndAtUtc);
+        page.Fact("guests", e.GuestCount);
+        page.Fact("onTheList", guests.Count);
+        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", guests.Count(at => at != null));
+        page.Fact("created", who.Day(e.CreatedAtUtc));
+        page.Fact("createdBy", e.CreatedByName);
+        page.Fact("confirmed", who.Day(e.ConfirmedAtUtc));
+        page.Fact("cancelled", who.Day(e.CancelledAtUtc));
+        await CompaniesAsync(page, c => c.Id == e.CompanyId, who, ct);
+        await ContactsAsync(page, c => c.Id == e.ContactId, who, ct);
+        await DealsAsync(page, d => d.Id == e.DealId, who, ct);
+        await ContractsAsync(page, c => c.Id == e.ContractId, who, ct);
+        await BookingsAsync(page, b => b.PrivateEventId == id, who, ct);
+        return page;
+    }
+
+    private async Task<Page?> BookingAsync(Guid id, Asker who, CancellationToken ct)
+    {
+        var b = await _db.ClubReservations.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
+        if (b == null) return null;
+        var page = new Page(LookKinds.Booking, id, LookText.Join(", ", b.ResourceName, b.MemberName) ?? "", LookText.Words(b.Status)) { Version = b.Version };
+        page.Fact("space", b.ResourceName);
+        page.Fact("for", b.MemberName);
+        page.Fact("starts", b.StartAtUtc);
+        page.Fact("ends", b.EndAtUtc);
+        page.Fact("people", b.PartySize);
+        page.Fact("created", who.Day(b.CreatedAtUtc));
+        page.Fact("createdBy", b.CreatedByName);
+        page.Fact("cancelled", who.Day(b.CancelledAtUtc));
+        await MembersAsync(page, m => m.Id == b.MemberId, who, ct);
+        await PrivateEventsAsync(page, e => e.Id == b.PrivateEventId, who, ct);
+        page.Relate(LookKinds.Space, b.ResourceId, b.ResourceName, null, null);
+        return page;
+    }
+
+    private async Task<Page?> SpaceAsync(Guid id, Asker who, CancellationToken ct)
+    {
+        var s = await _db.ClubResources.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
+        if (s == null) return null;
+        var page = new Page(LookKinds.Space, id, s.Name, s.Active ? null : "Not in use");
+        page.Fact("type", s.Kind);
+        page.Fact("capacity", s.Capacity);
+        page.Fact("about", LookText.Clip(s.Description));
+        page.Fact("shared", s.BookingMode == BookingModes.Shared);
+        page.Fact("deposit", s.DepositAmount > 0 ? LookText.Money(s.DepositAmount, s.Currency) : null);
+        var now = DateTime.UtcNow;
+        await BookingsAsync(page, b => b.ResourceId == id && b.EndAtUtc >= now && ReservationStatuses.Holding.Contains(b.Status), who, ct);
+        return page;
+    }
+
+    // ── What hangs on a record ──────────────────────────────────────────────
+
+    private async Task MembersAsync(Page page, Expression<Func<ClubMember, bool>> which, Asker who, CancellationToken ct, Func<Guid, string>? asWhat = null)
+    {
+        if (!who.Club) return;
+        foreach (var m in await MembersIn(who).Where(which)
+            .Select(m => new { m.Id, m.FirstName, m.LastName, m.Tier, m.Status, m.JoinedAtUtc }).ToListAsync(ct))
+            page.Relate(LookKinds.Member, m.Id, LookText.Join(" ", m.FirstName, m.LastName) ?? "", LookText.Join(", ", asWhat?.Invoke(m.Id), m.Tier, LookText.Words(m.Status)), m.JoinedAtUtc);
+    }
+
+    private async Task ApplicantsAsync(Page page, Expression<Func<ClubApplication, bool>> which, Asker who, CancellationToken ct)
+    {
+        if (!who.Club) return;
+        foreach (var a in await _db.ClubApplications.AsNoTracking().Where(a => a.OrganizationId == who.Org).Where(which)
+            .Select(a => new { a.Id, a.FirstName, a.LastName, a.RequestedTier, a.Status, a.SubmittedAtUtc }).ToListAsync(ct))
+            page.Relate(LookKinds.Applicant, a.Id, LookText.Join(" ", a.FirstName, a.LastName) ?? "", LookText.Join(", ", a.RequestedTier, LookText.Words(a.Status)), a.SubmittedAtUtc);
+    }
+
+    private async Task PrivateEventsAsync(Page page, Expression<Func<ClubPrivateEvent, bool>> which, Asker who, CancellationToken ct)
+    {
+        if (!who.Club) return;
+        foreach (var e in await _db.ClubPrivateEvents.AsNoTracking().Where(e => e.OrganizationId == who.Org).Where(which)
+            .Select(e => new { e.Id, e.Title, e.Status, e.StartAtUtc, e.GuestCount }).ToListAsync(ct))
+            page.Relate(LookKinds.PrivateEvent, e.Id, e.Title, LookText.Join(", ", who.Time(e.StartAtUtc), LookText.Count(e.GuestCount, "guest", "guests"), LookText.Words(e.Status)), e.StartAtUtc);
+    }
+
+    private async Task BookingsAsync(Page page, Expression<Func<ClubReservation, bool>> which, Asker who, CancellationToken ct)
+    {
+        foreach (var b in await _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == who.Org).Where(which)
+            .Select(b => new { b.Id, b.ResourceName, b.MemberName, b.StartAtUtc, b.PartySize, b.Status }).ToListAsync(ct))
+            page.Relate(LookKinds.Booking, b.Id, LookText.Join(", ", b.ResourceName, b.MemberName) ?? "",
+                LookText.Join(", ", who.Time(b.StartAtUtc), LookText.Count(b.PartySize, "person", "people"), LookText.Words(b.Status)), b.StartAtUtc);
+    }
+
+    /// <summary>A company that pays for memberships: its seats, and who has them.</summary>
+    private async Task CompanyMembershipAsync(Page page, Guid companyId, Asker who, CancellationToken ct)
+    {
+        if (!who.Club) return;
+        var membership = await _db.ClubCorporateMemberships.AsNoTracking().Where(c => c.OrganizationId == who.Org && c.CompanyId == companyId)
+            .OrderByDescending(c => c.StartsAtUtc).Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc }).FirstOrDefaultAsync(ct);
+        if (membership == null) return;
+        var people = await _db.ClubCorporateNominees.AsNoTracking()
+            .Where(n => n.OrganizationId == who.Org && n.CorporateMembershipId == membership.Id && n.RemovedAtUtc == null)
+            .Select(n => new { n.MemberId, n.MemberName, n.AddedAtUtc }).ToListAsync(ct);
+        page.Fact("clubMembership", LookText.Join(", ", membership.Name, membership.Status, $"{people.Count} of {membership.Seats} seats taken", $"renews {who.Day(membership.RenewsAtUtc)}"));
+        foreach (var p in people) page.Relate(LookKinds.Member, p.MemberId, p.MemberName, "member through the company", p.AddedAtUtc);
+    }
+}
