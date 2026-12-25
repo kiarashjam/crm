@@ -66,6 +66,13 @@ public static partial class LookText
         return telling.Count > 0 ? telling : all;
     }
 
+    /// <summary>Whether both mean one place: that of an event is typed by hand, "On the lake terrace" for the space "Lake terrace".</summary>
+    public static bool SamePlace(string? place, string space)
+    {
+        var (said, named) = (Texts.Words(place ?? ""), Texts.Words(space));
+        return said.Count > 0 && named.Count > 0 && (said.All(named.Contains) || named.All(said.Contains));
+    }
+
     public static string? Clip(string? text, int max = ShortText)
     {
         var said = text?.Trim();

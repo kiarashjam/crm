@@ -120,7 +120,7 @@ public sealed partial class AssistantClub
         var came = question.Member is not Guid member ? null : (await CameToo.SinceAsync(_db, organizationId, new Dictionary<Guid, DateTime?>
         {
             [member] = await _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.MemberId == member).MaxAsync(v => (DateTime?)v.VisitedAtUtc, ct),
-        }, zone, ct)).GetValueOrDefault(member)?.ToString();
+        }, zone, ct)).GetValueOrDefault(member)?.ToString() ?? "no event and no booking";
         var visits = _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.VisitedAtUtc >= from
             && (to == null || v.VisitedAtUtc < to) && (question.Member == null || v.MemberId == question.Member));
         var venues = await visits.GroupBy(v => v.Venue).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);

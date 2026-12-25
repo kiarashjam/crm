@@ -220,7 +220,7 @@ public class AssistantClubTests
         Items(answer).Select(p => $"{p.GetProperty("name")}: {p.GetProperty("state")}").Should().Equal(
             "Anna Keller: Reserved", "Beat Keller: Reserved", "Gast: Reserved", "Carla Keller: Waitlisted", "Dora Keller: Declined", "Emil Keller: No answer", "Fritz Keller: Cancelled");
         Groups(answer).Should().Be("Reserved 3, Cancelled 1, Declined 1, No answer 1, Waitlisted 1");
-        Items(answer)[2].GetProperty("broughtBy").GetString().Should().Be("Anna Keller");
+        (Items(answer)[2].GetProperty("broughtBy").GetString(), Items(answer)[2].GetProperty("broughtById").GetGuid()).Should().Be(("Anna Keller", members["Anna"]));
         Items(answer).Select(p => p.GetProperty("reachable").ValueKind).Distinct().Should().Equal(JsonValueKind.Null, JsonValueKind.True);
         answer.GetRawText().Should().NotContain("@", "that the event's page says how to write to a guest is said, and not how");
         Items(answer)[3].GetProperty("waitingPlace").GetInt32().Should().Be(1);
@@ -605,7 +605,8 @@ public class AssistantClubTests
         var annas = await LookAsync(owner, new { what = "visits", member = anna, take = 1 });
         (annas.GetProperty("total").GetInt32(), Items(annas)[0].GetProperty("when").GetDateTime()).Should().Be((2, Day(-1, 23.5)));
         annas.GetProperty("cameSince").GetString().Should().Be($"once: Sauna (booking), {Named(0)}", "her last visit is not when she was last here");
-        foreach (var other in new[] { await LookAsync(owner, new { what = "visits", member = beat }), today }) other.TryGetProperty("cameSince", out _).Should().BeFalse();
+        (await LookAsync(owner, new { what = "visits", member = beat })).GetProperty("cameSince").GetString().Should().Be("no event and no booking", "without a word nobody knows whether it was looked at");
+        today.TryGetProperty("cameSince", out _).Should().BeFalse();
         annas.GetRawText().Should().NotContain("bad mood");
     }
 

@@ -158,6 +158,7 @@ public sealed partial class AssistantRecords
         page.Fact("starts", e.StartAtUtc);
         page.Fact("ends", e.EndAtUtc);
         page.Fact("place", e.Location);
+        page.Fact("placeHolds", await AssistantClub.PlaceHoldsAsync(_db, who.Org, e.Location, ct));
         page.Fact("about", LookText.Clip(e.Description));
         page.Fact("openTo", LookText.Words(e.Visibility));
         page.Fact("seats", e.Capacity == 0 ? "no limit" : e.Capacity);
@@ -222,7 +223,8 @@ public sealed partial class AssistantRecords
         page.Fact("for", b.MemberName);
         page.Fact("starts", b.StartAtUtc);
         page.Fact("ends", b.EndAtUtc);
-        page.Fact("people", b.PartySize);
+        // A room of a private event is booked for as many as it holds, whoever comes.
+        page.Fact("people", await _db.ClubPrivateEvents.AsNoTracking().Where(e => e.OrganizationId == who.Org && e.Id == b.PrivateEventId).Select(e => (int?)e.GuestCount).FirstOrDefaultAsync(ct) ?? b.PartySize);
         page.Fact("created", who.Day(b.CreatedAtUtc));
         page.Fact("createdBy", b.CreatedByName);
         page.Fact("cancelled", who.Day(b.CancelledAtUtc));
@@ -276,12 +278,12 @@ public sealed partial class AssistantRecords
     private async Task BookingsAsync(Page page, Expression<Func<ClubReservation, bool>> which, Asker who, CancellationToken ct, bool sayNext = false)
     {
         var bookings = await _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == who.Org).Where(which).OrderBy(b => b.StartAtUtc)
-            .Select(b => new { b.Id, b.ResourceName, b.MemberName, b.StartAtUtc, b.PartySize, b.Status }).ToListAsync(ct);
+            .Select(b => new { b.Id, b.ResourceName, b.MemberName, b.StartAtUtc, b.PartySize, OfAnEvent = b.PrivateEventId != null, b.Status }).ToListAsync(ct);
         if (sayNext && bookings.FirstOrDefault() is { } next)
             page.Fact("nextBooking", new { bookingId = next.Id, space = next.ResourceName, starts = LookText.Utc(next.StartAtUtc), people = next.PartySize, state = LookText.Words(next.Status) });
         foreach (var b in bookings)
             page.Relate(LookKinds.Booking, b.Id, LookText.Join(", ", b.ResourceName, b.MemberName) ?? "",
-                LookText.Join(", ", who.Time(b.StartAtUtc), LookText.Count(b.PartySize, "person", "people"), LookText.Words(b.Status)), b.StartAtUtc);
+                LookText.Join(", ", who.Time(b.StartAtUtc), b.OfAnEvent ? $"room for {b.PartySize}" : LookText.Count(b.PartySize, "person", "people"), LookText.Words(b.Status)), b.StartAtUtc);
     }
 
     /// <summary>The memberships a company pays for, or the last one when none runs: their seats, who has them, and whether they renew.</summary>

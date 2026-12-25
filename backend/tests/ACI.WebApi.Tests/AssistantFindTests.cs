@@ -407,6 +407,25 @@ public class AssistantFindTests
         (Fact(wedding, "guests"), Fact(wedding, "named"), Fact(wedding, "rooms")).Should().Be(("60", """["Tilda Nyffeler"]""", """["Salon Bleu, holds 24"]"""));
         Fact(wedding, "careful").Should().Be("60 guests are expected, and the rooms hold 24");
         (Fact(wedding, "menuEntered"), Fact(wedding, "depositAskedFor"), Fact(wedding, "remarkWritten")).Should().Be(("True", "False", "True"));
+        // Its room is held for as many as it takes: those are places, and not the people who come.
+        var room = wedding.GetProperty("related").EnumerateArray().Single(r => r.GetProperty("kind").GetString() == "booking");
+        room.GetProperty("detail").GetString().Should().Contain("room for 6").And.NotContain("people");
+        Fact(await RecordAsync(world.Vera.Client, "booking", room.GetProperty("id").GetGuid()), "people").Should().Be("60");
+        Fact(await world.RecordAsync(world.Vera.Client, "booking"), "people").Should().Be("6");
+    }
+
+    [Theory]
+    [InlineData("In the salon bleu", "24")]
+    [InlineData("Salon", "24")]
+    [InlineData("Terrace", null)]
+    [InlineData("", null)]
+    public async Task AnEventSaysHowManyItsRoomHolds_WhereThatIsOneOfTheClubs(string place, string? holds)
+    {
+        await using var world = await OpenAsync((w, db) => db.ClubEvents.Single(e => e.Id == w.Ids["event"]).Location = place);
+
+        var concert = await world.RecordAsync(world.Vera.Client, "event");
+
+        (Fact(concert, "seats"), Fact(concert, "placeHolds")).Should().Be(("40", holds));
     }
 
     [Fact]
