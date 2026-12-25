@@ -165,7 +165,7 @@ public sealed partial class AssistantClub
             m.DuesSubscriptionId != null, m.NotRenewing && !string.IsNullOrWhiteSpace(m.NotRenewingReason), !string.IsNullOrWhiteSpace(m.Notes))).ToList(), m => m.State);
     }
 
-    private async Task<Result<object>> PrivateEventsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<Result<object>> PrivateEventsAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
         if (LookInput.Choice("state of a private event", question.State, PrivateEventStatuses.All, out var state) is { } unknown) return unknown;
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
@@ -184,10 +184,11 @@ public sealed partial class AssistantClub
         var spaces = (await _db.ClubReservations.Where(b => b.OrganizationId == organizationId && b.Status != ReservationStatuses.Cancelled && asked.Any(e => e.Id == b.PrivateEventId))
             .Select(b => new { b.PrivateEventId, b.ResourceName, Holds = _db.ClubResources.Where(s => s.Id == b.ResourceId).Select(s => s.Capacity).FirstOrDefault() }).Distinct().ToListAsync(ct))
             .ToLookup(b => b.PrivateEventId!.Value);
-        return Page(question, events.Select(e => new ClubPrivateEventLook(
+        var page = Page(question, events.Select(e => new ClubPrivateEventLook(
             e.Id, e.Title, e.Status, e.StartAtUtc, e.EndAtUtc, e.Company ?? e.Contact, e.CompanyId, e.ContactId, e.GuestCount,
             spaces[e.Id].Select(s => s.ResourceName).Order(StringComparer.Ordinal).ToList(), e.Named, e.Arrived,
-            spaces[e.Id].Any() ? spaces[e.Id].Sum(s => s.Holds) : null, e.Menu, e.Deposit, e.Remark)).ToList(), e => e.State) with { From = from, To = to };
+            spaces[e.Id].Any() ? spaces[e.Id].Sum(s => s.Holds) : null, spaces[e.Id].Max(s => (int?)s.Holds), e.Menu, e.Deposit, e.Remark)).ToList(), e => e.State);
+        return new ClubPrivateEventPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.ClubMembers, ct)) { Groups = page.Groups, From = from, To = to };
     }
 
     // ── the club in numbers ──────────────────────────────────────────────────

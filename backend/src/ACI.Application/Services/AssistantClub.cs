@@ -199,13 +199,16 @@ public sealed record ClubSeatLook(Guid MemberId, string Name);
 
 /// <param name="For">The company or the person who hires the club.</param>
 /// <param name="People">How many are expected; <paramref name="Named"/> are on the guest list, <paramref name="Arrived"/> have been let in.</param>
-/// <param name="Holds">How many people its spaces hold together; none while it has no space.</param>
+/// <param name="Holds">How many people its spaces hold together; none while it has no space. <paramref name="HoldsInOne"/>: the largest of them.</param>
 /// <param name="MenuEntered">Whether anything stands under menu and services; what, and for how much, stays in the app.</param>
 /// <param name="DepositAsked">Whether a deposit was put on the client's account.</param>
 /// <param name="RemarkWritten">Whether staff wrote a remark about it.</param>
 public sealed record ClubPrivateEventLook(
     Guid Id, string Title, string State, DateTime Starts, DateTime Ends, string? For, Guid? CompanyId, Guid? ContactId, int People,
-    IReadOnlyList<string> Spaces, int Named, int Arrived, int? Holds, bool MenuEntered, bool DepositAsked, bool RemarkWritten);
+    IReadOnlyList<string> Spaces, int Named, int Arrived, int? Holds, int? HoldsInOne, bool MenuEntered, bool DepositAsked, bool RemarkWritten);
+
+/// <param name="MayChange">Whether this person makes, confirms and cancels private events.</param>
+public sealed record ClubPrivateEventPage(int Total, int Page, IReadOnlyList<ClubPrivateEventLook> Items, bool MayChange) : LookPage<ClubPrivateEventLook>(Total, Page, Items);
 
 /// <param name="Start">How many were members when the period began, <paramref name="End"/> when it ended, or now.</param>
 /// <param name="BeginLater">Those whose membership has not begun, by the day it does.</param>

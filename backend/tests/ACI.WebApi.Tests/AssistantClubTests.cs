@@ -693,10 +693,10 @@ public class AssistantClubTests
     public async Task APrivateEventSaysWhoseItIs_WhereAndHowMany_ButNoPriceAndNoNote()
     {
         await using var app = new CustomWebApplicationFactory();
-        var (owner, _) = await ClubAsync(app);
+        var (owner, club) = await ClubAsync(app);
         var company = await IdAsync(owner.PostAsync("/api/companies", Body(new { name = "Acme" })));
         var contact = await IdAsync(owner.PostAsync("/api/contacts", Body(new { name = "Nora Moser", email = "nora@example.com" })));
-        var (salon, terrace) = (await SpaceAsync(owner, "Salon", 80), await SpaceAsync(owner, "Terrace", 80));
+        var (salon, terrace) = (await SpaceAsync(owner, "Salon", 80), await SpaceAsync(owner, "Terrace", 90));
         Task<Guid> PlanAsync(string title, int day, Guid? companyId, Guid? contactId, params Guid[] resourceIds) => IdAsync(owner.PostAsync("/api/private-events", Body(new
         {
             title, companyId, contactId, startAtUtc = Day(day, 18), endAtUtc = Day(day, 23), guestCount = 40, resourceIds, notes = "Keep the brothers apart",
@@ -712,8 +712,8 @@ public class AssistantClubTests
         Items(answer).Select(e => $"{e.GetProperty("title")} for {e.GetProperty("for")}: {e.GetProperty("people")} people, {e.GetProperty("named")} named, {e.GetProperty("arrived")} let in, {string.Join(" and ", e.GetProperty("spaces").EnumerateArray())}")
             .Should().Equal("Summer party for Acme: 40 people, 2 named, 1 let in, Salon and Terrace", "Wedding for Nora Moser: 40 people, 0 named, 0 let in, Salon");
         Groups(answer).Should().Be("Enquiry 2");
-        Items(answer).Select(e => $"holds {e.GetProperty("holds")}, menu {e.GetProperty("menuEntered")}, deposit {e.GetProperty("depositAsked")}, remark {e.GetProperty("remarkWritten")}")
-            .Should().Equal("holds 160, menu True, deposit False, remark True", "holds 80, menu True, deposit False, remark True");
+        Items(answer).Select(e => $"holds {e.GetProperty("holds")}, the largest {e.GetProperty("holdsInOne")}, menu {e.GetProperty("menuEntered")}, deposit {e.GetProperty("depositAsked")}, remark {e.GetProperty("remarkWritten")}")
+            .Should().Equal("holds 170, the largest 90, menu True, deposit False, remark True", "holds 80, the largest 80, menu True, deposit False, remark True");
         answer.GetRawText().Should().NotContainAny("123.45", "4938.0", "brothers", "example.com");
         await app.ChangeAsync(db =>
         {
@@ -724,6 +724,8 @@ public class AssistantClubTests
         $"{string.Join(" and ", left.GetProperty("spaces").EnumerateArray())}, holds {left.GetProperty("holds")}, deposit {left.GetProperty("depositAsked")}".Should().Be("Salon, holds 80, deposit True");
         Names(await LookAsync(owner, new { what = "private_events", from = Named(8) }), "title").Should().Equal("Wedding");
         (await LookAsync(owner, new { what = "private_events", state = "Confirmed" })).GetProperty("total").GetInt32().Should().Be(0);
+        foreach (var (preset, may) in new[] { ("membership_director", true), ("front_desk", false), ("read_only", false) })
+            (await LookAsync(await ColleagueAsync(app, owner, club, preset), new { what = "private_events" })).GetProperty("mayChange").GetBoolean().Should().Be(may, preset);
 
         await AnswerAsync(await owner.PutAsync($"/api/private-events/{party}", Body(new { resourceIds = new[] { terrace } })));
         Items(await LookAsync(owner, new { what = "private_events" }))[0].GetProperty("spaces").EnumerateArray().Select(s => s.GetString()).Should().Equal(new[] { "Terrace" }, "it was moved out of the salon");
