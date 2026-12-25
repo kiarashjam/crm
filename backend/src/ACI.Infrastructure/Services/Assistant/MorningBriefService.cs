@@ -101,7 +101,7 @@ public sealed class MorningBriefService : IMorningBrief
                 Add(sections, await EventsAsync(organizationId, dayStart, dayEnd, zone, ct));
             }
             if (held.Contains(MemberPermissions.ClubMembers) || held.Contains(MemberPermissions.ManageMoney))
-                Add(sections, await RenewalsAsync(organizationId, nowUtc, zone, ct));
+                Add(sections, await RenewalsAsync(organizationId, nowUtc, dayStart, zone, ct));
         }
 
         var headline = sections.Count == 0
@@ -262,13 +262,14 @@ public sealed class MorningBriefService : IMorningBrief
         return new MorningBriefSection("events", "Today's events", rows.Count, More(lines, rows.Count));
     }
 
-    private async Task<MorningBriefSection?> RenewalsAsync(Guid org, DateTime nowUtc, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<MorningBriefSection?> RenewalsAsync(Guid org, DateTime nowUtc, DateTime dayStart, TimeZoneInfo zone, CancellationToken ct)
     {
         // A membership staff marked "not renewing" on the renewals board is no renewal coming up:
-        // the brief would say it renews on a date the club knows it will not.
+        // the brief would say it renews on a date the club knows it will not. One that ends today counts:
+        // its end is kept as the first moment of that day.
         var due = _db.ClubMembers.AsNoTracking()
             .Where(m => m.OrganizationId == org && m.ErasedAtUtc == null && m.Status == "Active"
-                && m.RenewsAtUtc >= nowUtc && m.RenewsAtUtc < nowUtc.AddDays(RenewalDays))
+                && m.RenewsAtUtc >= dayStart && m.RenewsAtUtc < nowUtc.AddDays(RenewalDays))
             .NotMarkedNotRenewing(_db);
         var count = await due.CountAsync(ct);
         if (count == 0) return null;

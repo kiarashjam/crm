@@ -159,7 +159,9 @@ public sealed class ClubRenewalService : IClubRenewals
             .Where(r => cardMembers.Contains(r.MemberId))
             .ToDictionary(r => r.MemberId, r => (r.Score, r.Level));
         var paidPeriods = await PaidPeriodsAsync(organizationId, candidates.Where(c => c.SubscriptionId != null).ToList(), ct);
-        var (currency, _, _, _, _, _) = await RetentionRules.WorkspaceAsync(_db, organizationId, ct);
+        var (currency, _, _, _, _, zoneId) = await RetentionRules.WorkspaceAsync(_db, organizationId, ct);
+        var zone = RegionalSettings.ZoneOf(zoneId);
+        var today = RegionalSettings.TodayIn(zone, now);
         var ownerIds = cardMembers.Select(id => byMember[id].OwnerUserId).Distinct().ToList();
         var owners = await _db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
 
@@ -177,7 +179,9 @@ public sealed class ClubRenewalService : IClubRenewals
                 : (member.DuesAmount, member.DuesFrequency, currency);
             (DateTime At, string Kind)? contact = lastContact.TryGetValue(member.Id, out var known) ? known : null;
             var risk = risks.TryGetValue(member.Id, out var r) ? r : ((int Score, string Level)?)null;
-            var (stage, reason) = StageOf(c, member, subscription, row, risk, contact, paidPeriods, now);
+            // An end is a day, kept as its midnight in UTC. In hours, a membership that ends today ended early this morning, and one that ends tomorrow has no day left.
+            var daysLeft = RegionalSettings.TodayIn(zone, c.EndsAtUtc).DayNumber - today.DayNumber;
+            var (stage, reason) = StageOf(c, member, subscription, row, risk, contact, paidPeriods, over: daysLeft < 0);
             cards.Add(new RenewalCardDto
             {
                 MemberId = member.Id,
@@ -188,7 +192,7 @@ public sealed class ClubRenewalService : IClubRenewals
                 SubscriptionId = c.SubscriptionId,
                 SubscriptionName = subscription?.Name,
                 EndsAtUtc = c.EndsAtUtc,
-                DaysLeft = (int)Math.Floor((c.EndsAtUtc - now).TotalDays),
+                DaysLeft = daysLeft,
                 Stage = stage,
                 StageReason = reason,
                 StageSetByHand = row?.Stage != null,
@@ -215,7 +219,7 @@ public sealed class ClubRenewalService : IClubRenewals
     /// what staff set; what staff set outranks the score and the last contact.
     /// </summary>
     private static (string Stage, string Reason) StageOf(Candidate c, MemberRow member, SubscriptionRow? subscription, ClubRenewal? row,
-        (int Score, string Level)? risk, (DateTime At, string Kind)? contact, IReadOnlySet<(Guid, DateTime)> paidPeriods, DateTime now)
+        (int Score, string Level)? risk, (DateTime At, string Kind)? contact, IReadOnlySet<(Guid, DateTime)> paidPeriods, bool over)
     {
         if (LeftStatuses.Contains(member.Status))
             return (RenewalStages.Lapsed, $"The member is {member.Status.ToLowerInvariant()}");
@@ -235,7 +239,7 @@ public sealed class ClubRenewalService : IClubRenewals
                 _ => (RenewalStages.Upcoming, ""),
             };
         }
-        if (c.Source == RenewalSources.Membership && c.EndsAtUtc < now)
+        if (c.Source == RenewalSources.Membership && over)
             return (RenewalStages.Lapsed, "Ended without a renewal");
         if (c.Source == RenewalSources.Subscription && subscription?.Status is "Cancelled")
             return (RenewalStages.Lapsed, "The subscription was cancelled");

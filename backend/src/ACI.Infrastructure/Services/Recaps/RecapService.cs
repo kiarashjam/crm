@@ -187,7 +187,7 @@ public sealed class RecapService : IRecapEmails
             joined = await CountAsync(_db.ClubMembers.AsNoTracking()
                 .Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null)
                 .Select(m => (DateTime?)m.JoinedAtUtc), w, ct);
-            club = await ClubAsync(organizationId, w, nowUtc, ct);
+            club = await ClubAsync(organizationId, w, nowUtc, RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(zone, nowUtc), zone), ct);
         }
         return new RecapFigures(period, previous, sales, joined, club);
     }
@@ -319,7 +319,7 @@ public sealed class RecapService : IRecapEmails
             .OrderByDescending(a => a.Now).ThenByDescending(a => a.Before).ThenBy(a => a.Currency, StringComparer.Ordinal)
             .ToList();
 
-    private async Task<RecapClubFigures> ClubAsync(Guid organizationId, Window w, DateTime nowUtc, CancellationToken ct)
+    private async Task<RecapClubFigures> ClubAsync(Guid organizationId, Window w, DateTime nowUtc, DateTime dayStart, CancellationToken ct)
     {
         var visits = await CountAsync(_db.ClubVisits.AsNoTracking().Where(v => v.OrganizationId == organizationId)
             .Select(v => (DateTime?)v.VisitedAtUtc), w, ct);
@@ -344,7 +344,7 @@ public sealed class RecapService : IRecapEmails
         // As the morning brief counts renewals coming up, over the next 30 days.
         var renewals = await _db.ClubMembers.AsNoTracking()
             .Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null && m.Status == "Active"
-                && m.RenewsAtUtc >= nowUtc && m.RenewsAtUtc < nowUtc.AddDays(RenewalDays))
+                && m.RenewsAtUtc >= dayStart && m.RenewsAtUtc < nowUtc.AddDays(RenewalDays))
             .NotMarkedNotRenewing(_db)
             .CountAsync(ct);
         return new RecapClubFigures(visits, held, attendance, atRisk, renewals);

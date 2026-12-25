@@ -200,6 +200,23 @@ public class MorningBriefTests
     }
 
     [Fact]
+    public async Task AMembershipThatEndsTodayIsStillInTheBrief_AndNotTheDayAfter()
+    {
+        using var factory = new AssistantFactory();
+        var (club, _, _, finance) = await ADayAtTheClubAsync(factory);
+        async Task<List<string>> EndingAsync(int days)
+        {
+            // The app saves the day as its midnight in UTC, which is over by the morning.
+            await factory.ChangeAsync(db => db.ClubMembers.Single(m => m.OrganizationId == club.Org && m.FirstName == "Ada").RenewsAtUtc = Today.AddDays(days).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+            var brief = await BuildAsync(factory, club.Org, finance);
+            return Keys(brief).Contains("renewals") ? Lines(brief, "renewals").ToList() : [];
+        }
+
+        (await EndingAsync(0)).Should().ContainSingle().Which.Should().StartWith("Ada Muster (Gold) renews on");
+        (await EndingAsync(-1)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task AMembershipMarkedNotRenewingOnTheRenewalsBoard_IsNoRenewalComingUpInTheBrief()
     {
         // The brief and the renewals board were built side by side, each reading memberships

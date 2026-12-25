@@ -23,7 +23,7 @@ public sealed partial class AssistantClub
         var renewing = await RenewingAsync(ids, ct);
         return new LookPage<ClubAtRiskLook>(page.Total, page.Page, page.Items.Where(m => seen.ContainsKey(m.MemberId)).Select(m => new ClubAtRiskLook(
             m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, came.GetValueOrDefault(m.MemberId),
-            RenewalMarks.Renews(LookText.Day(seen[m.MemberId].RenewsAtUtc, zone), renewing.Contains(m.MemberId)))).ToList());
+            RenewalMarks.Renews(seen[m.MemberId].RenewsAtUtc, renewing.Contains(m.MemberId), zone))).ToList());
     }
 
     /// <summary>
@@ -48,7 +48,7 @@ public sealed partial class AssistantClub
             || _db.ClubEventRegistrations.Any(r => r.OrganizationId == organizationId && r.MemberId == m.Id && r.Status == RegistrationStatuses.CheckedIn && _db.ClubEvents.Any(e => e.Id == r.EventId && e.StartAtUtc >= since)), ct);
         return new LookPage<ClubNotSeenLook>(total, page, items.Select(m => new ClubNotSeenLook(
             m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, came.GetValueOrDefault(m.Id),
-            RenewalMarks.Renews(LookText.Day(m.RenewsAtUtc, zone), renewing.Contains(m.Id)))).ToList())
+            RenewalMarks.Renews(m.RenewsAtUtc, renewing.Contains(m.Id), zone))).ToList())
         {
             Groups = new[] { new LookGroup("No event and no booking either", total - here), new LookGroup("Came to an event or a booking", here) }.Where(g => g.Count > 0).ToList(),
             From = since,
@@ -159,7 +159,8 @@ public sealed partial class AssistantClub
             .OrderBy(n => n.MemberName).ThenBy(n => n.MemberId).ToListAsync(ct)).ToLookup(n => n.CorporateMembershipId, n => new ClubSeatLook(n.MemberId, n.MemberName));
         return Page(question, rows.Select(m => new ClubCompanyMembershipLook(
             m.Id, m.CompanyId, m.CompanyName, m.Name, m.Status, m.Seats, seated[m.Id].Count(), seated[m.Id].ToList(),
-            RegionalSettings.TodayIn(zone, m.StartsAtUtc), RegionalSettings.TodayIn(zone, m.RenewsAtUtc), !m.NotRenewing && m.Status == CorporateMembershipStatuses.Active)).ToList(), m => m.State);
+            RegionalSettings.TodayIn(zone, m.StartsAtUtc), RegionalSettings.TodayIn(zone, m.RenewsAtUtc), !m.NotRenewing && m.Status == CorporateMembershipStatuses.Active,
+            m.DuesSubscriptionId != null, m.NotRenewing && !string.IsNullOrWhiteSpace(m.NotRenewingReason))).ToList(), m => m.State);
     }
 
     private async Task<Result<object>> PrivateEventsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
@@ -170,17 +171,20 @@ public sealed partial class AssistantClub
         var events = await asked.OrderBy(e => e.StartAtUtc).ThenBy(e => e.Id)
             .Select(e => new
             {
-                e.Id, e.Title, e.Status, e.StartAtUtc, e.EndAtUtc, e.CompanyId, e.ContactId, e.GuestCount,
+                e.Id, e.Title, e.Status, e.StartAtUtc, e.EndAtUtc, e.CompanyId, e.ContactId, e.GuestCount, Deposit = e.DepositChargeId != null, Remark = e.Notes != null && e.Notes != "",
+                Menu = _db.ClubPrivateEventLines.Any(l => l.PrivateEventId == e.Id),
                 Company = _db.Companies.Where(c => c.Id == e.CompanyId).Select(c => c.Name).FirstOrDefault(),
                 Contact = _db.Contacts.Where(c => c.Id == e.ContactId).Select(c => c.Name).FirstOrDefault(),
                 Named = _db.ClubPrivateEventGuests.Count(g => g.PrivateEventId == e.Id),
                 Arrived = _db.ClubPrivateEventGuests.Count(g => g.PrivateEventId == e.Id && g.CheckedInAtUtc != null),
             }).ToListAsync(ct);
-        var spaces = (await _db.ClubReservations.Where(b => b.OrganizationId == organizationId && asked.Any(e => e.Id == b.PrivateEventId))
-            .Select(b => new { b.PrivateEventId, b.ResourceName }).ToListAsync(ct)).ToLookup(b => b.PrivateEventId!.Value, b => b.ResourceName);
+        var spaces = (await _db.ClubReservations.Where(b => b.OrganizationId == organizationId && b.Status != ReservationStatuses.Cancelled && asked.Any(e => e.Id == b.PrivateEventId))
+            .Select(b => new { b.PrivateEventId, b.ResourceName, Holds = _db.ClubResources.Where(s => s.Id == b.ResourceId).Select(s => s.Capacity).FirstOrDefault() }).Distinct().ToListAsync(ct))
+            .ToLookup(b => b.PrivateEventId!.Value);
         return Page(question, events.Select(e => new ClubPrivateEventLook(
             e.Id, e.Title, e.Status, e.StartAtUtc, e.EndAtUtc, e.Company ?? e.Contact, e.CompanyId, e.ContactId, e.GuestCount,
-            spaces[e.Id].Distinct().Order(StringComparer.Ordinal).ToList(), e.Named, e.Arrived)).ToList(), e => e.State) with { From = from, To = to };
+            spaces[e.Id].Select(s => s.ResourceName).Order(StringComparer.Ordinal).ToList(), e.Named, e.Arrived,
+            spaces[e.Id].Any() ? spaces[e.Id].Sum(s => s.Holds) : null, e.Menu, e.Deposit, e.Remark)).ToList(), e => e.State) with { From = from, To = to };
     }
 
     // ── the club in numbers ──────────────────────────────────────────────────
@@ -198,13 +202,23 @@ public sealed partial class AssistantClub
         var states = await _db.ClubMembers.Where(m => m.OrganizationId == organizationId).GroupBy(m => m.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         // When somebody left is kept only where billing lapsed them; otherwise it is the last time their state was changed.
         var left = await _db.ClubMembers.Where(m => m.OrganizationId == organizationId && ClubRenewalService.LeftStatuses.Contains(m.Status))
-            .Select(m => m.BillingLapsedAtUtc ?? _db.AuditEvents.Where(a => a.OrganizationId == organizationId && a.EntityType == "member" && a.EntityId == m.Id && a.Action == "updated" && a.Summary.Contains("status"))
-                .Max(a => (DateTime?)a.CreatedAtUtc)).ToListAsync(ct);
+            .Select(m => new
+            {
+                Joined = m.JoinedAtUtc,
+                At = m.BillingLapsedAtUtc ?? _db.AuditEvents.Where(a => a.OrganizationId == organizationId && a.EntityType == "member" && a.EntityId == m.Id && a.Action == "updated" && a.Summary.Contains("status"))
+                    .Max(a => (DateTime?)a.CreatedAtUtc),
+            }).ToListAsync(ct);
+        var here = await _db.ClubMembers.Where(m => m.OrganizationId == organizationId && !ClubRenewalService.LeftStatuses.Contains(m.Status))
+            .Select(m => new { Joined = m.JoinedAtUtc, m.StartsOnUtc, m.StartUndetermined, Pending = m.Status == "Pending" }).ToListAsync(ct);
+        var begun = here.ToLookup(m => !m.Pending && m.Joined < now);
+        ClubMembersOn On(DateTime at) => new(RegionalSettings.TodayIn(zone, at), begun[true].Count(m => m.Joined < at) + left.Count(m => m.Joined < at && m.At >= at),
+            at < now ? left.Count(m => m.Joined < at && m.At == null) : 0);
         return new ClubCountsLook(
-            from, to ?? now,
+            from, to ?? now, On(from), On(to < now ? to.Value.AddTicks(-1) : now),
+            begun[false].GroupBy(m => m.StartUndetermined ? "not decided" : LookText.Day(m.StartsOnUtc ?? m.Joined, zone)).Select(g => new LookGroup(g.Key, g.Count())).OrderBy(g => g.Key, StringComparer.Ordinal).ToList(),
             states.Select(s => new LookGroup(LookInput.Plain(s.Key), s.Count)).OrderByDescending(g => g.Count).ThenBy(g => g.Key).ToList(),
             members.ActiveByTier.Select(t => new LookGroup(t.Name, t.Count)).ToList(),
-            periods.Select((p, i) => new ClubMonthLook(p.Start[..7], members.JoinedByPeriod[i], left.Count(l => l >= p.StartUtc && l < p.EndUtc))).ToList(),
-            left.Count(l => l == null), report.Value.Events, report.Value.Visits);
+            periods.Select((p, i) => new ClubMonthLook(p.Start[..7], members.JoinedByPeriod[i], left.Count(m => m.At >= p.StartUtc && m.At < p.EndUtc))).ToList(),
+            left.Count(m => m.At == null), report.Value.Events, report.Value.Visits);
     }
 }

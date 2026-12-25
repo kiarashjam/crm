@@ -131,6 +131,58 @@ public class AssistantSearchTests
     }
 
     [Fact]
+    public async Task AGuestOfAnEventIsFoundAsTheEvent_WithHowTheyStand_AndAMemberAsThemselves()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            foreach (var (name, member) in new[] { ("Tilda Nyffeler", (Guid?)null), ("Bruno Aebi", w.Ids["member"]) })
+                db.ClubPrivateEventGuests.Add(new ClubPrivateEventGuest { Id = Guid.NewGuid(), OrganizationId = w.Club, PrivateEventId = w.Ids["private_event"], Name = name, MemberId = member, Email = $"{Secret}@example.com", Notes = Secret, AddedAtUtc = Now });
+            db.ClubEventRegistrations.Single(r => r.Status == RegistrationStatuses.Waitlisted).Name = "Alma Moretti";
+            db.ClubEventRegistrations.Single(r => r.Status == RegistrationStatuses.Cancelled).Name = "Leo Morandi";
+        });
+        async Task<string> FirstAsync(string words)
+        {
+            var hit = (await SearchAsync(world.Vera.Client, words)).GetProperty("found")[0];
+            return $"{hit.GetProperty("kind")}, {hit.GetProperty("fit")}, {hit.GetProperty("quote")}";
+        }
+
+        (await FirstAsync("Alma Moretti")).Should().Be("event, exact, on the waiting list: Alma Moretti");
+        (await FirstAsync("Alma Moreti")).Should().Be("event, close, on the waiting list: Alma Moretti");
+        (await FirstAsync("Tilda Nyffeler")).Should().Be("private_event, exact, on the guest list: Tilda Nyffeler");
+        Counts(await SearchAsync(world.Vera.Client, "Leo Morandi", "event")).Should().BeEmpty("they are off the list");
+        Counts(await SearchAsync(world.Vera.Client, "Bruno Aebi", "event", "private_event")).Should().BeEmpty("a member is found as the member, whose record names the events");
+    }
+
+    [Fact]
+    public async Task AMemberIsFoundWithWhenTheyWereHere_WhatTheyComeForNext_AndARenewalThatIsNear()
+    {
+        await using var world = await OpenAsync();
+        async Task<string?> DetailAsync() => (await SearchAsync(world.Vera.Client, "Bruno Aebi", "member")).GetProperty("found")[0].GetProperty("detail").GetString();
+        static string On(double days) => TimeZoneInfo.ConvertTimeFromUtc(Now.AddDays(days), LookWorld.Zurich).ToString("yyyy-MM-dd HH:mm");
+
+        const string reach = "phone and e-mail stand on their page";
+        (await DetailAsync()).Should().Be($"Gold, Active, last here {On(-4)[..10]}, next: Salon Bleu {On(5)} and Summer concert {On(12)}, {reach}");
+
+        await world.App.ChangeAsync(db =>
+        {
+            db.ClubMembers.Single(m => m.Id == world.Ids["member"]).RenewsAtUtc = Workspaces.WorkspaceToday.AddDays(12);
+            db.ClubReservations.Single(b => b.Id == world.Ids["booking"]).Status = ReservationStatuses.Pending;
+            var carols = new ClubEvent { Id = Guid.NewGuid(), OrganizationId = world.Club, Name = "Carols", Status = ClubEventStatuses.Completed, StartAtUtc = Now.AddDays(-2), EndAtUtc = Now.AddDays(-2).AddHours(1), CreatedAtUtc = Now, UpdatedAtUtc = Now };
+            db.ClubEvents.Add(carols);
+            db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = world.Club, EventId = carols.Id, MemberId = world.Ids["member"], Name = "Bruno Aebi", Status = RegistrationStatuses.CheckedIn, RegisteredAtUtc = Now });
+        });
+        (await DetailAsync()).Should().Be($"Gold, Active, last here for event: Carols, {On(-2)[..10]}, next: Salon Bleu {On(5)} (not confirmed) and Summer concert {On(12)}, renews: {Workspaces.WorkspaceToday.AddDays(12):yyyy-MM-dd}, in 12 days, {reach}");
+
+        // Said once, of the one who fits best.
+        await world.App.ChangeAsync(db => db.ClubMembers.Add(new ClubMember
+        {
+            Id = Guid.NewGuid(), OrganizationId = world.Club, OwnerUserId = world.Anna.Id, FirstName = "Bruna", LastName = "Aebi", Email = "", Tier = "Gold", Status = "Active", JoinedAtUtc = Now.AddYears(-1), RenewsAtUtc = Now.AddDays(200),
+        }));
+        async Task<List<string>> BothAsync(string words) => (await SearchAsync(world.Vera.Client, words, "member")).GetProperty("found").EnumerateArray().Select(h => $"{h.GetProperty("title")}: {h.GetProperty("detail")}").ToList();
+        (await BothAsync("Bruna Aebi")).Should().HaveCount(2).And.HaveElementAt(0, "Bruna Aebi: Gold, Active, never checked in, neither a phone number nor an e-mail is entered").And.OnlyContain(h => h.StartsWith("Bruna") || !h.Contains("page"));
+    }
+
+    [Fact]
     public async Task WhatWasJustSavedIsFoundByItsNewName()
     {
         await using var world = await OpenAsync();
@@ -147,6 +199,9 @@ public class AssistantSearchTests
             ("applicant", "Nightingale", (db, id, word) => db.ClubApplications.Single(a => a.Id == id).LastName = word),
             ("event", "Polonaise", (db, id, word) => db.ClubEvents.Single(e => e.Id == id).Name = word),
             ("private_event", "Obelisk", (db, id, word) => db.ClubPrivateEvents.Single(e => e.Id == id).Title = word),
+            // A guest is found as the event, also one who was put on the list a moment ago.
+            ("event", "Quillfeather", (db, id, word) => db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = db.ClubEvents.Single(e => e.Id == id).OrganizationId, EventId = id, Name = word, Status = RegistrationStatuses.Reserved, RegisteredAtUtc = Now })),
+            ("private_event", "Jabberwock", (db, id, word) => db.ClubPrivateEventGuests.Add(new ClubPrivateEventGuest { Id = Guid.NewGuid(), OrganizationId = db.ClubPrivateEvents.Single(e => e.Id == id).OrganizationId, PrivateEventId = id, Name = word, AddedAtUtc = Now })),
             ("booking", "Vermicelli", (db, id, word) => db.ClubReservations.Single(b => b.Id == id).MemberName = word),
             ("space", "Marzipan", (db, id, word) => db.ClubResources.Single(s => s.Id == id).Name = word),
             // And the words that hang on a record: a tag, one of the workspace's own fields.

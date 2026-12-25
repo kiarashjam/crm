@@ -86,7 +86,8 @@ public sealed class SearchFreshness : SaveChangesInterceptor, IDbTransactionInte
     private static readonly HashSet<Type> Searched =
     [
         typeof(Company), typeof(Contact), typeof(Lead), typeof(Deal), typeof(Activity), typeof(TaskItem), typeof(Contract), typeof(Tag), typeof(RecordTag), typeof(CustomFieldDefinition), typeof(CustomFieldEntry),
-        typeof(ClubMember), typeof(ClubApplication), typeof(ClubEvent), typeof(ClubPrivateEvent), typeof(ClubReservation), typeof(ClubResource), typeof(OrganizationMember), typeof(SalesTeam),
+        typeof(ClubMember), typeof(ClubApplication), typeof(ClubEvent), typeof(ClubEventRegistration), typeof(ClubPrivateEvent), typeof(ClubPrivateEventGuest), typeof(ClubReservation), typeof(ClubResource),
+        typeof(OrganizationMember), typeof(SalesTeam),
     ];
 
     private readonly SearchMemory _memory;

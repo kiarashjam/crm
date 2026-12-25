@@ -206,10 +206,46 @@ public sealed partial class AssistantClub : IAssistantClub
         if (question.Member is Guid member && await _club.MemberRefAsync(organizationId, member, ct) == null) return DomainErrors.Club.MemberNotFound;
         var bookings = (await _reservations.ReservationsAsync(organizationId, new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to }, ct))
             .Where(b => (state == null || b.Status == state) && spaces?.Contains(b.ResourceId) != false)
-            .OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id)
-            .Select(ClubBookingLook.Of).ToList();
-        var page = Page(question, bookings, b => b.State);
-        return new ClubBookingPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.FrontDesk, ct)) { Groups = page.Groups, From = from, To = to };
+            .OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id).ToList();
+        var hired = bookings.Select(b => b.PrivateEventId).OfType<Guid>().Distinct().ToList();
+        // A space held for a private event is held for as many as it takes, whoever comes.
+        var expected = await _db.ClubPrivateEvents.Where(e => hired.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.GuestCount, ct);
+        var page = Page(question, bookings.Select(b => ClubBookingLook.Of(b) with { People = b.PrivateEventId is Guid e && expected.TryGetValue(e, out var people) ? people : b.PartySize }).ToList(), b => b.State);
+        var days = question.Member == null && to is DateTime end && end - from < TimeSpan.FromDays(MostDays + 1)
+            ? await DaysAsync(organizationId, bookings, from, end, withEvents: question.Space == null && state == null, zone, ct) : null;
+        return new ClubBookingPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.FrontDesk, ct), days) { Groups = page.Groups, From = from, To = to };
+    }
+
+    /// <summary>The longest time that is added up by day.</summary>
+    private const int MostDays = 31;
+
+    private const string Tables = "Dining"; // of the kinds of spaces (ResourceKinds)
+
+    private async Task<IReadOnlyList<ClubDayLook>> DaysAsync(
+        Guid organizationId, IReadOnlyList<ReservationDto> bookings, DateTime from, DateTime to, bool withEvents, TimeZoneInfo zone, CancellationToken ct)
+    {
+        var kinds = (await _reservations.ResourcesAsync(organizationId, ct)).ToDictionary(s => s.Id, s => s.Kind);
+        var come = bookings.Where(b => b.PrivateEventId == null && b.Status is not (ReservationStatuses.Cancelled or ReservationStatuses.NoShow)).ToLookup(b => RegionalSettings.TodayIn(zone, b.StartAtUtc));
+        List<ClubDayEventLook> events = [];
+        if (withEvents)
+        {
+            events.AddRange((await _events.ListAsync(organizationId, ct))
+                .Where(e => e.StartAtUtc >= from && e.StartAtUtc < to && e.Status is ClubEventStatuses.Published or ClubEventStatuses.Completed)
+                .Select(e => new ClubDayEventLook(e.Name, e.StartAtUtc, e.EndAtUtc, e.RegisteredCount, e.WaitlistCount, false, LookInput.Plain(e.Status))));
+            events.AddRange((await _db.ClubPrivateEvents.Where(e => e.OrganizationId == organizationId && e.StartAtUtc >= from && e.StartAtUtc < to && e.Status != PrivateEventStatuses.Cancelled).ToListAsync(ct))
+                .Select(e => new ClubDayEventLook(e.Title, e.StartAtUtc, e.EndAtUtc, e.GuestCount, 0, true, LookInput.Plain(e.Status))));
+        }
+        var on = events.OrderBy(e => e.Starts).ToLookup(e => RegionalSettings.TodayIn(zone, e.Starts));
+        return come.Select(d => d.Key).Union(on.Select(d => d.Key)).Order().Select(day =>
+        {
+            var tables = come[day].Where(b => kinds.GetValueOrDefault(b.ResourceId) == Tables).Select(b => (Hour: TimeZoneInfo.ConvertTimeFromUtc(LookText.Utc(b.StartAtUtc), zone).Hour, b.PartySize, b.Status)).ToList();
+            return new ClubDayLook(day,
+                tables.Where(t => t.Hour < 11).Sum(t => t.PartySize), tables.Where(t => t.Hour is >= 11 and < 16).Sum(t => t.PartySize), tables.Where(t => t.Hour >= 16).Sum(t => t.PartySize),
+                tables.Where(t => t.Status == ReservationStatuses.Pending).Sum(t => t.PartySize),
+                come[day].Where(b => kinds.GetValueOrDefault(b.ResourceId) != Tables).GroupBy(b => kinds.GetValueOrDefault(b.ResourceId) ?? "Other")
+                    .Select(g => new LookGroup(g.Key, g.Sum(b => b.PartySize))).OrderBy(g => g.Key, StringComparer.Ordinal).ToList(),
+                on[day].ToList());
+        }).ToList();
     }
 
     /// <summary>The spaces meant by an id or a name, or else by a part of a name, as the search reads it; null when none was asked for.</summary>

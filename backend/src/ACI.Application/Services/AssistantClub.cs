@@ -10,8 +10,9 @@ namespace ACI.Application.Services;
 /// </summary>
 /// <remarks>
 /// Never in an answer: what somebody was charged, paid or owes, what staff noted, why a member is at risk,
-/// and how to reach anybody. What a seat or a space costs is on the club's price list and is here: whoever
-/// books has to hear it first. Where a list leads to work, it says whether this person may do it.
+/// and how to reach anybody. Where silence would be taken for "none", as with a guest's e-mail, a company's fee
+/// or a private event's menu, it is said that the app has one. What a seat or a space costs is on the club's
+/// price list and is here: whoever books has to hear it first. Where a list leads to work, it says whether this person may do it.
 /// </remarks>
 public interface IAssistantClub
 {
@@ -80,9 +81,11 @@ public sealed record ClubEventPeople(
 /// <param name="Id">Their place on the guest list; none for somebody who was only invited.</param>
 /// <param name="MemberId">None for a guest.</param>
 /// <param name="WaitingPlace">1 is the next to get a seat.</param>
-public sealed record ClubGuestLook(Guid? Id, string Name, Guid? MemberId, string State, string? BroughtBy, DateTime? Since, int? WaitingPlace)
+/// <param name="Reachable">For a guest: whether the event's page says how to write to them. The app tells nobody of a seat without that.</param>
+public sealed record ClubGuestLook(Guid? Id, string Name, Guid? MemberId, string State, string? BroughtBy, DateTime? Since, int? WaitingPlace, bool? Reachable = null)
 {
-    public static ClubGuestLook Of(EventRegistrationDto r) => new(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.RsvpAtUtc, r.WaitlistPosition);
+    public static ClubGuestLook Of(EventRegistrationDto r) => new(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.RsvpAtUtc, r.WaitlistPosition,
+        r.MemberId == null ? !string.IsNullOrWhiteSpace(r.Email) : null);
 }
 
 /// <param name="Shared">Several bookings at a time, until it is full; otherwise one at a time.</param>
@@ -111,6 +114,7 @@ public sealed record ClubFreePage(int Total, int Page, IReadOnlyList<ClubFreeLoo
 public sealed record ClubNotFree(Guid SpaceId, string Space, string Why);
 
 /// <param name="Name">The member's or the guest's name; for a private event, what it is.</param>
+/// <param name="People">For a private event how many are expected at it, in all its spaces together.</param>
 public sealed record ClubBookingLook(
     Guid Id, Guid SpaceId, string Space, Guid? MemberId, string Name, Guid? PrivateEventId, int People, DateTime Starts, DateTime Ends,
     string State, string? MadeBy, DateTime Made, Guid Version)
@@ -121,7 +125,18 @@ public sealed record ClubBookingLook(
 }
 
 /// <param name="MayChange">Whether this person makes and changes bookings.</param>
-public sealed record ClubBookingPage(int Total, int Page, IReadOnlyList<ClubBookingLook> Items, bool MayChange) : LookPage<ClubBookingLook>(Total, Page, Items);
+/// <param name="Days">Each day with a booking or an event, when at most a month was asked for.</param>
+public sealed record ClubBookingPage(int Total, int Page, IReadOnlyList<ClubBookingLook> Items, bool MayChange, IReadOnlyList<ClubDayLook>? Days) : LookPage<ClubBookingLook>(Total, Page, Items);
+
+/// <summary>How many people come on a day, for the kitchen. Bookings that were called off or not kept are left out.</summary>
+/// <param name="Morning">People at the club's tables (the spaces for dining) from before 11:00; <paramref name="Lunch"/> from then on, <paramref name="Dinner"/> from 16:00.</param>
+/// <param name="NotConfirmed">How many of these sit at a table that nobody has confirmed yet.</param>
+/// <param name="Elsewhere">People in the other spaces, by their kind.</param>
+/// <param name="Events">What the club or somebody who hires it has on that day. Its guests are in none of the numbers.</param>
+public sealed record ClubDayLook(DateOnly Day, int Morning, int Lunch, int Dinner, int NotConfirmed, IReadOnlyList<LookGroup> Elsewhere, IReadOnlyList<ClubDayEventLook> Events);
+
+/// <param name="People">The seats taken; for a private event, how many are expected.</param>
+public sealed record ClubDayEventLook(string Name, DateTime Starts, DateTime Ends, int People, int Waiting, bool Private, string State);
 
 /// <summary>A visit that was just written down, or taken back.</summary>
 public sealed record ClubCheckInLook(Guid Id, Guid MemberId, string Name, string Venue, DateTime When, int Guests, int Points)
@@ -137,7 +152,7 @@ public sealed record ClubRenewalLook(
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
 /// <param name="LastVisit">None for somebody who never came.</param>
 /// <param name="CameSince">The last event or booking they came to on a later day, which is not a visit: "event: Concert, 2026-12-19".</param>
-/// <param name="Renews">The day, or "no, it ends on …" when it was marked as not renewing.</param>
+/// <param name="Renews">The day, or "no, it ends on …" when it was marked as not renewing; within 30 days with how soon: "2027-01-12, in 18 days".</param>
 public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, string? CameSince, string Renews);
 
 /// <param name="LastVisit">None for somebody who never came.</param>
@@ -169,25 +184,37 @@ public sealed record ClubVisitPage(
 public sealed record ClubCircleMemberLook(Guid MemberId, string Name, string Tier, DateTime? LastVisit, string? CameSince);
 
 /// <param name="Ends">The day it ends, and renews when <paramref name="Renews"/>.</param>
+/// <param name="FeeEntered">Whether a fee is entered for it. How much stays in the app, on the company's page.</param>
+/// <param name="WhyWritten">Whether that page says why it does not renew.</param>
 public sealed record ClubCompanyMembershipLook(
     Guid Id, Guid CompanyId, string Company, string Name, string State, int Seats, int SeatsTaken, IReadOnlyList<ClubSeatLook> Members,
-    DateOnly Since, DateOnly Ends, bool Renews);
+    DateOnly Since, DateOnly Ends, bool Renews, bool FeeEntered, bool WhyWritten);
 
 public sealed record ClubSeatLook(Guid MemberId, string Name);
 
 /// <param name="For">The company or the person who hires the club.</param>
 /// <param name="People">How many are expected; <paramref name="Named"/> are on the guest list, <paramref name="Arrived"/> have been let in.</param>
+/// <param name="Holds">How many people its spaces hold together; none while it has no space.</param>
+/// <param name="MenuEntered">Whether anything stands under menu and services; what, and for how much, stays in the app.</param>
+/// <param name="DepositAsked">Whether a deposit was put on the client's account.</param>
+/// <param name="RemarkWritten">Whether staff wrote a remark about it.</param>
 public sealed record ClubPrivateEventLook(
     Guid Id, string Title, string State, DateTime Starts, DateTime Ends, string? For, Guid? CompanyId, Guid? ContactId, int People,
-    IReadOnlyList<string> Spaces, int Named, int Arrived);
+    IReadOnlyList<string> Spaces, int Named, int Arrived, int? Holds, bool MenuEntered, bool DepositAsked, bool RemarkWritten);
 
+/// <param name="Start">How many were members when the period began, <paramref name="End"/> when it ended, or now.</param>
+/// <param name="BeginLater">Those whose membership has not begun, by the day it does.</param>
 /// <param name="Members">Everybody now, by state.</param>
 /// <param name="ActiveByTier">Of the active ones now, how many are in each tier.</param>
 /// <param name="LeftUnknownWhen">Members who left at a time nobody recorded: in no month.</param>
 /// <param name="Events">How full the events of the period were, as the club's report says it.</param>
 public sealed record ClubCountsLook(
-    DateTime From, DateTime To, IReadOnlyList<LookGroup> Members, IReadOnlyList<LookGroup> ActiveByTier, IReadOnlyList<ClubMonthLook> Months,
-    int LeftUnknownWhen, ClubEventRatesDto Events, ClubVisitFiguresDto Visits);
+    DateTime From, DateTime To, ClubMembersOn Start, ClubMembersOn End, IReadOnlyList<LookGroup> BeginLater, IReadOnlyList<LookGroup> Members, IReadOnlyList<LookGroup> ActiveByTier,
+    IReadOnlyList<ClubMonthLook> Months, int LeftUnknownWhen, ClubEventRatesDto Events, ClubVisitFiguresDto Visits);
+
+/// <param name="Members">Who had joined and not left, a paused membership too. Which were paused on a day that is over nobody recorded.</param>
+/// <param name="PerhapsMore">Members who left at a time nobody recorded: they may still have been one.</param>
+public sealed record ClubMembersOn(DateOnly Day, int Members, int PerhapsMore);
 
 /// <param name="Left">Those who are no longer members now, in the month that became so.</param>
 public sealed record ClubMonthLook(string Month, int Joined, int Left);
