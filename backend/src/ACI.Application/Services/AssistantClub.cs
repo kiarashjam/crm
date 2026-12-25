@@ -67,9 +67,11 @@ public sealed record LookGroup(string Key, int Count);
 
 /// <param name="Seats">Null when there is no limit.</param>
 /// <param name="Taken">Reserved, checked in, and seats held without a name.</param>
+/// <param name="LocationHolds">Only of one event: how many people the space it is in holds, whatever its seats say; none when no space of the club has that name.</param>
 public sealed record ClubEventLook(
     Guid Id, string Name, string State, DateTime Starts, DateTime Ends, string? Location, string OpenTo,
-    int? Seats, int Taken, int? SeatsLeft, int Waiting, decimal MemberPrice, decimal GuestPrice, string Currency);
+    int? Seats, int Taken, int? SeatsLeft, int Waiting, decimal MemberPrice, decimal GuestPrice, string Currency,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? LocationHolds = null);
 
 /// <param name="Expected">How many are likely to come, from each member's own past: an estimate, only until the event is over.</param>
 /// <param name="WithoutName">Of the seats taken, those held for nobody by name: they are not among <paramref name="Items"/>.</param>
@@ -80,11 +82,12 @@ public sealed record ClubEventPeople(
 
 /// <param name="Id">Their place on the guest list; none for somebody who was only invited.</param>
 /// <param name="MemberId">None for a guest.</param>
+/// <param name="BroughtById">The member who brings a guest.</param>
 /// <param name="WaitingPlace">1 is the next to get a seat.</param>
 /// <param name="Reachable">For a guest: whether the event's page says how to write to them. The app tells nobody of a seat without that.</param>
-public sealed record ClubGuestLook(Guid? Id, string Name, Guid? MemberId, string State, string? BroughtBy, DateTime? Since, int? WaitingPlace, bool? Reachable = null)
+public sealed record ClubGuestLook(Guid? Id, string Name, Guid? MemberId, string State, string? BroughtBy, Guid? BroughtById, DateTime? Since, int? WaitingPlace, bool? Reachable = null)
 {
-    public static ClubGuestLook Of(EventRegistrationDto r) => new(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.RsvpAtUtc, r.WaitlistPosition,
+    public static ClubGuestLook Of(EventRegistrationDto r) => new(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.HostMemberId, r.RsvpAtUtc, r.WaitlistPosition,
         r.MemberId == null ? !string.IsNullOrWhiteSpace(r.Email) : null);
 }
 
@@ -151,7 +154,7 @@ public sealed record ClubRenewalLook(
 
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
 /// <param name="LastVisit">None for somebody who never came.</param>
-/// <param name="CameSince">The last event or booking they came to on a later day, which is not a visit: "event: Concert, 2026-12-19".</param>
+/// <param name="CameSince">The events and bookings they came to on later days, which are no visits: "3 times, last: Concert (event), 2026-12-19".</param>
 /// <param name="Renews">The day, or "no, it ends on …" when it was marked as not renewing; within 30 days with how soon: "2027-01-12, in 18 days".</param>
 public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, string? CameSince, string Renews);
 
@@ -176,7 +179,7 @@ public sealed record ClubApplicationPage(int Total, int Page, IReadOnlyList<Club
 /// <param name="Guests">How many people they brought.</param>
 public sealed record ClubVisitLook(Guid MemberId, string Name, string Tier, string Venue, DateTime When, int Guests);
 
-/// <param name="CameSince">Only for one member, and as in <see cref="ClubAtRiskLook"/>: the last visit need not be when they were last here.</param>
+/// <param name="CameSince">Only for one member, and as in <see cref="ClubAtRiskLook"/>, or that there was none: the last visit need not be when they were last here.</param>
 public sealed record ClubVisitPage(
     int Total, int Page, IReadOnlyList<ClubVisitLook> Items, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CameSince) : LookPage<ClubVisitLook>(Total, Page, Items);
 

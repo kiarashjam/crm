@@ -169,13 +169,15 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
     /// </summary>
     /// <param name="tell">What else there is to say about a group, from its rows.</param>
     /// <param name="worth">Its sum in each currency, the main one first: then the biggest groups come first, and not those with the most in them.</param>
+    /// <param name="inOrder">The place of a group that has one of its own, such as a stage: then they come in that order.</param>
     private static (IReadOnlyList<AssistantWorkGroup> Groups, int? More) Grouped<T>(
-        Asked asked, IEnumerable<T> rows, Func<T, (Guid? Id, string Key)> by, bool months = false, Func<AssistantWorkGroup, List<T>, AssistantWorkGroup>? tell = null, Func<List<T>, decimal[]>? worth = null)
+        Asked asked, IEnumerable<T> rows, Func<T, (Guid? Id, string Key)> by, bool months = false, Func<AssistantWorkGroup, List<T>, AssistantWorkGroup>? tell = null, Func<List<T>, decimal[]>? worth = null, Func<Guid?, string, int>? inOrder = null)
     {
         var groups = rows.GroupBy(r => (by(r).Id, Key: MatchKeys.Fold(by(r).Key)))
             .Select(g => (Group: new AssistantWorkGroup(
                 g.GroupBy(r => by(r).Key).OrderByDescending(s => s.Count()).ThenBy(s => s.Key, StringComparer.Ordinal).First().Key, g.Count(), Id: g.Key.Id), Rows: g.ToList()))
-            .OrderByDescending(g => worth?.Invoke(g.Rows) ?? [], Comparer<decimal[]>.Create((a, b) => a.Zip(b, decimal.Compare).FirstOrDefault(c => c != 0)))
+            .OrderBy(g => inOrder?.Invoke(g.Group.Id, g.Group.Key) ?? 0)
+            .ThenByDescending(g => worth?.Invoke(g.Rows) ?? [], Comparer<decimal[]>.Create((a, b) => a.Zip(b, decimal.Compare).FirstOrDefault(c => c != 0)))
             .ThenByDescending(g => months ? 0 : g.Group.Count).ThenBy(g => g.Group.Key, StringComparer.Ordinal)
             .ToList();
         var before = asked.ListsRows ? 0 : (asked.Page - 1) * MaxGroups;

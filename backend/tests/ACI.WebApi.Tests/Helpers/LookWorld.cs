@@ -81,7 +81,7 @@ public static class LookWorld
         })));
         var (library, salon) = (await SpaceAsync(owner, "Library", 8, deposit: 25), await SpaceAsync(owner, "Salon", 80));
         await AnswerAsync(await BookAsync(owner, library, Day(1, 10), Day(1, 12), 2, anna));
-        var gala = await IdAsync(owner.PostAsync("/api/events", Body(new { name = "Gala", startAtUtc = Day(5, 18), endAtUtc = Day(5, 21), capacity = 1, memberPrice = 40, status = "Published" })));
+        var gala = await IdAsync(owner.PostAsync("/api/events", Body(new { name = "Gala", location = "In the Salon", startAtUtc = Day(5, 18), endAtUtc = Day(5, 21), capacity = 1, memberPrice = 40, status = "Published" })));
         await AnswerAsync(await owner.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = anna })));
         await AnswerAsync(await owner.PostAsync($"/api/events/{gala}/attendees", Body(new { memberName = "Tom", email = mail, ticketTier = "Guest", hostMemberId = anna })));
         await AnswerAsync(await owner.PostAsync("/api/applications", Body(new
@@ -136,7 +136,7 @@ public static class LookWorld
         return
         [
             (look + "club", new { what = "events" }, page + groups + period + Each("items.", eventFields)),
-            (look + "club", new { what = "event", id = gala }, page + " about expected withoutName invited" + groups + Each("event.", eventFields) + Each("items.", "id name memberId state broughtBy since waitingPlace reachable")),
+            (look + "club", new { what = "event", id = gala }, page + " about expected withoutName invited" + groups + Each("event.", eventFields + " locationHolds") + Each("items.", "id name memberId state broughtBy broughtById since waitingPlace reachable")),
             (look + "club", new { what = "spaces" }, page + Each("items.", "id name kind holds shared takesBookings deposit noShowFee currency about")),
             (look + "club", new { what = "free", people = 20, day = Named(1) }, page + " people minutes" + period + Each("items.", "spaceId space kind from to holds deposit currency") + Each("notFree.", "spaceId space why")),
             (look + "club", new { what = "free", space = "library", day = Named(1) }, page + Each("items.before.", "name people from to state") + Each("items.after.", "name people from to state") + " items.taken items.seatsLeft"),
@@ -148,6 +148,7 @@ public static class LookWorld
             (look + "club", new { what = "anniversaries" }, page + period + Each("items.", "memberId name tier on years")),
             (look + "club", new { what = "applications" }, page + " toDecide mayDecide" + groups + Each("items.", "id name tier state submitted decided waitingDays proposer seconder referredBy leadId contactId memberId fromOutside")),
             (look + "club", new { what = "visits" }, page + groups + period + Each("items.", "memberId name tier venue when guests")),
+            (look + "club", new { what = "visits", member = anna }, "cameSince"),
             (look + "club", new { what = "circles" }, page + Each("items.", "name family members newThisMonth engaged eventsHeld")),
             (look + "club", new { what = "circles", circle = "Wine" }, page + Each("items.", "memberId name tier lastVisit cameSince")),
             (look + "club", new { what = "company_memberships" }, page + groups + Each("items.", "id companyId company name state seats seatsTaken members since ends renews feeEntered whyWritten") + Each("items.members.", "memberId name")),

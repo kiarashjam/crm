@@ -210,7 +210,7 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     /// <summary>status, source, owner, month, step, loss_reason, town or tag.</summary>
     public string? GroupBy { get; init; }
 
-    /// <summary>newest, oldest, waiting_longest, score, name or last_contact.</summary>
+    /// <summary>newest, oldest, waiting_longest, score, name, last_contact or closest_to_contract, which <see cref="QuietSince"/> has by itself.</summary>
     public string? Sort { get; init; }
 }
 
@@ -218,14 +218,15 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
 /// <param name="TownIs">"their company's", when it is not their own.</param>
 /// <param name="Phone">Of a place, its contact person's.</param>
 /// <param name="Step">Where it is on the tracker; of a lost one, where it was lost.</param>
-/// <param name="NextStep">What the tracker says to do next.</param>
+/// <param name="NextStep">What to do next, by the tracker, the contract and the talks.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
 /// <param name="LastContact">When the team last spoke or wrote to them, and how, in words. This tells whether they were contacted, and not the status, which somebody can leave as it was.</param>
 /// <param name="AloneSince">In the order of the last contact: the day of it, or else the day they came.</param>
 /// <param name="DoNotContact">They have asked not to be contacted, whatever there is to do next.</param>
+/// <param name="Contract">How our contract with them stands, and since when, in words; null when there is none.</param>
 public sealed record AssistantLeadRow(
     Guid Id, string Name, string? Company, string? Town, string? TownIs, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
-    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact);
+    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact, string? Contract);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantCompanyQuery : AssistantWorkQuery
@@ -271,7 +272,7 @@ public sealed record AssistantToDoQuery : AssistantWorkQuery
     /// <summary>Only tasks whose day has passed, or with false only the others.</summary>
     public bool? Late { get; init; }
 
-    /// <summary>Of tasks: open, todo, in_progress, completed, cancelled or all.</summary>
+    /// <summary>Of tasks: open, todo, in_progress, completed, cancelled or all. Of contracts: open or declined.</summary>
     public string? Status { get; init; }
 
     /// <summary>Of tasks: none, low, medium or high.</summary>
@@ -328,13 +329,14 @@ public sealed record AssistantMeetingRequestRow(
 
 /// <param name="Person">Who signs it for the other side.</param>
 /// <param name="Phone">Of the person, from their lead or the contact of the deal.</param>
-/// <param name="WaitsFor">"them" to sign, or "us" to countersign.</param>
+/// <param name="WaitsFor">"them" to sign, or "us" to countersign; null of one that was declined, like <paramref name="Since"/>.</param>
 /// <param name="Since">The day it was sent, or the day they signed.</param>
 /// <param name="Opened">The day they first opened it.</param>
 /// <param name="LastContact">With the person, as of an <see cref="AssistantTaskRow"/>, and the same for the last entry.</param>
 /// <param name="Amount">Of the deal it is for; what the contract itself asks for is not told.</param>
+/// <param name="ReasonWritten">Why they declined it is written on the contract, and stays there.</param>
 public sealed record AssistantContractRow(
-    Guid Id, string Title, string Person, string? Phone, string WaitsFor, DateOnly Since, int WaitingDays, DateOnly? Sent, DateOnly? Opened, string? SentBy,
+    Guid Id, string Title, string Person, string? Phone, string? WaitsFor, DateOnly? Since, int? WaitingDays, DateOnly? DeclinedOn, bool ReasonWritten, DateOnly? Sent, DateOnly? Opened, string? SentBy,
     string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId);
 
 /// <summary>Somebody to whom a sequence writes.</summary>

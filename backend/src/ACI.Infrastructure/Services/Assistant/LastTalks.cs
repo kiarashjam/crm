@@ -11,21 +11,27 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// What the team last had to do with somebody, as far as it was put down: whether a person was contacted is told by this, and
 /// not by a status that somebody picked. What they wrote themselves, and the last note about them, stand beside it.
 /// </summary>
-/// <param name="At">When the team last spoke to them, met them, wrote to them or tried to; null when nothing of it was put down.</param>
+/// <param name="At">When the team last spoke to them, met them, wrote to them or tried to, or sent them a contract; null when nothing of it was put down.</param>
 /// <param name="What">What that was, what came of it, and who put it down.</param>
-/// <param name="They">When they last wrote, or called and nobody took it.</param>
+/// <param name="They">When they last wrote or signed, or called and nobody took it.</param>
 /// <param name="Note">The last note about them, and whose.</param>
 /// <param name="Written">The last entry of any kind that has words in it (<see cref="LastTalks.WordsAsync"/>).</param>
 internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At, string How)? They = null, (DateTime At, string By)? Note = null, (DateTime At, Guid Entry)? Written = null)
 {
     public static readonly LastTalk None = new((DateTime?)null);
 
+    /// <summary>When somebody last had them on the line or met them, and not only wrote to them or tried to reach them.</summary>
+    public DateTime? Spoke { get; init; }
+
+    /// <summary>Whether somebody phoned and did not reach them.</summary>
+    public bool Tried { get; init; }
+
     /// <summary>The same for two records that are one person to the team.</summary>
     public LastTalk And(LastTalk? other)
     {
         if (other == null) return this;
         var last = At == null || other.At > At ? other : this;
-        return new(last.At, last.What, Later(They, other.They), Later(Note, other.Note), Later(Written, other.Written));
+        return new(last.At, last.What, Later(They, other.They), Later(Note, other.Note), Later(Written, other.Written)) { Spoke = other.Spoke > Spoke ? other.Spoke : Spoke ?? other.Spoke, Tried = Tried || other.Tried };
     }
 
     private static (DateTime At, T)? Later<T>((DateTime At, T)? one, (DateTime At, T)? another) => one == null || another?.At > one.Value.At ? another : one;
@@ -40,7 +46,7 @@ internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At,
 /// <summary>Reads the <see cref="LastTalk"/> of records. Each that was asked for is in the answer.</summary>
 /// <remarks>
 /// It counts what the team did: a call, also one that nobody took, a meeting that took place, an e-mail that a colleague wrote,
-/// and the days of the tracker. A lead, the contact it became and their deal are one person to the team, so a call on the one
+/// a contract that went out, and the days of the tracker. A lead, the contact it became and their deal are one person to the team, so a call on the one
 /// is not missing on the other. An entry on somebody else's private deal is left out.
 /// </remarks>
 internal static class LastTalks
@@ -109,7 +115,7 @@ internal static class LastTalks
         return talk =>
         {
             if (talk?.Written is not { } written || !entries.TryGetValue(written.Entry, out var entry)) return (null, null);
-            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What, entry.Who)}: {LookText.Clip(entry.Text, FirstWords)}";
+            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What == "email" ? "e-mail" : entry.What, entry.Who)}: {LookText.Clip(entry.Text, FirstWords)}";
             return entry.FromOutside ? (null, new(said)) : (said, null);
         };
     }
@@ -157,32 +163,46 @@ internal static class LastTalks
             var talk = Of(e.Type, e.Direction, e.Outcome, e.OccurredAtUtc, e.Who) with { Written = e.HasWords ? (e.OccurredAtUtc, e.Id) : null };
             return new[] { e.LeadId, e.ContactId, e.DealId }.OfType<Guid>().Distinct().Select(id => (Id: id, e.Type, At: e.OccurredAtUtc, Talk: talk));
         }).ToLookup(e => e.Id);
+        // A contract is as hidden as the private deal it belongs to.
+        var deals = db.Deals.VisibleTo(db, userId, organizationId);
+        var contracts = (await These(db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId && (c.SentAtUtc != null || c.ClientSignedAtUtc != null) && (c.DealId == null || deals.Any(d => d.Id == c.DealId))),
+                records, c => (c.LeadId != null && records.Contains(c.LeadId.Value)) || (c.DealId != null && records.Contains(c.DealId.Value)))
+            .Select(c => new { c.LeadId, c.DealId, c.SentAtUtc, c.ClientSignedAtUtc, Who = db.Users.Where(u => u.Id == (c.SentByUserId ?? c.CreatedByUserId)).Select(u => u.Name).FirstOrDefault() }).ToListAsync(ct))
+            .SelectMany(c => new[] { c.LeadId, c.DealId }.OfType<Guid>().Select(id => (Id: id,
+                Talk: new LastTalk(c.SentAtUtc, LookText.Join(", ", "contract sent", c.Who), c.ClientSignedAtUtc is DateTime signed ? (signed, "signed our contract") : null)))).ToLookup(c => c.Id, c => c.Talk);
         var leads = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && records.Contains(l.Id) && (l.LastContactedAt != null || l.PipelineState != null))
             .Select(l => new { l.Id, l.LastContactedAt, l.PipelineState }).ToDictionaryAsync(l => l.Id, ct);
         var today = RegionalSettings.TodayIn(zone, DateTime.UtcNow);
         return records.Distinct().ToDictionary(id => id, id =>
         {
-            var last = on[id].Aggregate(LastTalk.None, (talk, e) => talk.And(e.Talk));
+            var last = on[id].Select(e => e.Talk).Concat(contracts[id]).Aggregate(LastTalk.None, (one, another) => one.And(another));
             if (!leads.TryGetValue(id, out var lead)) return last;
-            if (LeadTracker.LastContact(lead.PipelineState, today) is { } said) last = last.And(new(RegionalSettings.StartOfDayUtc(said.Day, zone), $"{said.How} (from the tracker)"));
+            LastTalk ByTracker(DateOnly day, string how) => new(RegionalSettings.StartOfDayUtc(day, zone), $"{how} (from the tracker)");
+            if (LeadTracker.LastContact(lead.PipelineState, today) is { } said) { var talk = ByTracker(said.Day, said.How); last = last.And(talk with { Spoke = said.Reached ? talk.At : null, Tried = !said.Reached }); }
+            // Where CadenceE has the contract itself, its day is the right one: that of the tracker can be typed.
+            if (!contracts[id].Any() && LeadTracker.Contract(lead.PipelineState)?.Sent is DateOnly sent && sent <= today) last = last.And(ByTracker(sent, "contract sent"));
             // The app moves this day with every entry of the team, also with a meeting nobody came to. Such an entry says itself what it was.
-            return lead.LastContactedAt is DateTime noted && !on[id].Any(e => e.Type != "note" && (e.At - noted).Duration() <= ActivityFacts.ClockSkew) ? last.And(new(noted, "how is not known")) : last;
+            return lead.LastContactedAt is DateTime noted && !on[id].Any(e => e.Type != "note" && (e.At - noted).Duration() <= ActivityFacts.ClockSkew) ? last.And(new(noted, "how is not known") { Spoke = noted }) : last;
         });
     }
 
     /// <summary>What one entry says; nothing, for a meeting that did not take place.</summary>
-    private static LastTalk Of(string type, string? direction, string? outcome, DateTime at, string who) => type switch
+    private static LastTalk Of(string type, string? direction, string? outcome, DateTime at, string who)
     {
-        "note" => new(null, Note: (at, who)),
-        _ when !ActivityFacts.IsOurResponse(type, direction, outcome) => new(null, They: (at, type == "call" ? "called" : "wrote")),
-        _ when CameToNothing.Contains(outcome) => LastTalk.None,
-        _ => new(at, LookText.Join(", ", type == "email" ? "e-mail" : type, outcome switch
+        var (missed, writes) = (outcome switch
         {
             "no_answer" => "nobody answered",
             "left_voicemail" or "left_message" => "left a message",
             "busy" => "the line was busy",
             "wrong_number" => "the number was wrong",
             _ => null,
-        }, who)),
-    };
+        }, type == "email");
+        return type switch
+        {
+            "note" => new(null, Note: (at, who)),
+            _ when !ActivityFacts.IsOurResponse(type, direction, outcome) => new(null, They: (at, type == "call" ? "called" : "wrote")),
+            _ when CameToNothing.Contains(outcome) => LastTalk.None,
+            _ => new(at, LookText.Join(", ", writes ? "e-mail" : type, missed, who)) { Spoke = writes || missed != null ? null : at, Tried = !writes && missed != null },
+        };
+    }
 }

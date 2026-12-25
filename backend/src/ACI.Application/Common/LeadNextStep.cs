@@ -22,7 +22,8 @@ public static class LeadNextStep
     /// <summary>The next step, or null when nothing is owed: the lead became a customer, or is lost and the reason is recorded.</summary>
     /// <param name="lastContact">The workspace's day of the last contact.</param>
     /// <param name="today">The workspace's day.</param>
-    public static Step? For(string? pipelineState, bool isConverted, DateOnly? lastContact, DateOnly today)
+    /// <param name="from">The first phase to look at. The ones before are known to be done, whether anybody filled them in or not.</param>
+    public static Step? For(string? pipelineState, bool isConverted, DateOnly? lastContact, DateOnly today, int from = 1)
     {
         if (isConverted) return null;
         var p = LeadStatusDerivation.ParsePipeline(pipelineState);
@@ -38,7 +39,7 @@ public static class LeadNextStep
                 : null;
         }
 
-        switch (Array.IndexOf(LeadPhases.Completion(pipelineState), false) + 1)
+        switch (Array.IndexOf(LeadPhases.Completion(pipelineState), false, from - 1) + 1)
         {
             case 0:
                 return new(5, "convert", "Convert this lead into a deal. The deposit is paid.", "Outreach, meeting, contract, signature, and deposit are all complete.", 90);

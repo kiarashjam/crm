@@ -76,9 +76,14 @@ public sealed class AssistantSearch : IAssistantSearch
                 && ((t.LeadId != null && leads.Contains(t.LeadId.Value)) || (t.ContactId != null && contacts.Contains(t.ContactId.Value)) || (t.DealId != null && deals.Contains(t.DealId.Value))))
             .Select(t => new { t.Title, t.DueDateUtc, t.LeadId, t.ContactId, t.DealId }).ToListAsync(ct))
             .SelectMany(t => new[] { t.LeadId, t.ContactId, t.DealId }.OfType<Guid>().Select(on => (On: on, t.Title, Due: t.DueDateUtc!.Value))).OrderBy(t => t.Due).ToLookup(t => t.On);
+        // Whoever promises an answer to a request that nobody can answer here is refused only at the end.
+        var meetings = Of(LookKinds.Meeting);
+        var there = meetings.Count == 0 || await AssistantWorkReads.AnswersRequestsAsync(_db, organizationId, ct) ? []
+            : await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == organizationId && m.Status == MeetingBookingStatuses.Requested && meetings.Contains(m.Id)).Select(m => m.Id).ToListAsync(ct);
         string? Detail(SearchHit h)
         {
             var id = Guid.Parse(h.Id);
+            if (there.Contains(id)) return LookText.Join(", ", h.Detail, "can only be answered on the website");
             return !talks.TryGetValue(h.Kind, out var last) ? h.Detail : LookText.Join(", ",
                 [h.Detail, .. late[id].Take(2).Select(t => $"task \"{LookText.Clip(t.Title, FirstWords)}\" late since {LookText.Day(t.Due, zone)}"), $"last contact: {last[id].In(zone)}"]);
         }
@@ -131,11 +136,12 @@ public sealed class AssistantSearch : IAssistantSearch
         var contacts = await _db.Contacts.AsNoTracking().Where(c => c.OrganizationId == org)
             .Select(c => new { c.Id, c.Name, c.Email, c.Phone, c.JobTitle, c.CompanyId, c.ConvertedFromLeadId, About = c.Description!.Length > Long ? c.Description.Substring(0, Long) : c.Description, c.IsArchived, c.CreatedAtUtc }).ToListAsync(ct);
         var leads = await _db.Leads.AsNoTracking().Where(l => l.OrganizationId == org)
-            .Select(l => new { l.Id, l.Name, l.Email, l.Phone, l.CompanyId, l.JobTitle, l.City, l.Source, l.Status, l.ContactPersonName, l.ContactPersonEmail, l.ContactPersonPhone, l.Description, l.CreatedAtUtc }).ToListAsync(ct);
+            .Select(l => new { l.Id, l.Name, l.Email, l.Phone, l.CompanyId, l.JobTitle, l.City, l.Source, l.Status, With = l.AssignedToUser!.Name, l.ContactPersonName, l.ContactPersonEmail, l.ContactPersonPhone, l.Description, l.CreatedAtUtc }).ToListAsync(ct);
         var deals = await _db.Deals.AsNoTracking().Where(d => d.OrganizationId == org)
             .Select(d => new { d.Id, d.Name, d.CompanyId, d.ContactId, d.Amount, d.Currency, d.Description, Stage = d.DealStage != null ? d.DealStage.Name : d.Stage, d.IsWon, d.IsPrivate, d.CreatedAtUtc }).ToListAsync(ct);
         var currency = await _db.Organizations.AsNoTracking().Where(o => o.Id == org).Select(o => o.Currency).FirstOrDefaultAsync(ct);
         var companyNames = companies.ToDictionary(c => c.Id, c => c.Name);
+        var towns = companies.Where(c => !string.IsNullOrWhiteSpace(c.Location)).ToDictionary(c => c.Id, c => c.Location!);
         var contactNames = contacts.ToDictionary(c => c.Id, c => c.Name);
         var leadNames = sales ? leads.ToDictionary(l => l.Id, l => l.Name) : [];
         var dealNames = sales ? deals.ToDictionary(d => d.Id, d => d.Name) : [];
@@ -155,16 +161,17 @@ public sealed class AssistantSearch : IAssistantSearch
                 [new("name", c.Name, 1), new("website", c.Domain, 0.9), new("place", c.Location, 0.75), new("industry", c.Industry, 0.75), new("about", c.Description, 0.6), .. Own(c.Id)]);
         foreach (var c in contacts.Where(c => !c.IsArchived))
         {
-            var company = NameOf(companyNames, c.CompanyId);
-            Add(LookKinds.Contact, c.Id, c.Name, Say(c.JobTitle, company), c.CreatedAtUtc,
-                [new("name", c.Name, 1), new("company", company, 0.9), new("email", c.Email, 0.9), new("job", c.JobTitle, 0.75), new("about", c.About, 0.6), .. Own(c.Id)], [c.Phone], sameAs: c.ConvertedFromLeadId);
+            var (company, town) = (NameOf(companyNames, c.CompanyId), NameOf(towns, c.CompanyId));
+            Add(LookKinds.Contact, c.Id, c.Name, Say(c.JobTitle, company, town), c.CreatedAtUtc,
+                [new("name", c.Name, 1), new("company", company, 0.9), new("email", c.Email, 0.9), new("job", c.JobTitle, 0.75), new("city", town, 0.5), new("about", c.About, 0.6), .. Own(c.Id)], [c.Phone], sameAs: c.ConvertedFromLeadId);
         }
         foreach (var l in leads)
         {
-            var company = NameOf(companyNames, l.CompanyId);
-            Add(LookKinds.Lead, l.Id, l.Name, Say(company, l.City, l.Status), l.CreatedAtUtc,
+            var (company, town) = (NameOf(companyNames, l.CompanyId), NameOf(towns, l.CompanyId));
+            // Few leads have a town of their own. The others are where their company is.
+            Add(LookKinds.Lead, l.Id, l.Name, Say(company, string.IsNullOrWhiteSpace(l.City) ? town : l.City, l.Status, l.With == null ? "nobody has taken it" : $"with {l.With}"), l.CreatedAtUtc,
                 [new("name", l.Name, 1), new("company", company, 0.9), new("contact person", l.ContactPersonName, 0.9), new("email", l.Email, 0.9), new("email", l.ContactPersonEmail, 0.9), new("job", l.JobTitle, 0.75),
-                    new("city", l.City, 0.75), new("source", l.Source, 0.5), new("message", l.Description, 0.6), .. Own(l.Id)], [l.Phone, l.ContactPersonPhone]);
+                    new("city", l.City, 0.75), new("city", string.IsNullOrWhiteSpace(l.City) ? town : null, 0.5), new("source", l.Source, 0.5), new("message", l.Description, 0.6), .. Own(l.Id)], [l.Phone, l.ContactPersonPhone]);
         }
         foreach (var d in deals)
         {
@@ -180,20 +187,26 @@ public sealed class AssistantSearch : IAssistantSearch
         {
             var (lead, contact, deal) = (NameOf(leadNames, a.LeadId), NameOf(contactNames, a.ContactId ?? (a.DealId is Guid of ? dealContacts.GetValueOrDefault(of) : null)), NameOf(dealNames, a.DealId));
             var by = AssistantTimeline.IsReply(a.Type, a.Direction) || booked.Contains(a.Id) ? "from them" : ActivityFacts.HasDirection(a.Type) && a.Direction == null ? $"entered by {a.Who}, direction not known" : $"by {a.Who}";
-            Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal, by, a.Type == "email" ? LookText.Clip(a.Body, FirstWords) : null), a.OccurredAtUtc,
+            Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal, a.Type == "meeting" ? $"at {LookText.Time(a.OccurredAtUtc, zone)}" : null, by, a.Type == "email" ? LookText.Clip(a.Body, FirstWords) : null), a.OccurredAtUtc,
                 [new("subject", a.Subject, 0.75), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9), new("text", a.Body, 0.6), new("with", a.Participants, 0.75), new("outcome", LookText.Words(a.Outcome), 0.6)], deal: a.DealId);
         }
         foreach (var t in await _db.TaskItems.AsNoTracking().Where(t => t.OrganizationId == org)
-            .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.DueDateUtc }).ToListAsync(ct))
+            .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.Status, t.DueDateUtc, To = t.Assignee!.Name }).ToListAsync(ct))
         {
             var (lead, contact, deal) = (NameOf(leadNames, t.LeadId), NameOf(contactNames, t.ContactId), NameOf(dealNames, t.DealId));
-            Add(LookKinds.Task, t.Id, t.Title, Say(lead, contact, deal, t.Completed ? "done" : t.DueDateUtc == null ? "without a day" : null), t.DueDateUtc,
+            Add(LookKinds.Task, t.Id, t.Title, Say([lead, contact, deal, .. t.Completed ? ["done"] : t.Status == TaskStatus.Cancelled ? ["cancelled"] : new[] { t.DueDateUtc == null ? "without a day" : null, $"given to {t.To ?? "nobody"}" }]), t.DueDateUtc,
                 [new("title", t.Title, 0.85), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9)], deal: t.DealId);
         }
         foreach (var c in await _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == org)
-            .Select(c => new { c.Id, c.Title, c.CounterpartyName, c.CounterpartyEmail, c.Status, c.DealId, c.CreatedAtUtc }).ToListAsync(ct))
-            Add(LookKinds.Contract, c.Id, c.Title, Say(c.CounterpartyName, LookText.Words(c.Status)), c.CreatedAtUtc,
+            .Select(c => new { c.Id, c.Title, c.CounterpartyName, c.CounterpartyEmail, c.DealId, Days = new ContractDays(null, c.Status, c.CreatedAtUtc, c.SentAtUtc, null, c.ClientSignedAtUtc, c.CounterSignedAtUtc, c.UpdatedAtUtc) }).ToListAsync(ct))
+        {
+            var days = c.Days;
+            // The day it went out stands in brackets, where it does not say that the contract waits.
+            var stands = days.Status == ContractStatuses.Draft ? "draft"
+                : $"{LookText.Words(days.Status)!.ToLowerInvariant()} on {LookText.Day(days.Since, zone)}{(days.Status != ContractStatuses.Sent && days.SentAtUtc is DateTime sent ? $" (sent on {LookText.Day(sent, zone)})" : null)}";
+            Add(LookKinds.Contract, c.Id, c.Title, Say(c.CounterpartyName, stands), days.CreatedAtUtc,
                 [new("title", c.Title, 0.85), new("with", c.CounterpartyName, 0.9), new("email", c.CounterpartyEmail, 0.9)], deal: c.DealId);
+        }
 
         foreach (var m in await _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == org && m.ErasedAtUtc == null)
             .Select(m => new { m.Id, m.FirstName, m.LastName, m.Email, m.Phone, m.Tier, m.Status, m.JoinedAtUtc }).ToListAsync(ct))

@@ -144,14 +144,21 @@ public sealed partial class AssistantClub : IAssistantClub
             .Select(ClubGuestLook.Of)
             .Concat(invited.Values
                 .Where(i => i.State is InvitationStates.Declined or InvitationStates.NoAnswer or InvitationStates.Cancelled)
-                .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, i.InvitedAtUtc, null)))
+                .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, null, i.InvitedAtUtc, null)))
             .Where(p => state == null || p.State == state)
             .OrderBy(p => Array.IndexOf(GuestStates, p.State)).ThenBy(p => p.WaitingPlace)
             .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id ?? p.MemberId).ToList();
         var over = ev.EndAtUtc <= DateTime.UtcNow || ev.Status is ClubEventStatuses.Cancelled or ClubEventStatuses.Completed;
         var expected = over ? null : (await _invitations.ExpectedAttendanceAsync(organizationId, id, ct)).GetValueOrDefault();
         var page = Page(question, people, p => p.State);
-        return new ClubEventPeople(page.Total, page.Page, page.Items, ToLook(ev), Start(ev.Description, 600), expected?.Expected, ev.UnnamedSeats, invited.Count) { Groups = page.Groups };
+        return new ClubEventPeople(page.Total, page.Page, page.Items, ToLook(ev) with { LocationHolds = await PlaceHoldsAsync(_db, organizationId, ev.Location, ct) }, Start(ev.Description, 600), expected?.Expected, ev.UnnamedSeats, invited.Count) { Groups = page.Groups };
+    }
+
+    /// <summary>How many people the space holds that an event is in; null when that is none of the club's, or not clear.</summary>
+    internal static async Task<int?> PlaceHoldsAsync(AppDbContext db, Guid organizationId, string? place, CancellationToken ct)
+    {
+        var spaces = (await db.ClubResources.AsNoTracking().Where(s => s.OrganizationId == organizationId).Select(s => new { s.Name, s.Capacity }).ToListAsync(ct)).Where(s => LookText.SamePlace(place, s.Name)).ToList();
+        return spaces.Count == 1 ? spaces[0].Capacity : null;
     }
 
     private static ClubEventLook ToLook(ClubEventDto e) => new(

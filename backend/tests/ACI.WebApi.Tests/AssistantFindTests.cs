@@ -4,6 +4,7 @@ using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.FindWorld;
+using TaskStatus = ACI.Domain.Enums.TaskStatus;
 
 namespace ACI.WebApi.Tests;
 
@@ -61,9 +62,9 @@ public class AssistantFindTests
         lead.GetProperty("strangers").GetProperty("message").GetString().Should().Be("Is there a berth for our boat?", "they typed it, so it must not pass for the team's words");
         lead.GetProperty("facts").GetProperty("tracker").EnumerateArray().Select(t => t.GetString())
             .Should().Equal("Outreach: Contacted (2026-11-02), Meeting scheduled (2026-11-09)", "Meeting: They came");
-        (Fact(lead, "step"), Fact(lead, "nextStep")).Should().Be(("Meeting", "Record whether they are still interested after the meeting."));
+        (Fact(lead, "step"), Fact(lead, "nextStep")).Should().Be(("Meeting", "Ask them to sign the contract."), "it is out already, whatever nobody put on the tracker");
         Fact(lead, "owner").Should().Be("Anna Meier");
-        Fact(lead, "contract").Should().Be("Sent");
+        Fact(lead, "contract").Should().Be($"has had our contract since {Day(Now.AddDays(-8))} (8 days) and has not signed");
         Fact(lead, "emailSequence").Should().Be($"Welcome, step 2 of 3, next on {Day(Now.AddDays(3))}");
         Fact(lead, "tags").Should().Contain("Sailor");
         Fact(lead, "ownFields").Should().Contain("Sailing, Wine");
@@ -108,7 +109,7 @@ public class AssistantFindTests
                 .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
             found["Käthi Keller"].Should().EndWith($", last contact: {last}");
             found["Company membership"].Should().EndWith($", last contact: {last}");
-            found["Zara Dupont"].Should().Be("Contacted, last contact: no call, meeting or e-mail written down", "that is what the status alone hides");
+            found["Zara Dupont"].Should().Be("Contacted, nobody has taken it, last contact: no call, meeting or e-mail written down", "that is what the status alone hides");
         }
     }
 
@@ -122,6 +123,73 @@ public class AssistantFindTests
 
         found["Company membership"].Should().StartWith("Garage Perret SA, Käthi Keller, CHF 12,500, Talks, last contact: ");
         found["Käthi Keller"].Should().Contain($", task \"Send the offer\" late since {Day(Now.AddDays(-2))}, last contact: ").And.NotContain(Private);
+    }
+
+    [Fact]
+    public async Task AHitSaysWhoseItIs_WhereTheyAre_AtWhatHour_AndHowTheContractStands()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            // One has a town of her own, the other is where his company is, and of the third nobody knows it.
+            db.Leads.AddRange(
+                LeadOf(w, "Zara Hirt", l => (l.City, l.CompanyId, l.AssignedToUserId) = ("Lausanne", w.Ids["company"], w.Ben.Id)),
+                LeadOf(w, "Yann Hirt", l => l.CompanyId = w.Ids["company"]),
+                LeadOf(w, "Xenia Hirt"));
+            db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Walter Hirt", Email = "walter@example.com", CompanyId = w.Ids["company"], CreatedAtUtc = Now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Type = "meeting", Subject = "Hirt visits", ContactId = w.Ids["contact"], OccurredAtUtc = LookWorld.Day(3, 13.5), CreatedAtUtc = Now });
+            TaskItem TaskOf(string title, Guid? to, TaskStatus status = TaskStatus.Todo) => new() { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Title = title, AssigneeId = to, Status = status, Completed = status == TaskStatus.Completed, CreatedAtUtc = Now };
+            db.TaskItems.AddRange(TaskOf("Hirt one", w.Ben.Id), TaskOf("Hirt two", null), TaskOf("Hirt three", w.Ben.Id, TaskStatus.Completed), TaskOf("Hirt four", w.Ben.Id, TaskStatus.Cancelled));
+            Contract ContractOf(string title, string status, Action<Contract>? more = null)
+            {
+                var contract = new Contract { Id = Guid.NewGuid(), OrganizationId = w.Club, Title = title, CounterpartyName = "Zara Hirt", CounterpartyEmail = "zara@example.com", Status = status, Body = Secret, CreatedByUserId = w.Anna.Id, CreatedAtUtc = Now.AddDays(-9), SentAtUtc = status == ContractStatuses.Draft ? null : Now.AddDays(-8), UpdatedAtUtc = Now.AddDays(-2) };
+                more?.Invoke(contract);
+                return contract;
+            }
+            db.Contracts.AddRange(ContractOf("Hirt draft", ContractStatuses.Draft), ContractOf("Hirt sent", ContractStatuses.Sent), ContractOf("Hirt declined", ContractStatuses.Declined), ContractOf("Hirt signed", ContractStatuses.SignedByClient, c => c.ClientSignedAtUtc = Now.AddDays(-4)));
+        });
+
+        async Task<Dictionary<string, string?>> LinesAsync(params string[] kinds) => (await AskAsync(world.Anna.Client, "search", new { words = new[] { "Hirt" }, kinds })).GetProperty("found")
+            .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
+
+        const string never = "last contact: no call, meeting or e-mail written down";
+        (await LinesAsync("lead", "contact")).Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            ["Zara Hirt"] = $"Garage Perret SA, Lausanne, New, with Ben Favre, {never}", ["Yann Hirt"] = $"Garage Perret SA, Vevey, New, nobody has taken it, {never}",
+            ["Xenia Hirt"] = $"New, nobody has taken it, {never}", ["Walter Hirt"] = $"Garage Perret SA, Vevey, {never}",
+        });
+        (await LinesAsync("meeting", "task", "contract")).Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            ["Hirt visits"] = "Käthi Keller, at 13:30, by Anna Meier", ["Hirt one"] = "without a day, given to Ben Favre", ["Hirt two"] = "without a day, given to nobody", ["Hirt three"] = "done", ["Hirt four"] = "cancelled",
+            ["Hirt draft"] = "Zara Hirt, draft", ["Hirt sent"] = $"Zara Hirt, sent on {Day(Now.AddDays(-8))}", ["Hirt declined"] = $"Zara Hirt, declined on {Day(Now.AddDays(-2))} (sent on {Day(Now.AddDays(-8))})",
+            ["Hirt signed"] = $"Zara Hirt, signed by client on {Day(Now.AddDays(-4))} (sent on {Day(Now.AddDays(-8))})",
+        });
+        // What a line says of the town finds them too.
+        Named(await AskAsync(world.Anna.Client, "search", new { words = new[] { "Hirt Vevey" }, kinds = new[] { "lead", "contact" } }), "found").Select(f => f.Kind).Should().BeEquivalentTo(["lead", "contact"]);
+    }
+
+    /// <summary>An answer was promised, and only the refusal at the end said that nobody can give one here.</summary>
+    [Fact]
+    public async Task ARequestForAMeetingSaysWhenNobodyCanAnswerItHere()
+    {
+        await using var world = await OpenAsync();
+        async Task<(string? Line, string? Who)> SaidAsync() => (
+            (await AskAsync(world.Anna.Client, "search", new { words = new[] { "harbour" }, kinds = new[] { "meeting" } })).GetProperty("found")[0].GetProperty("detail").GetString(),
+            Fact(await world.RecordAsync(world.Anna.Client, "meeting"), "whoCanAnswer"));
+
+        var (line, who) = await SaidAsync();
+        line.Should().EndWith(", from them, can only be answered on the website");
+        who.Should().StartWith("nobody in CadenceE").And.EndWith("an administrator of the website can");
+
+        await world.App.ChangeAsync(db => db.OnboardingSettings.Add(new OnboardingSettings { Id = Guid.NewGuid(), OrganizationId = world.Club, WebhookUrl = "https://club.example/hook", WebhookSecret = Secret, UpdatedAtUtc = Now }));
+        (line, who) = await SaidAsync();
+        (line!.EndsWith(", from them"), who).Should().Be((true, null));
+    }
+
+    private static Lead LeadOf(FindWorld world, string name, Action<Lead>? more = null)
+    {
+        var lead = new Lead { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = "New", CreatedAtUtc = Now };
+        more?.Invoke(lead);
+        return lead;
     }
 
     [Fact]
@@ -357,6 +425,25 @@ public class AssistantFindTests
         (Fact(wedding, "guests"), Fact(wedding, "named"), Fact(wedding, "rooms")).Should().Be(("60", """["Tilda Nyffeler"]""", """["Salon Bleu, holds 24"]"""));
         Fact(wedding, "careful").Should().Be("60 guests are expected, and the rooms hold 24");
         (Fact(wedding, "menuEntered"), Fact(wedding, "depositAskedFor"), Fact(wedding, "remarkWritten")).Should().Be(("True", "False", "True"));
+        // Its room is held for as many as it takes: those are places, and not the people who come.
+        var room = wedding.GetProperty("related").EnumerateArray().Single(r => r.GetProperty("kind").GetString() == "booking");
+        room.GetProperty("detail").GetString().Should().Contain("room for 6").And.NotContain("people");
+        Fact(await RecordAsync(world.Vera.Client, "booking", room.GetProperty("id").GetGuid()), "people").Should().Be("60");
+        Fact(await world.RecordAsync(world.Vera.Client, "booking"), "people").Should().Be("6");
+    }
+
+    [Theory]
+    [InlineData("In the salon bleu", "24")]
+    [InlineData("Salon", "24")]
+    [InlineData("Terrace", null)]
+    [InlineData("", null)]
+    public async Task AnEventSaysHowManyItsRoomHolds_WhereThatIsOneOfTheClubs(string place, string? holds)
+    {
+        await using var world = await OpenAsync((w, db) => db.ClubEvents.Single(e => e.Id == w.Ids["event"]).Location = place);
+
+        var concert = await world.RecordAsync(world.Vera.Client, "event");
+
+        (Fact(concert, "seats"), Fact(concert, "placeHolds")).Should().Be(("40", holds));
     }
 
     [Fact]
@@ -387,7 +474,7 @@ public class AssistantFindTests
     }
 
     [Fact]
-    public async Task AMemberWhoCameToAnEventOrABookingHasItBesideTheLastVisit_TheLastOneOnly()
+    public async Task AMemberWhoCameToAnEventOrABookingHasItBesideTheLastVisit_AndHowOften()
     {
         await using var world = await OpenAsync((w, db) =>
         {
@@ -402,14 +489,43 @@ public class AssistantFindTests
 
         var facts = await FactsAsync();
         facts.GetProperty("lastVisit").GetDateTime().Should().BeCloseTo(Now.AddDays(-4), TimeSpan.FromSeconds(1));
-        facts.GetProperty("cameSince").GetString().Should().Be($"event: Carols by the fire, {Workspaces.WorkspaceToday.AddDays(-3):yyyy-MM-dd}");
+        facts.GetProperty("cameSince").GetString().Should().Be($"once: Carols by the fire (event), {Workspaces.WorkspaceToday.AddDays(-3):yyyy-MM-dd}", "the regatta was before the last visit");
 
         await world.App.ChangeAsync(db => db.ClubReservations.Add(new ClubReservation
         {
             Id = Guid.NewGuid(), OrganizationId = world.Club, MemberId = world.Ids["member"], MemberName = "Bruno Aebi", ResourceId = Guid.NewGuid(), ResourceName = "Salon Bleu", PartySize = 6,
             StartAtUtc = Now.AddDays(-1), EndAtUtc = Now.AddDays(-1).AddHours(2), Status = ReservationStatuses.Completed, CreatedAtUtc = Now, UpdatedAtUtc = Now,
         }));
-        (await FactsAsync()).GetProperty("cameSince").GetString().Should().Be($"booking: Salon Bleu, {Workspaces.WorkspaceToday.AddDays(-1):yyyy-MM-dd}");
+        (await FactsAsync()).GetProperty("cameSince").GetString().Should().Be($"2 times, last: Salon Bleu (booking), {Workspaces.WorkspaceToday.AddDays(-1):yyyy-MM-dd}");
+    }
+
+    [Fact]
+    public async Task TheHistoryOfAMemberHasTheirBookingsAndEvents_WithWhatBecameOfEach_AndTheOpenTasksThatNameThem()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            foreach (var (what, days, people, status) in new[] { ("Wine cellar", -20, 14, ReservationStatuses.Completed), ("Padel court", -9, 4, ReservationStatuses.Cancelled), ("Sauna", -7, 1, ReservationStatuses.NoShow), ("Terrace", -6, 2, ReservationStatuses.Confirmed) })
+                db.ClubReservations.Add(new ClubReservation
+                {
+                    Id = Guid.NewGuid(), OrganizationId = w.Club, MemberId = w.Ids["member"], MemberName = "Bruno Aebi", ResourceId = Guid.NewGuid(), ResourceName = what, PartySize = people,
+                    StartAtUtc = Now.AddDays(days), EndAtUtc = Now.AddDays(days).AddHours(2), Status = status, Notes = Secret, CreatedAtUtc = Now, UpdatedAtUtc = Now,
+                });
+            foreach (var (name, days, status, held) in new[] { ("Regatta", -12, RegistrationStatuses.CheckedIn, ClubEventStatuses.Completed), ("Advent market", -11, RegistrationStatuses.NoShow, ClubEventStatuses.Completed), ("Night walk", -10, RegistrationStatuses.Cancelled, ClubEventStatuses.Published), ("Called off", -8, RegistrationStatuses.Reserved, ClubEventStatuses.Cancelled) })
+            {
+                var ev = new ClubEvent { Id = Guid.NewGuid(), OrganizationId = w.Club, Name = name, Status = held, StartAtUtc = Now.AddDays(days), EndAtUtc = Now.AddDays(days).AddHours(2), CreatedAtUtc = Now, UpdatedAtUtc = Now };
+                db.ClubEvents.Add(ev);
+                db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = w.Club, EventId = ev.Id, MemberId = w.Ids["member"], Name = "Bruno Aebi", Status = status, RegisteredAtUtc = Now.AddDays(-30) });
+            }
+            foreach (var (title, status) in new[] { ("Member at risk: Bruno Aebi", ACI.Domain.Enums.TaskStatus.Todo), ("Thank Bruno Aebi", ACI.Domain.Enums.TaskStatus.Completed), ("Call Bruno", ACI.Domain.Enums.TaskStatus.Todo) })
+                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, AssigneeId = w.Anna.Id, Title = title, Status = status, DueDateUtc = Now.AddDays(2), CreatedAtUtc = Now });
+        });
+
+        var member = await world.RecordAsync(world.Vera.Client, "member");
+
+        member.GetProperty("history").EnumerateArray().Select(h => $"{h.GetProperty("what")}: {h.GetProperty("text")}").Should().Equal(
+            "visit: Bar, with 2 guests", "booking: Terrace, 2 people, nobody marked whether they came", "booking: Sauna, 1 person, did not come", "booking: Padel court, 4 people, cancelled", "event: Night walk, cancelled",
+            "event: Advent market, did not come", "event: Regatta", "booking: Wine cellar, 14 people");
+        Related(member).Where(r => r.Item1 == "task").Should().Equal(("task", "Member at risk: Bruno Aebi"));
     }
 
     [Fact]

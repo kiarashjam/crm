@@ -101,6 +101,10 @@ public sealed class AssistantHistory : IAssistantHistory
         if (who != null) lines = lines.Where(e => e.ActorUserId == who);
         if (from != null) lines = lines.Where(e => e.CreatedAtUtc >= from);
         if (to != null) lines = lines.Where(e => e.CreatedAtUtc < to);
+        // The app makes a contact with every new lead: told of both, it reads like two people.
+        var all = lines;
+        var twice = all.Where(e => e.EntityType == LookKinds.Contact && e.Action == "created").SelectMany(e => all.Where(l => l.EntityType == LookKinds.Lead && l.Action == "created" && l.ActorUserId == e.ActorUserId
+            && l.CreatedAtUtc > e.CreatedAtUtc.AddMinutes(-1) && l.CreatedAtUtc < e.CreatedAtUtc.AddMinutes(1) && _db.Contacts.Any(c => c.Id == e.EntityId && c.ConvertedFromLeadId == l.EntityId)), (e, l) => new { e.Id, Lead = l.Id });
         // Whoever asks about a name means the record, whatever it is called by now, and one that is gone is known by its name alone.
         var wordings = await EachAsync(query, kinds, inNames: true, userId, organizationId, ct);
         if (wordings.Count > 0)
@@ -117,14 +121,24 @@ public sealed class AssistantHistory : IAssistantHistory
                 }
                 fitting.UnionWith(each.Aggregate<IEnumerable<Guid>>((all, one) => all.Intersect(one)));
             }
-            var ids = fitting.ToList();
+            var fit = fitting.ToList();
+            var ids = fit.Except(await twice.Where(t => fit.Contains(t.Id) && fit.Contains(t.Lead)).Select(t => t.Id).ToListAsync(ct)).ToList();
             lines = lines.Where(e => ids.Contains(e.Id));
         }
+        else lines = lines.Where(e => !twice.Any(t => t.Id == e.Id));
 
-        var saves = lines.GroupBy(e => new { e.EntityId, e.EntityType, e.ActorUserId, e.CreatedAtUtc.Date, e.CreatedAtUtc.Hour, e.CreatedAtUtc.Minute }).Select(g => new { g.Key, Last = g.Max(e => e.CreatedAtUtc) });
-        var shown = await saves.OrderByDescending(s => s.Last).ThenBy(s => s.Key.EntityId).ThenBy(s => s.Key.ActorUserId).Skip(skip).Take(take).ToListAsync(ct);
-        var total = await saves.CountAsync(ct);
-        if (shown.Count == 0) return new LookListDto<LookChangeDto>(total, page, []);
+        var saves = lines.GroupBy(e => new { e.EntityId, e.EntityType, e.ActorUserId, e.CreatedAtUtc.Date, e.CreatedAtUtc.Hour, e.CreatedAtUtc.Minute }).Select(g => new { g.Key, Last = g.Max(e => e.CreatedAtUtc), Saves = 1 })
+            .OrderByDescending(s => s.Last).ThenBy(s => s.Key.EntityId).ThenBy(s => s.Key.ActorUserId);
+        var (total, entries) = (await saves.CountAsync(ct), (int?)null);
+        var shown = await (query.PerPerson == true ? saves : saves.Skip(skip).Take(take)).ToListAsync(ct);
+        if (query.PerPerson == true)
+        {
+            // A lead and the contact it became are one person.
+            var contacts = await _db.Leads.Where(l => l.OrganizationId == organizationId && l.ConvertedToContactId != null).Select(l => new { l.Id, l.ConvertedToContactId }).ToDictionaryAsync(l => l.Id, l => l.ConvertedToContactId, ct);
+            var each = shown.GroupBy(s => s.Key.EntityId is { } id ? contacts.GetValueOrDefault(id) ?? id : Guid.NewGuid()).Select(p => new { p.First().Key, p.First().Last, Saves = p.Count() }).ToList();
+            (total, entries, shown) = (each.Count, total, each.Skip(skip).Take(take).ToList());
+        }
+        if (shown.Count == 0) return new LookListDto<LookChangeDto>(total, page, []) { Entries = entries };
 
         var (oldest, latest, records) = (shown.Min(s => s.Last).AddMinutes(-1), shown.Max(s => s.Last), shown.Select(s => s.Key.EntityId).Distinct().ToList());
         var rows = (await lines.Where(e => e.CreatedAtUtc > oldest && e.CreatedAtUtc <= latest && records.Contains(e.EntityId)).ToListAsync(ct))
@@ -135,8 +149,8 @@ public sealed class AssistantHistory : IAssistantHistory
             var (first, last) = (saved[0], saved[^1]);
             return new LookChangeDto(LookText.Utc(s.Last), last.ActorName, first.Action, last.EntityType, last.EntityId, last.EntityLabel, string.Join("; ", saved.Select(e => e.Summary).Distinct()),
                 // What somebody outside typed as a lead's message is on the lead, marked as theirs.
-                saved.SelectMany(e => AuditChanges.Read(e.Changes)).Where(c => c.Field != "description").Distinct().ToList());
-        }).ToList());
+                saved.SelectMany(e => AuditChanges.Read(e.Changes)).Where(c => c.Field != "description").Distinct().Select(LeadTracker.InWords).ToList()) { Entries = query.PerPerson == true ? s.Saves : null };
+        }).ToList()) { Entries = entries };
     }
 
     /// <summary>Of each wording the words that say something, with what has them.</summary>

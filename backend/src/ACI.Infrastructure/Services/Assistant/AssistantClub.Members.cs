@@ -22,7 +22,7 @@ public sealed partial class AssistantClub
         var came = await CameToo.SinceAsync(_db, organizationId, seen.ToDictionary(m => m.Key, m => m.Value.LastVisit), zone, ct);
         var renewing = await RenewingAsync(ids, ct);
         return new LookPage<ClubAtRiskLook>(page.Total, page.Page, page.Items.Where(m => seen.ContainsKey(m.MemberId)).Select(m => new ClubAtRiskLook(
-            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, came.GetValueOrDefault(m.MemberId),
+            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, came.GetValueOrDefault(m.MemberId)?.ToString(),
             RenewalMarks.Renews(seen[m.MemberId].RenewsAtUtc, renewing.Contains(m.MemberId), zone))).ToList());
     }
 
@@ -47,7 +47,7 @@ public sealed partial class AssistantClub
             _db.ClubReservations.Any(b => b.OrganizationId == organizationId && b.MemberId == m.Id && CameToo.Kept.Contains(b.Status) && b.StartAtUtc >= since && b.StartAtUtc <= now)
             || _db.ClubEventRegistrations.Any(r => r.OrganizationId == organizationId && r.MemberId == m.Id && r.Status == RegistrationStatuses.CheckedIn && _db.ClubEvents.Any(e => e.Id == r.EventId && e.StartAtUtc >= since)), ct);
         return new LookPage<ClubNotSeenLook>(total, page, items.Select(m => new ClubNotSeenLook(
-            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, came.GetValueOrDefault(m.Id),
+            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, came.GetValueOrDefault(m.Id)?.ToString(),
             RenewalMarks.Renews(m.RenewsAtUtc, renewing.Contains(m.Id), zone))).ToList())
         {
             Groups = new[] { new LookGroup("No event and no booking either", total - here), new LookGroup("Came to an event or a booking", here) }.Where(g => g.Count > 0).ToList(),
@@ -120,7 +120,7 @@ public sealed partial class AssistantClub
         var came = question.Member is not Guid member ? null : (await CameToo.SinceAsync(_db, organizationId, new Dictionary<Guid, DateTime?>
         {
             [member] = await _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.MemberId == member).MaxAsync(v => (DateTime?)v.VisitedAtUtc, ct),
-        }, zone, ct)).GetValueOrDefault(member);
+        }, zone, ct)).GetValueOrDefault(member)?.ToString() ?? "no event and no booking";
         var visits = _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.VisitedAtUtc >= from
             && (to == null || v.VisitedAtUtc < to) && (question.Member == null || v.MemberId == question.Member));
         var venues = await visits.GroupBy(v => v.Venue).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
@@ -144,7 +144,7 @@ public sealed partial class AssistantClub
         if (circle == null) return DomainErrors.AssistantLook.UnknownChoice("circle", question.Circle, all.Circles.Select(c => c.Name));
         var members = Page(question, (await _circles.DetailAsync(organizationId, null, circle.Name, ct)).Value.Members);
         var came = await CameToo.SinceAsync(_db, organizationId, members.Items.ToDictionary(m => m.Id, m => m.LastVisitAtUtc), zone, ct);
-        return new LookPage<ClubCircleMemberLook>(members.Total, members.Page, members.Items.Select(m => new ClubCircleMemberLook(m.Id, m.Name, m.Tier, m.LastVisitAtUtc, came.GetValueOrDefault(m.Id))).ToList());
+        return new LookPage<ClubCircleMemberLook>(members.Total, members.Page, members.Items.Select(m => new ClubCircleMemberLook(m.Id, m.Name, m.Tier, m.LastVisitAtUtc, came.GetValueOrDefault(m.Id)?.ToString())).ToList());
     }
 
     // ── companies and private events ─────────────────────────────────────────

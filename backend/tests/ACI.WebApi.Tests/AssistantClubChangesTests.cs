@@ -215,7 +215,7 @@ public class AssistantClubChangesTests
         var first = await AnswerAsync(await claude.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = anna })));
         var second = await AnswerAsync(await claude.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = beat })));
 
-        Fields(first).Should().Be("id name memberId state broughtBy since waitingPlace reachable");
+        Fields(first).Should().Be("id name memberId state broughtBy broughtById since waitingPlace reachable");
         (first.GetProperty("state").GetString(), second.GetProperty("state").GetString(), second.GetProperty("waitingPlace").GetInt32()).Should().Be(("Reserved", "Waitlisted", 1));
         foreach (var status in new[] { "CheckedIn", "NoShow", "Reserved", "" })
             await (await SetAsync(second, status)).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant", status);

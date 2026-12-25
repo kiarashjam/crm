@@ -33,7 +33,7 @@ public sealed partial class AssistantWorkReads
         {
             if (given != null && !having.Contains(what)) asked.Refuse(DomainErrors.AssistantDoor.Unanswerable($"\"{filter}\" is only for {string.Join(", ", having)}."));
         }
-        OnlyOf("status", query.Status, Tasks);
+        OnlyOf("status", query.Status, Tasks, ContractsOut);
         OnlyOf("priority", query.Priority, Tasks);
         OnlyOf("late", query.Late, Tasks);
         OnlyOf("calls", query.Calls, Tasks, NextSteps);
@@ -68,7 +68,7 @@ public sealed partial class AssistantWorkReads
             NextSteps => await NextStepsAsync(asked, here, scope, query.Calls, ct),
             MeetingRequests => await MeetingRequestsAsync(asked, here, scope, ct),
             Sequences => await SequencesAsync(asked, here, scope, ct),
-            _ => await ContractsOutAsync(asked, here, scope, ct),
+            _ => await ContractsOutAsync(asked, here, scope, query, ct),
         };
     }
 
@@ -202,8 +202,13 @@ public sealed partial class AssistantWorkReads
         if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
 
+        var judged = await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct);
+        var notBegun = judged.Where(l => l.Next?.Kind == ContractStand.FirstCall).ToList();
+        var talks = await LastTalks.OfLeadsAsync(_db, notBegun.Select(l => l.Id).ToList(), scope.UserId, scope.OrganizationId, here.Zone, ct);
+        foreach (var lead in notBegun) lead.Next = NextOf(lead, talks[lead.Id], here);
+
         static string Kind(LeadFacts lead) => lead.Next!.Kind.Replace('_', ' ');
-        var found = (await JudgedAsync(leads, here, ct))
+        var found = judged
             .Where(l => l.Next != null && (calls == null || CallSteps.Contains(l.Next.Kind) == calls) && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson, Kind(l), l.Next.Action)).ToList();
         // Most of them often weigh the same. Then whoever still waits for an answer goes first, and after them the most promising.
         var inOrder = found.OrderByDescending(l => l.Next!.Priority).ThenBy(l => l.Waits ? l.CreatedAtUtc : DateTime.MaxValue).ThenByDescending(l => l.Score ?? int.MinValue)
@@ -235,28 +240,36 @@ public sealed partial class AssistantWorkReads
             Owner = l.AssignedToUser != null ? l.AssignedToUser.Name : null,
         }).ToListAsync(ct);
         var found = rows.Where(b => asked.Words.AreIn(b.Name, b.Place)).ToList();
-        var website = MeetingBookingService.WebsiteOf(await _db.OnboardingSettings.AsNoTracking().FirstOrDefaultAsync(s => s.OrganizationId == scope.OrganizationId, ct));
         var list = PageOf(asked, scope, found, found.OrderBy(b => b.StartsAtUtc).ThenBy(b => b.Id), b => new AssistantMeetingRequestRow(
             b.Id, b.LeadId, b.Name, Blank(b.ContactPersonPhone) ?? Blank(b.Phone), Blank(b.ContactPersonEmail) ?? Blank(b.Email),
             DateTime.SpecifyKind(b.StartsAtUtc, DateTimeKind.Utc), b.DurationMinutes, b.MeetingType?.Replace('_', ' '), b.Place, b.StartsAtUtc < here.Now,
             here.DayOf(b.CreatedAtUtc), here.DaysSince(b.CreatedAtUtc), b.Owner));
-        return website != null || found.Count == 0 ? list : list with { AnsweredHere = false };
+        return found.Count == 0 || await AnswersRequestsAsync(_db, scope.OrganizationId, ct) ? list : list with { AnsweredHere = false };
     }
+
+    /// <summary>Whether a request for a meeting can be answered here at all: the website writes to the person, so a workspace that is not connected to one cannot.</summary>
+    internal static async Task<bool> AnswersRequestsAsync(AppDbContext db, Guid organizationId, CancellationToken ct) =>
+        MeetingBookingService.WebsiteOf(await db.OnboardingSettings.AsNoTracking().FirstOrDefaultAsync(s => s.OrganizationId == organizationId, ct)) != null;
 
     /// <summary>The contracts this person may see: one is as hidden as the private deal it belongs to.</summary>
-    private IQueryable<Contract> ContractsIn(Scope scope)
+    private IQueryable<Contract> ContractsIn(Guid userId, Guid organizationId)
     {
-        var deals = _db.Deals.VisibleTo(_db, scope.UserId, scope.OrganizationId);
-        return _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == scope.OrganizationId && (c.DealId == null || deals.Any(d => d.Id == c.DealId)));
+        var deals = _db.Deals.VisibleTo(_db, userId, organizationId);
+        return _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId && (c.DealId == null || deals.Any(d => d.Id == c.DealId)));
     }
 
-    private async Task<Result<object>> ContractsOutAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
+    private async Task<Result<object>> ContractsOutAsync(Asked asked, Place here, Scope scope, AssistantToDoQuery query, CancellationToken ct)
     {
+        const string open = "open", declined = "declined";
+        string[] listed = asked.Word("status", query.Status, open, declined) == declined ? [ContractStatuses.Declined] : [ContractStatuses.Sent, ContractStatuses.SignedByClient];
+        if (asked.Refusal is { } refusal) return refusal;
+
         var deals = _db.Deals.VisibleTo(_db, scope.UserId, scope.OrganizationId);
         // Those that are over are read as well when somebody asks about one, to say what became of it. Drafts wait for nobody.
-        var contracts = asked.Words.Any || scope.Record != null
-            ? ContractsIn(scope).Where(c => c.Status != ContractStatuses.Draft)
-            : ContractsIn(scope).Where(c => c.Status == ContractStatuses.Sent || c.Status == ContractStatuses.SignedByClient);
+        var contracts = ContractsIn(scope.UserId, scope.OrganizationId);
+        contracts = asked.Words.Any || scope.Record != null
+            ? contracts.Where(c => c.Status != ContractStatuses.Draft)
+            : contracts.Where(c => listed.Contains(c.Status));
         if (scope.Whose is Guid person) contracts = contracts.Where(c => (c.SentByUserId ?? c.CreatedByUserId) == person);
         if (scope.From is DateTime start) contracts = contracts.Where(c => c.SentAtUtc >= start);
         if (scope.Before is DateTime end) contracts = contracts.Where(c => c.SentAtUtc < end);
@@ -275,12 +288,11 @@ public sealed partial class AssistantWorkReads
             Lead = _db.Leads.Where(l => l.Id == c.LeadId).Select(l => new { l.Phone, l.ContactPersonPhone }).FirstOrDefault(),
             Contact = deals.Where(d => d.Id == c.DealId && d.Contact != null).Select(d => new { d.ContactId, d.Contact!.Phone }).FirstOrDefault(),
         }).ToListAsync(ct);
-        bool IsOut(string status) => status is ContractStatuses.Sent or ContractStatuses.SignedByClient;
-        var found = rows.Where(c => IsOut(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).ToList();
+        var found = rows.Where(c => listed.Contains(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).ToList();
         var note = asked.Words.Left(found.Count);
-        var over = rows.Where(c => !IsOut(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).OrderByDescending(c => c.Since).ToList();
-        // First those that wait for us.
-        var inOrder = found.OrderBy(c => c.Status == ContractStatuses.Sent).ThenBy(c => c.Since).ThenBy(c => c.Id);
+        var others = rows.Where(c => !listed.Contains(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).OrderByDescending(c => c.Since).ToList();
+        // First those that wait for us. Of the declined ones the last is asked for.
+        var inOrder = found.OrderBy(c => c.Status == ContractStatuses.Sent).ThenByDescending(c => c.Status == ContractStatuses.Declined ? c.Since : default).ThenBy(c => c.Since).ThenBy(c => c.Id);
         var page = PageOf(asked, inOrder);
         var people = await PeopleAsync(page.Select(c => c.LeadId), page.Select(c => c.DealId), page.Select(c => c.Contact?.ContactId), scope, here, ct);
         var words = await LastTalks.WordsAsync(_db, page.Select(c => people.Talk(c.LeadId, c.DealId, c.Contact?.ContactId)).OfType<LastTalk>(), scope.OrganizationId, here.Zone, ct);
@@ -288,15 +300,17 @@ public sealed partial class AssistantWorkReads
         {
             var talk = people.Talk(c.LeadId, c.DealId, c.Contact?.ContactId);
             var (ours, theirs) = words(talk);
+            var ended = c.Status == ContractStatuses.Declined;
             return new AssistantContractRow(
-                c.Id, c.Title, c.CounterpartyName, Blank(c.Lead?.ContactPersonPhone) ?? Blank(c.Lead?.Phone) ?? Blank(c.Contact?.Phone), c.Status == ContractStatuses.Sent ? "them" : "us", here.DayOf(c.Since), here.DaysSince(c.Since),
+                c.Id, c.Title, c.CounterpartyName, Blank(c.Lead?.ContactPersonPhone) ?? Blank(c.Lead?.Phone) ?? Blank(c.Contact?.Phone), ended ? null : c.Status == ContractStatuses.Sent ? "them" : "us",
+                ended ? null : here.DayOf(c.Since), ended ? null : here.DaysSince(c.Since), ended ? here.DayOf(c.Since) : null, ended && c.HasReason,
                 c.SentAtUtc is DateTime sent ? here.DayOf(sent) : null, c.FirstViewedAtUtc is DateTime opened ? here.DayOf(opened) : null, c.SentBy, talk?.In(here.Zone), ours, theirs, people.Stopped(c.LeadId, c.Contact?.ContactId),
                 c.For?.Amount, c.For?.Amount == null ? null : here.CurrencyOf(c.For.Currency), c.LeadId, c.DealId);
         }) with
         {
             Note = note,
-            NotListed = LookText.Join("; ", [.. over.Take(5).Select(c => $"{c.CounterpartyName}: {LookText.Words(c.Status)!.ToLowerInvariant()} on {here.DayOf(c.Since):yyyy-MM-dd}{(c.HasReason ? ", a reason is written on the contract in CadenceE" : "")}"),
-                over.Count > 5 ? $"{over.Count - 5} more" : null]),
+            NotListed = LookText.Join("; ", [.. others.Take(5).Select(c => $"{c.CounterpartyName}: {LookText.Words(c.Status)!.ToLowerInvariant()} on {here.DayOf(c.Since):yyyy-MM-dd}{(c.HasReason ? ", a reason is written on the contract in CadenceE" : "")}"),
+                others.Count > 5 ? $"{others.Count - 5} more" : null]),
         };
     }
 

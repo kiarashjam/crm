@@ -13,7 +13,7 @@ public sealed partial class AssistantWorkReads
 {
     private const string HaveContract = "has our contract, not signed", AskedForSomething = "asked for something", NotReached = "tried, not reached",
         WaitForAnswer = "waits for a first answer", NeverContacted = "never contacted", LongAgo = "longest without contact",
-        Signed = "signed already", ContractEnded = "contract declined or voided", Stopped = "asked not to be contacted", MeetsUs = "meeting planned", LaterOn = "to be contacted again later", IsATask = "a call to them is a task already";
+        Signed = "signed already", OurTurn = "signed, and waits for our signature", ContractEnded = "contract declined or voided", Stopped = "asked not to be contacted", MeetsUs = "meeting planned", LaterOn = "to be contacted again later", IsATask = "a call to them is a task already", SpokenToday = "spoken to today already";
 
     private static readonly string[] CallGroups = [HaveContract, AskedForSomething, NotReached, WaitForAnswer, NeverContacted, LongAgo];
 
@@ -37,14 +37,11 @@ public sealed partial class AssistantWorkReads
         var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId && !l.IsConverted);
         if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
-        var open = (await JudgedAsync(leads, here, ct)).Where(l => l.State == "open" && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson)).ToList();
+        var open = (await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct)).Where(l => l.State == "open" && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson)).ToList();
         var ids = open.Select(l => l.Id).ToList();
 
         var talks = await LastTalks.OfLeadsAsync(_db, ids, scope.UserId, scope.OrganizationId, here.Zone, ct);
         var stopped = await DoNotContactRules.LeadsAsync(_db, scope.OrganizationId, ids, ct);
-        // Of all leads and not only of these: a list of so many ids costs SQL Server more than the few rows that are too many.
-        var contracts = (await ContractsIn(scope).Where(c => c.LeadId != null && c.Status != ContractStatuses.Draft)
-            .Select(c => new { LeadId = c.LeadId!.Value, c.Status, c.SentAtUtc, c.FirstViewedAtUtc, c.CreatedAtUtc }).ToListAsync(ct)).ToLookup(c => c.LeadId);
         var meetings = (await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == scope.OrganizationId && m.StartsAtUtc > here.Now
                 && (m.Status == MeetingBookingStatuses.Requested || m.Status == MeetingBookingStatuses.Booked))
             .Select(m => new { m.LeadId, m.Status, m.StartsAtUtc, m.CreatedAtUtc }).ToListAsync(ct)).ToLookup(m => m.LeadId);
@@ -60,15 +57,13 @@ public sealed partial class AssistantWorkReads
             static CallReason Not(string group) => new(group, default, "");
 
             if (stopped.Contains(lead.Id)) return Not(Stopped);
-            var contract = contracts[lead.Id].MaxBy(c => c.SentAtUtc ?? c.CreatedAtUtc);
-            if (contract?.Status is ContractStatuses.SignedByClient or ContractStatuses.Countersigned || LeadPhases.Answer(lead.PipelineState, "contractSigned") == "yes" || LeadStatusVocabulary.ReachedStage(lead.Status, "Signed"))
+            if (lead.Contract?.WaitsForUs == true) return Not(OurTurn);
+            if (lead.Contract?.Status == ContractStatuses.Countersigned || LeadPhases.Answer(lead.PipelineState, "contractSigned") == "yes" || LeadStatusVocabulary.ReachedStage(lead.Status, "Signed"))
                 return Not(Signed);
-            if (contract?.Status is ContractStatuses.Declined or ContractStatuses.Voided) return Not(ContractEnded);
+            if (lead.Contract?.HasEnded == true) return Not(ContractEnded);
             if (tasks.Contains(lead.Id)) return Not(IsATask);
-            if (contract?.SentAtUtc is DateTime sent)
-                return new(HaveContract, sent, $"has had our contract since {Ago(sent)}{(contract.FirstViewedAtUtc is DateTime opened ? $", opened it on {here.DayOf(opened):yyyy-MM-dd}," : "")} and has not signed");
-            if (step is "chase_signature" or "ask_signature")
-                return new(HaveContract, talk.At ?? lead.CreatedAtUtc, "the tracker says that our contract is with them and not signed");
+            if (talk.Spoke is DateTime spoke && here.DayOf(spoke) == today && !(talk.They?.At > spoke)) return Not(SpokenToday);
+            if (lead.Contract is { } contract) return new(HaveContract, contract.Since ?? talk.At ?? lead.CreatedAtUtc, contract.In(here.Zone));
 
             var again = LeadTracker.FollowUpDay(lead.PipelineState);
             if (again > today) return Not(LaterOn);
