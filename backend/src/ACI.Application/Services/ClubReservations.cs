@@ -47,7 +47,7 @@ public interface IClubReservations
     /// </summary>
     Task<IReadOnlyList<ClubResourceDto>> AddUsualResourcesAsync(Guid? organizationId, CancellationToken ct = default);
 
-    /// <summary>Bookings, soonest first: all, one member's, or those overlapping a period.</summary>
+    /// <summary>Bookings, soonest first: all, one, one member's, or those overlapping a period.</summary>
     Task<IReadOnlyList<ReservationDto>> ReservationsAsync(Guid? organizationId, ReservationQuery query, CancellationToken ct = default);
 
     /// <summary>
@@ -85,6 +85,8 @@ public interface IClubReservations
 
 public sealed class ReservationQuery
 {
+    public Guid? Id { get; set; }
+
     public Guid? MemberId { get; set; }
 
     /// <summary>Bookings that end after this…</summary>

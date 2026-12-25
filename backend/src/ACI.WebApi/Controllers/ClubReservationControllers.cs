@@ -97,6 +97,9 @@ public class ReservationsController : ControllerBase
     private ActionResult Answer(Result<ReservationDto> booking) =>
         IsClaude ? Bookings.Answer(this, booking.Map(ClubBookingLook.Of), b => b.Version) : Bookings.Answer(this, booking, b => b.Version);
 
+    private async Task<ReservationDto?> AsItStandsAsync(Guid id, CancellationToken ct) =>
+        (await _bookings.ReservationsAsync(_user.CurrentOrganizationId, new ReservationQuery { Id = id }, ct)).SingleOrDefault();
+
     /// <summary>Bookings, soonest first: all, one member's, or those overlapping <paramref name="from"/> to <paramref name="to"/>.</summary>
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ReservationDto>>> List([FromQuery] Guid? memberId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct) =>
@@ -117,7 +120,7 @@ public class ReservationsController : ControllerBase
     [HttpPut("{id:guid}")]
     public async Task<ActionResult> Update(Guid id, [FromBody] ReservationWriteRequest request, CancellationToken ct)
     {
-        if (IsClaude && request.NotForClaude(isNew: false) is { } inTheApp) return inTheApp.ToProblemResult();
+        if (IsClaude && (request.NotForClaude(isNew: false) ?? (await AsItStandsAsync(id, ct))?.NotForClaude()) is { } inTheApp) return inTheApp.ToProblemResult();
         var (version, versionError) = Request.ExpectedVersion(request.Version);
         if (versionError != null) return versionError.ToProblemResult();
         var booking = await _bookings.UpdateAsync(_user.CurrentOrganizationId, id, request, version, ct);

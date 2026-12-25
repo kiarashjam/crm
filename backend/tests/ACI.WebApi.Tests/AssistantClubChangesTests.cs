@@ -103,10 +103,36 @@ public class AssistantClubChangesTests
 
         await (await BookAsync(claude, room, Day(-365, 10), Day(-365, 11), 2, anna)).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant");
         foreach (var gala in new[] { await EventAsync(5, "Draft"), await EventAsync(-5, "Published") })
+        {
             await (await claude.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = anna }))).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant");
+            var place = await IdAsync(world.Owner.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = anna })));
+            await (await claude.PutAsync($"/api/events/{gala}/attendees/{place}", Body(new { status = "Cancelled" }))).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant");
+        }
 
-        (await world.App.Services.Read(db => db.ClubReservations.Count() + db.ClubEventRegistrations.Count())).Should().Be(0);
+        (await world.App.Services.Read(db => db.ClubReservations.Count())).Should().Be(0);
+        (await world.App.Services.Read(db => db.ClubEventRegistrations.Select(r => r.Status).ToList())).Should().Equal("Reserved", "Reserved");
         (await BookAsync(world.Owner, room, Day(-365, 10), Day(-365, 11), 2, anna)).StatusCode.Should().Be(HttpStatusCode.OK, "the desk writes down what was");
+    }
+
+    [Theory]
+    [InlineData(-2, null, """{ "status": "Cancelled" }""", "changed in the app")] // would give the deposit back
+    [InlineData(3, "CheckedIn", """{ "status": "Confirmed" }""", "changed in the app")] // would say that nobody came
+    [InlineData(3, "Cancelled", """{ "partySize": 4 }""", "Book again instead")] // would look like a change, and hold nothing
+    public async Task ABookingThatIsOver_KeptOrCancelledStaysAsItIs(int day, string? state, string change, string why)
+    {
+        await using var world = await OpenAsync();
+        var (library, anna) = (await SpaceAsync(world.Owner, "Library", 8, deposit: 25), await MemberAsync(world.Owner, "Anna"));
+        var booking = await IdAsync(BookAsync(world.Owner, library, Day(day, 10), Day(day, 11), 2, anna));
+        if (state != null) await AnswerAsync(await world.Owner.PutAsync($"/api/reservations/{booking}", Body(new { status = state })));
+        Task<string> StandsAsync() => world.App.Services.Read(db => $"{db.ClubReservations.Single().Status} {db.ClubReservations.Single().Version} {db.ClubCharges.Sum(c => c.Amount)}");
+        var before = await StandsAsync();
+        var claude = await world.ClaudeForAsync("manager");
+
+        var refused = await claude.PutAsync($"/api/reservations/{booking}", new StringContent(change, System.Text.Encoding.UTF8, "application/json"));
+
+        refused.IsSuccessStatusCode.Should().BeFalse();
+        (await refused.Content.ReadAsStringAsync()).Should().Contain(why);
+        (await StandsAsync()).Should().Be(before);
     }
 
     // ── events ───────────────────────────────────────────────────────────────
@@ -164,6 +190,27 @@ public class AssistantClubChangesTests
         (await world.App.Services.Read(db => db.ClubMembers.Single().RenewsAtUtc)).Should().Be(ends);
         var line = await world.App.Services.Read(db => db.AuditEvents.Single(e => e.EntityId == anna && e.Action == "updated"));
         (line.EntityType, line.EntityLabel, line.Summary, line.ActorName).Should().Be(("member", "Anna Keller", "Renewal marked at risk", "membership_director@example.com (Claude)"));
+    }
+
+    [Fact]
+    public async Task WhoHasRenewedOrLeftIsNotMarked_AndWhoseMembershipEndedIs()
+    {
+        await using var world = await OpenAsync();
+        var (anna, beat, carla) = (await MemberAsync(world.Owner, "Anna", Now.AddDays(20)), await MemberAsync(world.Owner, "Beat", Now.AddDays(30)), await MemberAsync(world.Owner, "Carla", Now.AddDays(-5)));
+        var claude = await world.ClaudeForAsync("membership_director");
+        var cards = Items(await AnswerAsync(await claude.PostAsync("/api/assistant/look/club", Body(new { what = "renewals", from = Named(-10) })))).ToDictionary(c => c.GetProperty("memberId").GetGuid());
+        Task<HttpResponseMessage> MarkAsync(HttpClient person, Guid member, string stage) =>
+            person.PostAsync("/api/renewals/stage", Body(new { memberId = member, source = " Membership ", endsAtUtc = cards[member].GetProperty("endsAtUtc"), stage }));
+        cards[carla].GetProperty("stage").GetString().Should().Be("Lapsed", "it ended, and nobody renewed it");
+        await AnswerAsync(await MarkAsync(world.Owner, anna, "renewed"));
+        await world.App.ChangeAsync(db => db.ClubMembers.Single(m => m.Id == beat).Status = "Resigned");
+
+        foreach (var member in new[] { anna, beat })
+            await (await MarkAsync(claude, member, "contacted")).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant");
+        (await AnswerAsync(await MarkAsync(claude, carla, "contacted"))).GetProperty("stage").GetString().Should().Be("Contacted");
+
+        (await world.App.Services.Read(db => db.ClubRenewals.OrderBy(r => r.Stage).Select(r => $"{r.Stage} by {r.StageSetByName}").ToList())).Should().Equal("contacted by membership_director@example.com", $"renewed by {ClaudeDoor.Owner}");
+        (await world.App.Services.Read(db => db.AuditEvents.Where(e => e.Action == "updated" && e.Summary.StartsWith("Renewal")).Select(e => e.EntityLabel + ": " + e.Summary).ToList())).Should().Equal("Carla Keller: Renewal marked contacted");
     }
 
     [Fact]

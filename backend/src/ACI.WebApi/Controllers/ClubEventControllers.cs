@@ -101,6 +101,9 @@ public class EventAttendeesController : ControllerBase
     /// <summary>Claude gets a place as it looks one up: without an address, a reason or what was charged.</summary>
     private ActionResult Answer(Result<EventRegistrationDto> place) => IsClaude ? Events.Answer(this, place.Map(ClubGuestLook.Of)) : Events.Answer(this, place);
 
+    private async Task<Error?> ListNotForClaudeAsync(Guid eventId, CancellationToken ct) =>
+        await _events.GetAsync(_user.CurrentOrganizationId, eventId, ct) is { IsSuccess: true } ev ? ev.Value.NotForClaude() : null;
+
     /// <summary>Everyone on the list, in the order they joined it.</summary>
     [HttpGet]
     public async Task<ActionResult> List(Guid eventId, CancellationToken ct)
@@ -113,7 +116,7 @@ public class EventAttendeesController : ControllerBase
     [HttpPost]
     public async Task<ActionResult> Add(Guid eventId, [FromBody] RegisterForEventRequest request, CancellationToken ct)
     {
-        if (IsClaude && await _events.GetAsync(_user.CurrentOrganizationId, eventId, ct) is { IsSuccess: true } ev && ev.Value.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
+        if (IsClaude && await ListNotForClaudeAsync(eventId, ct) is { } inTheApp) return inTheApp.ToProblemResult();
         return Answer(await _events.RegisterAsync(_user.CurrentOrganizationId, eventId, request, ct));
     }
 
@@ -129,8 +132,11 @@ public class EventAttendeesController : ControllerBase
 
     /// <summary>Check in, cancel, take off the waitlist or mark a no-show: <c>{ "status": "CheckedIn" }</c>.</summary>
     [HttpPut("{attendeeId:guid}")]
-    public async Task<ActionResult> SetStatus(Guid eventId, Guid attendeeId, [FromBody] RegistrationStatusRequest request, CancellationToken ct) =>
-        IsClaude && request.NotForClaude() is { } inTheApp ? inTheApp.ToProblemResult() : Answer(await _events.SetStatusAsync(_user.CurrentOrganizationId, eventId, attendeeId, request, ct));
+    public async Task<ActionResult> SetStatus(Guid eventId, Guid attendeeId, [FromBody] RegistrationStatusRequest request, CancellationToken ct)
+    {
+        if (IsClaude && (request.NotForClaude() ?? await ListNotForClaudeAsync(eventId, ct)) is { } inTheApp) return inTheApp.ToProblemResult();
+        return Answer(await _events.SetStatusAsync(_user.CurrentOrganizationId, eventId, attendeeId, request, ct));
+    }
 
     [HttpDelete("{attendeeId:guid}")]
     public async Task<ActionResult> Remove(Guid eventId, Guid attendeeId, CancellationToken ct) =>

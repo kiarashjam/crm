@@ -6,8 +6,8 @@ namespace ACI.Application.Services;
 
 /// <summary>
 /// Where a session of Claude's may do less at the club than the person it works for. It books a space, signs
-/// somebody up, takes both back, and marks how a renewal stands. Who came, what a member is let off or paid at
-/// the desk, and a membership that is renewed or ends stay in the app.
+/// somebody up, takes both back, and marks how a renewal stands. Who came, what is over, what a member is let off
+/// or paid at the desk, and a membership that is renewed or ends stay in the app.
 /// </summary>
 public static class AssistantClubChanges
 {
@@ -27,16 +27,27 @@ public static class AssistantClubChanges
         return booking.Notes == null ? null : InTheApp("The notes on a booking are changed in the app.");
     }
 
-    /// <summary>For signing somebody up: the app does it for these too.</summary>
+    /// <summary>For changing one, as it stands: what was is a record, and a deposit may hang on it.</summary>
+    public static Error? NotForClaude(this ReservationDto booking) => booking.Status switch
+    {
+        // The app lets its time be changed all the same, and it holds nothing then.
+        ReservationStatuses.Cancelled => DomainErrors.Reservation.CannotMove(booking.Status, booking.Status),
+        ReservationStatuses.Pending or ReservationStatuses.Confirmed when booking.EndAtUtc > DateTime.UtcNow => null,
+        _ => InTheApp("A booking that is over, checked in or marked as a no-show is changed in the app."),
+    };
+
+    /// <summary>For signing somebody up or off: the app does it for these too.</summary>
     public static Error? NotForClaude(this ClubEventDto ev) =>
-        ev.Status != ClubEventStatuses.Draft && ev.EndAtUtc > DateTime.UtcNow ? null : InTheApp("Somebody is put on the list of a draft, or of an event that is over, in the app.");
+        ev.Status != ClubEventStatuses.Draft && ev.EndAtUtc > DateTime.UtcNow ? null : InTheApp("The list of a draft, or of an event that is over, is changed in the app.");
 
     public static Error? NotForClaude(this RegistrationStatusRequest place) =>
         Is(place.Status, RegistrationStatuses.Cancelled) ? null : InTheApp("Claude can only sign somebody off. Who came, and who gets a seat from the waiting list, is marked in the app.");
 
-    public static Error? NotForClaude(this RenewalStageRequest renewal)
+    /// <summary><paramref name="settled"/>: the member has renewed or left (<see cref="IClubRenewals.IsSettledAsync"/>).</summary>
+    public static Error? NotForClaude(this RenewalStageRequest renewal, bool settled)
     {
         if (!Is(renewal.Stage, RenewalStages.Contacted, RenewalStages.AtRisk)) return InTheApp("Claude can only mark a renewal as contacted or at risk.");
+        if (settled) return InTheApp("This member has renewed or left already, so a mark would change nothing.");
         return renewal.Note == null ? null : InTheApp("The note on a renewal is changed in the app.");
     }
 

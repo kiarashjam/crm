@@ -236,7 +236,7 @@ public class RenewalsController : ControllerBase
     {
         if (_user.UserId is not { } userId || _user.CurrentOrganizationId is not Guid org) return Unauthorized();
         var isClaude = AssistantSession.Of(User) != null;
-        if (isClaude && request.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
+        if (isClaude && request.NotForClaude(await _renewals.IsSettledAsync(org, request, ct)) is { } inTheApp) return inTheApp.ToProblemResult();
         var (version, versionError) = Request.ExpectedVersion(request.Version);
         if (versionError != null) return versionError.ToProblemResult();
         request.Version = version;

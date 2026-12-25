@@ -250,6 +250,7 @@ public sealed partial class ClubReservationService : IClubReservations
     {
         var rows = await _db.ClubReservations.AsNoTracking()
             .Where(r => r.OrganizationId == organizationId
+                && (query.Id == null || r.Id == query.Id)
                 && (query.MemberId == null || r.MemberId == query.MemberId)
                 && (query.FromUtc == null || r.EndAtUtc > query.FromUtc)
                 && (query.ToUtc == null || r.StartAtUtc < query.ToUtc))
