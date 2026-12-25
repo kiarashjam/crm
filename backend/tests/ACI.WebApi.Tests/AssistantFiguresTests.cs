@@ -122,6 +122,22 @@ public class AssistantFiguresTests
         Groups(await AnswerAsync(await AskAsync(owner, "reasons", Question("owner")))).Select(g => g[..g.IndexOf(',')]).Should().Equal("Nobody 4", "owner@example.com 2");
     }
 
+    [Fact]
+    public async Task ThePeriodAndItsMonthsAreTheClubs()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        // Half past eleven on New Year's Eve in London is the new year in Zurich.
+        await app.ChangeAsync(db => db.Leads.Add(new Lead
+        {
+            Id = Guid.NewGuid(), OrganizationId = club, UserId = db.Organizations.Single(o => o.Id == club).OwnerUserId, Name = "Nora", Status = "Lost", CreatedAtUtc = new DateTime(2025, 12, 31, 23, 30, 0, DateTimeKind.Utc),
+        }));
+        async Task<List<string>> LostAsync(string from, string to) => Groups(await AnswerAsync(await AskAsync(owner, "reasons", new { of = "leads", from, to, groupBy = "month" })));
+
+        (await LostAsync("2026-01-01", "2026-01-01")).Should().Equal("2026-01 1, 1 without: ");
+        (await LostAsync("2025-12-01", "2025-12-31")).Should().BeEmpty("it was lost after that");
+    }
+
     // ── why deals were lost ──────────────────────────────────────────────────
 
     [Fact]

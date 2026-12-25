@@ -90,10 +90,11 @@ public class AssistantFindTests
     [Fact]
     public async Task WhenSomebodyWasLastSpokenWithIsTheSameOnAllTheirRecords_AndInTheSearch()
     {
-        // Ben wrote to her yesterday about his private deal, which only he and who sees every deal may know. The meeting is still to come.
+        // Ben wrote to her yesterday about his private deal, which only he and who sees every deal may know. One meeting was only asked for, and another is next week.
         await using var world = await OpenAsync((w, db) =>
         {
             db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Ben.Id, OrganizationId = w.Club, Type = "email", Direction = "outbound", ContactId = w.Ids["contact"], DealId = w.Hidden["deal"], OccurredAtUtc = Now.AddDays(-1), CreatedAtUtc = Now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Type = "meeting", LeadId = w.Ids["lead"], OccurredAtUtc = Now.AddDays(7), CreatedAtUtc = Now });
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "Contacted", CreatedAtUtc = Now });
         });
 
@@ -233,7 +234,6 @@ public class AssistantFindTests
     }
 
     [Fact]
-    [Fact]
     public async Task AFieldThatLinksToAPrivateDealNamesItToItsPeopleOnly()
     {
         await using var world = await OpenAsync((w, db) =>
@@ -247,6 +247,7 @@ public class AssistantFindTests
         (await world.RecordAsync(world.Anna.Client, "company")).GetRawText().Should().NotContain("Main deal").And.NotContain($"{world.Hidden["deal"]}", "its id alone would say that there is one");
     }
 
+    [Fact]
     public async Task AMemberSaysNothingOfMoneyNotesOrHowToReachThem_ButThatTheAppKnows_AndWhenTheyWereAndWillBeHere()
     {
         await using var world = await OpenAsync();

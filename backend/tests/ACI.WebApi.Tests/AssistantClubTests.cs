@@ -228,6 +228,9 @@ public class AssistantClubTests
         answer.GetProperty("expected").GetDecimal().Should().BeInRange(0.1m, 3);
         Names(await LookAsync(owner, new { what = "event", id, state = "no answer" })).Should().Equal("Emil Keller");
         Names(await LookAsync(owner, new { what = "event", id, take = 3, page = 2 })).Should().Equal("Carla Keller", "Dora Keller", "Emil Keller");
+
+        await app.ChangeAsync(db => { var concert = db.ClubEvents.Single(); (concert.StartAtUtc, concert.EndAtUtc) = (Day(-5, 18), Day(-5, 21)); });
+        (await LookAsync(owner, new { what = "event", id })).GetProperty("expected").ValueKind.Should().Be(JsonValueKind.Null, "nobody is expected at what is over");
     }
 
     [Fact]
@@ -440,6 +443,7 @@ public class AssistantClubTests
         var answer = await LookAsync(owner, new { what = "anniversaries" });
         (answer.GetProperty("from").GetDateTime(), answer.GetProperty("to").GetDateTime()).Should().Be((Day(0), Day(14)), "how far the list goes has to be said");
         (await Said(new { what = "anniversaries", from = Named(14), to = Named(60) })).Should().Equal($"Carla Keller, {Named(14)}: 3", $"Dora Keller, {Named(40)}: 5");
+        (await Said(new { what = "anniversaries", from = Named(13), to = Named(13) })).Should().Equal(new[] { $"Beat Keller, {Named(13)}: 1" }, "Carla has hers the day after");
         // Anna had hers today, so her next one counts a year more. Emil is paused, and Fritz has not been here a year by then.
         var nextYear = $"{today.AddYears(1):yyyy-MM-dd}";
         (await Said(new { what = "anniversaries", from = Named(1), to = nextYear })).Should().Equal(
@@ -587,6 +591,7 @@ public class AssistantClubTests
         (held.GetProperty("company").GetString(), held.GetProperty("seats").GetInt32(), held.GetProperty("seatsTaken").GetInt32(), held.GetProperty("renews").GetBoolean()).Should().Be(("Acme", 3, 1, true));
         held.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Should().Equal("Anna Keller");
         held.GetProperty("since").GetString().Should().Be(Named(-30));
+        Items(answer)[1].GetProperty("renews").GetBoolean().Should().BeFalse("it ended");
         answer.GetRawText().Should().NotContainAny("Quarrel", "Pays late", "accounts@");
         Names(await LookAsync(owner, new { what = "company_memberships", state = "ended" })).Should().Equal("Over");
         Names(await LookAsync(owner, new { what = "company_memberships", from = Named(0), to = Named(366) })).Should().Equal("Seats");
@@ -607,12 +612,13 @@ public class AssistantClubTests
         })));
         var party = await PlanAsync("Summer party", 5, company, null, salon, terrace);
         await PlanAsync("Wedding", 9, null, contact, salon);
-        await AnswerAsync(await owner.PostAsync($"/api/private-events/{party}/guests", Body(new { name = "Tom", email = "tom@example.com" })));
+        foreach (var guest in new[] { "Tom", "Nina" }) await AnswerAsync(await owner.PostAsync($"/api/private-events/{party}/guests", Body(new { name = guest, email = "tom@example.com" })));
+        await app.ChangeAsync(db => db.ClubPrivateEventGuests.Single(g => g.Name == "Nina").CheckedInAtUtc = Now);
 
         var answer = await LookAsync(owner, new { what = "private_events" });
 
-        Items(answer).Select(e => $"{e.GetProperty("title")} for {e.GetProperty("for")}: {e.GetProperty("people")} people, {e.GetProperty("named")} named, {string.Join(" and ", e.GetProperty("spaces").EnumerateArray())}")
-            .Should().Equal("Summer party for Acme: 40 people, 1 named, Salon and Terrace", "Wedding for Nora Moser: 40 people, 0 named, Salon");
+        Items(answer).Select(e => $"{e.GetProperty("title")} for {e.GetProperty("for")}: {e.GetProperty("people")} people, {e.GetProperty("named")} named, {e.GetProperty("arrived")} let in, {string.Join(" and ", e.GetProperty("spaces").EnumerateArray())}")
+            .Should().Equal("Summer party for Acme: 40 people, 2 named, 1 let in, Salon and Terrace", "Wedding for Nora Moser: 40 people, 0 named, 0 let in, Salon");
         Groups(answer).Should().Be("Enquiry 2");
         answer.GetRawText().Should().NotContainAny("123", "4938", "brothers", "example.com");
         Names(await LookAsync(owner, new { what = "private_events", from = Named(8) }), "title").Should().Equal("Wedding");

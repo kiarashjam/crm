@@ -278,11 +278,12 @@ public class AssistantNewsTests
             var ownerId = db.Organizations.Single(o => o.Id == club).OwnerUserId;
             foreach (var days in new[] { -4, -3, -2, -1 })
                 db.Leads.Add(new Lead { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = $"Lead {-days}", Status = "New", CreatedAtUtc = Day(days, 12) });
-            // Moved in the period, and won since.
+            db.Leads.Add(new Lead { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = "Lead at its end", Status = "New", CreatedAtUtc = Day(-1) });
+            // Moved twice in the period, and won since.
             var deal = new Deal { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = "Villa", IsWon = true, CreatedAtUtc = Day(-20), ClosedAtUtc = Day(-1, 9) };
             db.Deals.Add(deal);
-            foreach (var (from, to, days) in new[] { ("Visit", "Offer sent", -3), ("Offer sent", "Won", -1) })
-                db.DealStageChanges.Add(new DealStageChange { Id = Guid.NewGuid(), DealId = deal.Id, FromStageName = from, ToStageName = to, ChangedByUserId = Guid.NewGuid(), ChangedAtUtc = Day(days, 9) });
+            foreach (var (from, to, days, hour) in new[] { ("Enquiry", "Visit", -3, 8), ("Visit", "Offer sent", -3, 9), ("Offer sent", "Won", -1, 9) })
+                db.DealStageChanges.Add(new DealStageChange { Id = Guid.NewGuid(), DealId = deal.Id, FromStageName = from, ToStageName = to, ChangedByUserId = Guid.NewGuid(), ChangedAtUtc = Day(days, hour) });
             db.ClubMembers.Add(new ClubMember { Id = Guid.NewGuid(), OrganizationId = club, OwnerUserId = ownerId, FirstName = "Nora", LastName = "Meier", Tier = "Gold", Status = "Active", JoinedAtUtc = Day(-2, 12) });
         });
 

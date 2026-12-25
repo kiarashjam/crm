@@ -129,6 +129,19 @@ public class AssistantToDoTests
     public Task TheTasksAreThoseOfTheTasksPage_OnSqlServer() => OnSqlServerAsync(TasksAsync);
 
     [Fact]
+    public async Task ATaskIsLateOnceItsDayIsOver_NotOnceItsHourIs()
+    {
+        await using var team = await OpenAsync();
+        await team.App.ChangeAsync(db => db.TaskItems.AddRange(new[] { ("Yesterday's", Start(0).AddMinutes(-1)), ("Today's", Start(0)) }.Select(t => new TaskItem
+        {
+            Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Title = t.Item1, DueDateUtc = t.Item2, CreatedAtUtc = Now,
+        })));
+
+        await LeavesAsync(team.Rep, "tasks", new { late = true }, "title", "Yesterday's");
+        await LeavesAsync(team.Rep, "tasks", new { late = false }, "title", "Today's");
+    }
+
+    [Fact]
     public async Task SomebodyOfAnotherWorkspaceIsNobodyHere()
     {
         await using var team = await OpenAsync();
