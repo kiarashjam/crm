@@ -23,6 +23,9 @@ internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At,
     /// <summary>When somebody last had them on the line or met them, and not only wrote to them or tried to reach them.</summary>
     public DateTime? Spoke { get; init; }
 
+    /// <summary>When the team last reached them, by e-mail too: a call that nobody took reaches nobody.</summary>
+    public DateTime? Reached { get; init; }
+
     /// <summary>Whether somebody phoned and did not reach them.</summary>
     public bool Tried { get; init; }
 
@@ -31,8 +34,10 @@ internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At,
     {
         if (other == null) return this;
         var last = At == null || other.At > At ? other : this;
-        return new(last.At, last.What, Later(They, other.They), Later(Note, other.Note), Later(Written, other.Written)) { Spoke = other.Spoke > Spoke ? other.Spoke : Spoke ?? other.Spoke, Tried = Tried || other.Tried };
+        return new(last.At, last.What, Later(They, other.They), Later(Note, other.Note), Later(Written, other.Written)) { Spoke = Later(Spoke, other.Spoke), Reached = Later(Reached, other.Reached), Tried = Tried || other.Tried };
     }
+
+    private static DateTime? Later(DateTime? one, DateTime? another) => one == null || another > one ? another : one;
 
     private static (DateTime At, T)? Later<T>((DateTime At, T)? one, (DateTime At, T)? another) => one == null || another?.At > one.Value.At ? another : one;
 
@@ -178,11 +183,11 @@ internal static class LastTalks
             var last = on[id].Select(e => e.Talk).Concat(contracts[id]).Aggregate(LastTalk.None, (one, another) => one.And(another));
             if (!leads.TryGetValue(id, out var lead)) return last;
             LastTalk ByTracker(DateOnly day, string how) => new(RegionalSettings.StartOfDayUtc(day, zone), $"{how} (from the tracker)");
-            if (LeadTracker.LastContact(lead.PipelineState, today) is { } said) { var talk = ByTracker(said.Day, said.How); last = last.And(talk with { Spoke = said.Reached ? talk.At : null, Tried = !said.Reached }); }
+            if (LeadTracker.LastContact(lead.PipelineState, today) is { } said) { var talk = ByTracker(said.Day, said.How); last = last.And(said.Reached ? talk with { Spoke = talk.At, Reached = talk.At } : talk with { Tried = true }); }
             // Where CadenceE has the contract itself, its day is the right one: that of the tracker can be typed.
             if (!contracts[id].Any() && LeadTracker.Contract(lead.PipelineState)?.Sent is DateOnly sent && sent <= today) last = last.And(ByTracker(sent, "contract sent"));
             // The app moves this day with every entry of the team, also with a meeting nobody came to. Such an entry says itself what it was.
-            return lead.LastContactedAt is DateTime noted && !on[id].Any(e => e.Type != "note" && (e.At - noted).Duration() <= ActivityFacts.ClockSkew) ? last.And(new(noted, "how is not known") { Spoke = noted }) : last;
+            return lead.LastContactedAt is DateTime noted && !on[id].Any(e => e.Type != "note" && (e.At - noted).Duration() <= ActivityFacts.ClockSkew) ? last.And(new(noted, "how is not known") { Spoke = noted, Reached = noted }) : last;
         });
     }
 
@@ -202,7 +207,7 @@ internal static class LastTalks
             "note" => new(null, Note: (at, who)),
             _ when !ActivityFacts.IsOurResponse(type, direction, outcome) => new(null, They: (at, type == "call" ? "called" : "wrote")),
             _ when CameToNothing.Contains(outcome) => LastTalk.None,
-            _ => new(at, LookText.Join(", ", writes ? "e-mail" : type, missed, who)) { Spoke = writes || missed != null ? null : at, Tried = !writes && missed != null },
+            _ => new(at, LookText.Join(", ", writes ? "e-mail" : type, missed, who)) { Spoke = writes || missed != null ? null : at, Reached = missed == null ? at : null, Tried = !writes && missed != null },
         };
     }
 }

@@ -299,6 +299,13 @@ public class AssistantToDoTests
             var wrote = Lead("Wrote to us", -50);
             Talk(wrote, "call", -9, null);
             Talk(wrote, "email", -4, "Can I bring my boat?", a => (a.Direction, a.Participants) = ("inbound", "wrote@example.com"));
+            // What the tracker says is over once they were reached later. A try is not, and of the same day nobody knows the order.
+            Talk(Lead("Tried after the day", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(-30)}}","contactOutcome":"follow_up","meetingDate":"{{Day(-7)}}"}"""), "call", -6, null, a => a.Outcome = "no_answer");
+            Talk(Lead("Reached after the day", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(-30)}}","contactOutcome":"follow_up","meetingDate":"{{Day(-7)}}"}"""), "call", -6, "Told her the prices.", a => a.Outcome = "connected");
+            Talk(Lead("Reached, no day", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(-30)}}","contactOutcome":"follow_up"}"""), "email", -5, "The prices.");
+            Talk(Lead("Reached after the try", -40, $$"""{"outreachStatus":"attempted_no_answer","outreachDate":"{{Day(-6)}}"}"""), "call", -4, null, a => a.Outcome = "connected");
+            Talk(Lead("Wrote on that day", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(-3)}}"}"""), "email", -3, "When can I come?", a => a.Direction = "inbound");
+            Lead("Asked, no day", -40, $$"""{"outreachStatus":"contacted","outreachDate":"{{Day(-1)}}","contactOutcome":"follow_up"}""");
             Meeting(Lead("Wants to meet", -5), MeetingBookingStatuses.Requested);
             Contract(Lead("Has our contract", -60, more: l => { l.Phone = null; l.Email = "has@example.com"; }), ContractStatuses.Sent, c => (c.SentAtUtc, c.FirstViewedAtUtc) = (At(-8), At(-6)));
             Lead("Has it by the tracker", -60, """{"outreachStatus":"contacted","contactOutcome":"meeting_scheduled","meetingDate":"2026-01-10","meetingAttended":true,"stillInterested":true,"contractStatus":"yes","contractSentDate":"2026-01-12","contractSigned":"pending"}""");
@@ -340,21 +347,28 @@ public class AssistantToDoTests
         });
 
         var calls = await LeavesAsync(team.Rep, "next_steps", new { calls = true }, "name",
-            "Has it by the tracker", "Has our contract", "Wants to meet", "Wrote to us", "Hear from us again", "Not reached", "Waits for an answer", "Never, came yesterday", "Never, two weeks here", "Long ago");
+            "Has it by the tracker", "Has our contract", "Tried after the day", "Wants to meet", "Wrote to us", "Wrote on that day", "Hear from us again", "Asked, no day", "Not reached", "Waits for an answer", "Never, came yesterday", "Never, two weeks here",
+            "Long ago", "Reached after the day", "Reached, no day", "Reached after the try");
 
         calls.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("why").GetString()).Should().Equal(
             $"has had our contract since 2026-01-12 ({RegionalSettings.TodayIn(Zone, Now).DayNumber - new DateOnly(2026, 1, 12).DayNumber} days), by the tracker, and has not signed",
             $"has had our contract since {Day(-8)} (8 days), opened it on {Day(-6)}, and has not signed",
+            $"was to hear from us again on {Day(-7)} (7 days)",
             $"asked on the website for a meeting on {Day(3)} at {TimeZoneInfo.ConvertTimeFromUtc(Start(3).AddHours(14), Zone):HH:mm}, and nobody has answered",
             $"wrote on {Day(-4)} (4 days), and nobody has been in touch since",
+            $"wrote on {Day(-3)} (3 days), the day on which the tracker says that they were reached: which came first is not written down",
             $"was to hear from us again on {Day(-2)} (2 days)",
+            "asked to hear from us again, no day written down",
             "nobody reached them at the last try",
             $"came on {Day(-3)} (3 days) and waits for a first answer",
             $"came on {Day(-1)} (1 day), and no call, meeting or e-mail is written down",
             $"came on {Day(-14)} (14 days), and no call, meeting or e-mail is written down",
-            $"nobody has been in touch since {Day(-60)} (60 days)");
+            $"nobody has been in touch since {Day(-60)} (60 days)",
+            $"nobody has been in touch since {Day(-6)} (6 days)",
+            $"nobody has been in touch since {Day(-5)} (5 days)",
+            $"nobody has been in touch since {Day(-4)} (4 days)");
         calls.GetProperty("groups").EnumerateArray().Select(g => $"{g.GetProperty("key")} {g.GetProperty("count")}").Should().Equal(
-            "has our contract, not signed 2", "asked for something 3", "tried, not reached 1", "waits for a first answer 1", "never contacted 2", "longest without contact 1");
+            "has our contract, not signed 2", "asked for something 6", "tried, not reached 1", "waits for a first answer 1", "never contacted 2", "longest without contact 4");
         calls.GetProperty("order").GetString().Should().StartWith("First whoever has our contract and has not signed, then who asked for something");
         calls.GetProperty("notListed").GetString()!.Split("; ").Should().BeEquivalentTo("signed already: Signed", "signed, and waits for our signature: We sign next", "spoken to today already: Reached today", "contract declined or voided: Declined, Voided", "asked not to be contacted: Asked us to stop", "meeting planned: Meets us",
             "to be contacted again later: In a month", "a call to them is a task already: Has a task", "something other than a call comes next: 1");
@@ -371,7 +385,7 @@ public class AssistantToDoTests
 
         // The pages hold everybody once, in the same order.
         var paged = new List<string>();
-        for (var page = 1; page <= 4; page++) paged.AddRange(Names(await LookAsync(team.Rep, "work", new { what = "next_steps", calls = true, page, take = 3 }), "name"));
+        for (var page = 1; page <= 4; page++) paged.AddRange(Names(await LookAsync(team.Rep, "work", new { what = "next_steps", calls = true, page, take = 5 }), "name"));
         paged.Should().Equal(rows.Keys);
         await LeavesAsync(team.Rep, "next_steps", new { calls = true, words = "yesterday" }, "name", "Never, came yesterday");
     }

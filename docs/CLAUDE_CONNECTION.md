@@ -92,7 +92,8 @@ The same words mean the same in all of them, and what is not known is said to be
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
 - **Left alone since** is the day of the last contact, or else the day a lead came.
 - **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, then who asked for
-  something, then who was tried and not reached, the new ones, and the ones that were left alone. Not on it is who has
+  something, then who was tried and not reached, the new ones, and the ones that were left alone. A reason that the
+  tracker gives, such as a day on which they were to hear from us, is over once they were reached. Not on it is who has
   signed, whose contract was declined or voided, who asked not to be contacted, and who has a meeting or a call
   planned: the answer says how many and why.
 - An email of which nobody noted who sent it is in the list for both directions, and says so.
