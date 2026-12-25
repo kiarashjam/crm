@@ -49,9 +49,9 @@ under `/api/assistant/look/` never read such things in the first place.
 members and applications, and whether there are any; a member's own address, phone and email (the linked
 contact shows them, where the person may see that contact) and their tags; passwords, keys and the text of a
 contract. **Said to be there, but not shown**, because silence would be taken for "none": which of phone and
-email a member has (`onlyInTheApp`), whether a guest of an event has an email, whether a fee is entered for a
-company's membership and whether somebody wrote why it does not renew, and whether a private event has a menu,
-a note, or was asked for a deposit. Whether a member is at risk is shown to whoever may see the list of them.
+email a member has (`onlyInTheApp`), whether a guest of an event has an email, whether a company's membership
+has a fee, notes and a reason why it does not renew, and whether a private event has a menu, a note, or was
+asked for a deposit. Whether a member is at risk is shown to whoever may see the list of them.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".
@@ -94,9 +94,14 @@ The same words mean the same in all of them, and what is not known is said to be
 - **Left alone since** is the day of the last contact, or else the day a lead came.
 - **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, then who asked for
   something, then who was tried and not reached, the new ones, and the ones that were left alone. A reason that the
-  tracker gives, such as a day on which they were to hear from us, is over once they were reached. Not on it is who has
-  signed, whose contract was declined or voided, who asked not to be contacted, and who has a meeting or a call
-  planned: the answer says how many and why.
+  tracker gives, such as a day on which they were to hear from us, is over once they were reached, and how many of those
+  days have passed is counted. Not on it is who has signed, whose contract was declined or voided, who asked not to be
+  contacted, and who has a meeting or a call planned: the answer says how many and why.
+- **A task about a member** has no member of its own. It is found by their contact, by their name in the title, or by the
+  rule that made it.
+- **How many people come on a day** counts all bookings of that day, whatever state the list beside it was asked for.
+  Where nobody was ticked off at an event, that is said in words: "0" would say that nobody came.
+- **A company's membership** that was ended by hand ends on that day, and not on the one on which it would have renewed.
 - An email of which nobody noted who sent it is in the list for both directions, and says so.
 
 **Change**, each time after the person said yes in Claude to the exact change:
