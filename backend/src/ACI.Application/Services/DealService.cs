@@ -312,8 +312,8 @@ public class DealService : IDealService
 
         if (edit.Moved)
             _logger.LogInformation(
-                "Stage change recorded for deal {DealId}: {From} → {To}",
-                id, edit.StageBefore, existing.Stage);
+                "Stage change recorded for deal {DealId}: from stage {From} to {To}",
+                id, edit.StageIdBefore, existing.DealStageId);
         if (_automations != null)
             foreach (var (trigger, evt) in EventsOf(existing, edit, userId, organizationId))
                 await _automations.DispatchAsync(trigger, evt, ct);
