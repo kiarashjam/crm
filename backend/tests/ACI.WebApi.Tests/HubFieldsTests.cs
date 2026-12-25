@@ -97,7 +97,7 @@ public class HubFieldsTests
         await Reads($"/api/contacts/{contact}", "", Contact);
         await Reads($"/api/companies/{company}", "", "name domain website location industry size version");
         foreach (var record in new[] { $"lead/{lead}", $"deal/{deal}", $"contact/{contact}" }) await Reads($"/api/activities/{record}", "", Activity);
-        await Reads($"/api/calendar?{period}&scope=team", "", "truncated entries.kind entries.id entries.title entries.startUtc entries.endUtc entries.day entries.link entries.status entries.detail entries.who");
+        await Reads($"/api/calendar?{period}&scope=team", "", "truncated entries.kind entries.id entries.title entries.startUtc entries.endUtc entries.day entries.link entries.status entries.detail entries.who entries.ownerId entries.madeBy");
         await Reads("/api/tasks?search=Nora&scope=all&pageSize=100", "items.", Task);
         await Reads($"/api/tasks/{task}", "", Task);
         await Reads("/api/agent/brief", "now.", "timeZone sections.key sections.title sections.count sections.lines.text sections.lines.link");

@@ -194,7 +194,7 @@ public sealed class LeadRepository : ILeadRepository
         if (months.Count == 0) return Array.Empty<Lead>();
         var query = FilterByUserAndOrg(_db.Leads.AsNoTracking(), userId, organizationId).Where(MeetingIn(months));
         if (mineOnly) query = query.Where(WorkScope.LeadOf(userId));
-        return await query.Include(l => l.AssignedToUser).OrderBy(l => l.Id).Take(take).ToListAsync(ct);
+        return await query.Include(l => l.AssignedToUser).Include(l => l.User).OrderBy(l => l.Id).Take(take).ToListAsync(ct);
     }
 
     /// <summary>

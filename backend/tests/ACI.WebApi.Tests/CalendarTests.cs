@@ -112,6 +112,25 @@ public class CalendarTests
     }
 
     [Fact]
+    public async Task WhatIsForNobodyIsWhosMadeItAndSaysSo()
+    {
+        using var team = await TeamAsync();
+        var due = DateTime.UtcNow.Date.AddDays(2).AddHours(13);
+        await Ok(await team.Anna.PostAsync("/api/tasks", Body(new { title = "Whoever has time", dueDateUtc = due })), "a task for nobody");
+        await Ok(await team.Anna.PostAsync("/api/tasks", Body(new { title = "For Luca", dueDateUtc = due, assigneeId = team.LucaId })), "Luca's task");
+        await LeadAsync(team.Anna, "Jean Dupont", new { outreachStatus = "contacted", contactOutcome = "meeting_scheduled", meetingDate = due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+        async Task<List<JsonElement>> Entries(HttpClient who, string scope) =>
+            (await Ok(await CalendarAsync(who, due.AddDays(-1), due.AddDays(5), scope), $"the {scope} calendar")).GetProperty("entries").EnumerateArray().ToList();
+        static string? Title(JsonElement entry) => entry.GetProperty("title").GetString();
+
+        var everyones = await Entries(team.Marc, "team");
+
+        everyones.Select(e => (Title(e), Owner: e.GetProperty("ownerId").GetGuid(), ForSomebody: e.GetProperty("who").GetString() != null, SaysWhoMadeIt: e.GetProperty("madeBy").GetString() != null))
+            .Should().BeEquivalentTo([("Whoever has time", team.AnnaId, false, true), ("For Luca", team.LucaId, true, false), ("Meeting with Jean Dupont", team.AnnaId, false, true)]);
+        (await Entries(team.Anna, "mine")).Select(Title).Should().BeEquivalentTo(everyones.Where(e => e.GetProperty("ownerId").GetGuid() == team.AnnaId).Select(Title));
+    }
+
+    [Fact]
     public async Task AMeetingTheLeadDidNotComeToSaysSo()
     {
         using var team = await TeamAsync();

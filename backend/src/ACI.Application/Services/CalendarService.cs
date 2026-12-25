@@ -98,7 +98,7 @@ public sealed class CalendarService : ICalendarService
             _ => "todo",
         },
         t.Lead?.Name ?? t.Deal?.Name ?? t.Contact?.Name,
-        t.Assignee?.Name);
+        t.Assignee?.Name, t.AssigneeId ?? t.UserId, t.AssigneeId == null ? t.User?.Name : null);
 
     private static CalendarEntryDto MeetingEntry(Activity a) => new(
         "meeting", a.Id,
@@ -109,7 +109,7 @@ public sealed class CalendarService : ICalendarService
         a.LeadId is Guid lead ? $"/leads/{lead}" : a.DealId is Guid deal ? $"/deals/{deal}" : a.ContactId is Guid contact ? $"/contacts/{contact}" : "/activities",
         a.Outcome,
         a.Lead?.Name ?? a.Deal?.Name ?? a.Contact?.Name,
-        a.User?.Name);
+        a.User?.Name, a.UserId);
 
     private static CalendarEntryDto LeadMeetingEntry(Lead lead, (DateOnly Day, bool? Attended) meeting) => new(
         "lead_meeting", lead.Id, $"Meeting with {lead.Name}",
@@ -118,7 +118,7 @@ public sealed class CalendarService : ICalendarService
         $"/leads/{lead.Id}",
         meeting.Attended switch { true => "held", false => "missed", _ => null },
         null,
-        lead.AssignedToUser?.Name);
+        lead.AssignedToUser?.Name, lead.AssignedToUserId ?? lead.UserId, lead.AssignedToUserId == null ? lead.User?.Name : null);
 
     /// <summary>"2026-10", "2026-11", … from the month of <paramref name="first"/> to that of <paramref name="last"/>.</summary>
     internal static IReadOnlyList<string> Months(DateOnly first, DateOnly last)
