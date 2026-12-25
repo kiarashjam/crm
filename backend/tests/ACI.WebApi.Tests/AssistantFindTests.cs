@@ -321,6 +321,10 @@ public class AssistantFindTests
 
         Fact(company, "clubMembership").Should().Be($"Crew, Active, 0 of 5 seats taken, renews: no, it ends on {Day(Now.AddDays(305))}, no fee is entered; Corporate Gold, Active, 1 of 5 seats taken, renews: {Day(Now.AddDays(275))}, no fee is entered");
         Related(company).Should().Contain(("member", "Bruno Aebi"));
+        // Their own day says nothing of a seat: it goes with the membership of the company.
+        Fact(await world.RecordAsync(world.Vera.Client, "member"), "throughCompany").Should().Be($"Garage Perret SA, whose membership renews: {Day(Now.AddDays(275))}");
+        await world.App.ChangeAsync(db => db.ClubCorporateMemberships.Single(m => m.Name == "Corporate Gold").NotRenewing = true);
+        Fact(await world.RecordAsync(world.Vera.Client, "member"), "throughCompany").Should().Be($"Garage Perret SA, whose membership renews: no, it ends on {Day(Now.AddDays(275))}");
 
         await world.App.ChangeAsync(db => { foreach (var m in db.ClubCorporateMemberships.ToList()) m.Status = CorporateMembershipStatuses.Ended; });
         Fact(await world.RecordAsync(world.Vera.Client, "company"), "clubMembership").Should().Be("Trial, Ended", "without one that runs, the last one there was");
@@ -431,6 +435,13 @@ public class AssistantFindTests
         room.GetProperty("detail").GetString().Should().Contain("room for 6").And.NotContain("people");
         Fact(await RecordAsync(world.Vera.Client, "booking", room.GetProperty("id").GetGuid()), "people").Should().Be("60");
         Fact(await world.RecordAsync(world.Vera.Client, "booking"), "people").Should().Be("6");
+
+        // "0 came" of a party that is over reads as if nobody had: at many nobody ticks the guests off.
+        Fact(wedding, "came").Should().BeNull("it has not begun");
+        await world.App.ChangeAsync(db => db.ClubPrivateEvents.Single(e => e.Id == world.Ids["private_event"]).StartAtUtc = Now.AddDays(-3));
+        Fact(await world.RecordAsync(world.Vera.Client, "private_event"), "came").Should().Be("nobody was ticked off, which need not mean that nobody came");
+        await world.App.ChangeAsync(db => db.ClubPrivateEventGuests.Single().CheckedInAtUtc = Now.AddDays(-3));
+        Fact(await world.RecordAsync(world.Vera.Client, "private_event"), "came").Should().Be("1");
     }
 
     [Theory]
@@ -517,8 +528,13 @@ public class AssistantFindTests
                 db.ClubEvents.Add(ev);
                 db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = w.Club, EventId = ev.Id, MemberId = w.Ids["member"], Name = "Bruno Aebi", Status = status, RegisteredAtUtc = Now.AddDays(-30) });
             }
-            foreach (var (title, status) in new[] { ("Member at risk: Bruno Aebi", ACI.Domain.Enums.TaskStatus.Todo), ("Thank Bruno Aebi", ACI.Domain.Enums.TaskStatus.Completed), ("Call Bruno", ACI.Domain.Enums.TaskStatus.Todo) })
-                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, AssigneeId = w.Anna.Id, Title = title, Status = status, DueDateUtc = Now.AddDays(2), CreatedAtUtc = Now });
+            var tasks = new[] { ("Member at risk: Bruno Aebi", TaskStatus.Todo), ("Thank Bruno Aebi", TaskStatus.Completed), ("Call Bruno", TaskStatus.Todo), ("Invite them for a coffee", TaskStatus.Todo), ("Win them back", TaskStatus.Todo) }.ToDictionary(t => t.Item1, t =>
+                db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, AssigneeId = w.Anna.Id, Title = t.Item1, Status = t.Item2, DueDateUtc = Now.AddDays(2), CreatedAtUtc = Now }).Entity.Id);
+            // Only the rule and the list of those at risk know whom these two are about.
+            var rule = new AutomationRule { Id = Guid.NewGuid(), OrganizationId = w.Club, Name = "Welcome", Trigger = "member.created", ActionsJson = "[]" };
+            var run = new AutomationRun { Id = Guid.NewGuid(), OrganizationId = w.Club, RuleId = rule.Id, RuleName = "Welcome", Trigger = "member.created", RecordType = "member", RecordId = w.Ids["member"], MemberId = w.Ids["member"] };
+            db.AddRange(rule, run, new AutomationRunStep { Id = Guid.NewGuid(), OrganizationId = w.Club, RunId = run.Id, StepType = "create_task", Summary = "", TaskId = tasks["Invite them for a coffee"], AtUtc = Now });
+            db.ClubMemberRisks.Add(new ClubMemberRisk { Id = Guid.NewGuid(), OrganizationId = w.Club, MemberId = w.Ids["member"], Level = RiskLevels.AtRisk, SaveTaskId = tasks["Win them back"] });
         });
 
         var member = await world.RecordAsync(world.Vera.Client, "member");
@@ -526,7 +542,8 @@ public class AssistantFindTests
         member.GetProperty("history").EnumerateArray().Select(h => $"{h.GetProperty("what")}: {h.GetProperty("text")}").Should().Equal(
             "visit: Bar, with 2 guests", "booking: Terrace, 2 people, nobody marked whether they came", "booking: Sauna, 1 person, did not come", "booking: Padel court, 4 people, cancelled", "event: Night walk, cancelled",
             "event: Advent market, did not come", "event: Regatta", "booking: Wine cellar, 14 people");
-        Related(member).Where(r => r.Item1 == "task").Should().Equal(("task", "Member at risk: Bruno Aebi"));
+        Related(member).Where(r => r.Kind == "task").Select(r => r.Title).Should().BeEquivalentTo("Member at risk: Bruno Aebi", "Invite them for a coffee", "Win them back");
+        member.GetProperty("related").EnumerateArray().First(r => r.GetProperty("title").GetString() == "Invite them for a coffee").GetProperty("detail").GetString().Should().Be("due, Anna Meier");
     }
 
     [Fact]
