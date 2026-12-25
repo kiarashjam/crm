@@ -369,6 +369,7 @@ public class AssistantFindTests
             {
                 var application = db.ClubApplications.Single(a => a.Id == world.Ids["applicant"]);
                 (application.Status, application.MemberId, application.SubmittedAtUtc) = (status, member, Workspaces.WorkspaceToday.AddDays(-20).AddHours(12));
+                if (!ApplicationStatuses.ToDecide.Contains(status)) (application.ReviewedAtUtc, application.ReviewedByUserId) = (Now, world.Vera.Id);
             });
             return await world.RecordAsync(world.Vera.Client, "applicant");
         }
@@ -377,6 +378,10 @@ public class AssistantFindTests
         Fact(await InAsync(ApplicationStatuses.UnderReview), "waitingDays").Should().Be("20");
         var decided = await InAsync(ApplicationStatuses.Waitlisted);
         (Fact(decided, "waitingDays"), Fact(decided, "onlyInTheApp"), decided.GetProperty("emails")[0].GetString()).Should().Be((null, null, "theo@example.com"));
+        (Fact(decided, "decided"), Fact(decided, "answeredBefore")).Should().Be((Day(Now), null));
+        var again = await InAsync(ApplicationStatuses.UnderReview);
+        (Fact(again, "decided"), Fact(again, "decidedBy"), Fact(again, "answeredBefore")).Should().Be((null, null, Day(Now)), "it waits for a new answer");
+        Fact(again, "answeredBeforeBy").Should().Be(Fact(decided, "decidedBy")).And.NotBeNull();
         var joined = await InAsync(ApplicationStatuses.Approved, world.Ids["member"]);
         (Fact(joined, "onlyInTheApp"), joined.GetProperty("emails").GetArrayLength()).Should().Be(("""["email"]""", 0));
     }

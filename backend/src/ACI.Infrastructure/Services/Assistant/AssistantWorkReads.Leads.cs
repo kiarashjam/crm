@@ -223,10 +223,10 @@ public sealed partial class AssistantWorkReads
         var ids = leads.Where(l => l.DealId != null).Select(l => l.DealId!.Value).ToList();
         var won = await _db.Deals.AsNoTracking().VisibleTo(_db, userId, organizationId)
             .Where(d => ids.Contains(d.Id) && (d.IsWon == true || (d.IsWon == null && d.DealStage != null && d.DealStage.IsWon)))
-            .Select(d => new { d.Id, d.Amount, d.Currency }).ToDictionaryAsync(d => (Guid?)d.Id, ct);
+            .Select(d => new { d.Id, d.Amount, d.Currency }).ToDictionaryAsync(d => d.Id, ct);
         return (group, of) =>
         {
-            var deals = of.Where(l => l.DealId != null && won.ContainsKey(l.DealId)).Select(l => won[l.DealId]).ToList();
+            var deals = of.Where(l => l.DealId is Guid deal && won.ContainsKey(deal)).Select(l => won[l.DealId!.Value]).ToList();
             return group with
             {
                 // As the app's own funnel counts them (LeadOpsService).

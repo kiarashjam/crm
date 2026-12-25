@@ -161,7 +161,7 @@ public sealed record ClubNotSeenLook(Guid MemberId, string Name, string Tier, Da
 
 public sealed record ClubAnniversaryLook(Guid MemberId, string Name, string Tier, DateOnly On, int Years);
 
-/// <param name="Decided">When it was last decided on: approved, rejected or put on the waiting list.</param>
+/// <param name="Decided">When it was approved, rejected or put on the waiting list. None once it was opened again.</param>
 /// <param name="WaitingDays">While nobody has decided: for how many days.</param>
 /// <param name="FromOutside">The applicant filled it in: the name is their own typing.</param>
 public sealed record ClubApplicationLook(

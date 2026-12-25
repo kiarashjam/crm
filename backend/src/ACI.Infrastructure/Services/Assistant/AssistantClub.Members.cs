@@ -104,7 +104,8 @@ public sealed partial class AssistantClub
         // Who has waited longest comes first; those that were decided on follow, the newest first as on their page.
         var asked = state == ToDecide ? waiting : waiting.Concat(all.Except(waiting)).Where(a => state == null || a.Status == state);
         var page = Page(question, asked.Select(a => new ClubApplicationLook(
-            a.Id, $"{a.FirstName} {a.LastName}".Trim(), a.RequestedTier, LookInput.Plain(a.Status), a.SubmittedAtUtc, a.ApprovedAtUtc ?? a.ReviewedAtUtc,
+            a.Id, $"{a.FirstName} {a.LastName}".Trim(), a.RequestedTier, LookInput.Plain(a.Status), a.SubmittedAtUtc,
+            ApplicationStatuses.ToDecide.Contains(a.Status) ? null : a.ApprovedAtUtc ?? a.ReviewedAtUtc,
             ApplicationStatuses.ToDecide.Contains(a.Status) ? LookText.DaysSince(a.SubmittedAtUtc, zone) : null,
             a.ProposerName, a.SeconderName, a.ReferredByMemberName ?? a.ReferredByName, a.LeadId, a.ContactId, a.MemberId, a.Source == ApplicationSources.PublicForm)).ToList(), a => a.State);
         return new ClubApplicationPage(page.Total, page.Page, page.Items, waiting.Count, await MayAsync(organizationId, userId, MemberPermissions.ClubMembers, ct)) { Groups = page.Groups };

@@ -104,9 +104,11 @@ public sealed partial class AssistantRecords
         else page.KeepInTheApp(a.Email, a.Phone);
         page.Fact("tier", a.RequestedTier);
         page.Fact("applied", who.Day(a.SubmittedAtUtc));
-        page.Fact("waitingDays", ApplicationStatuses.ToDecide.Contains(a.Status) ? LookText.DaysSince(a.SubmittedAtUtc, who.Zone) : null);
-        page.Fact("decided", who.Day(a.ReviewedAtUtc));
-        page.Fact("decidedBy", await NameAsync(a.ReviewedByUserId, ct));
+        var waits = ApplicationStatuses.ToDecide.Contains(a.Status);
+        page.Fact("waitingDays", waits ? LookText.DaysSince(a.SubmittedAtUtc, who.Zone) : null);
+        // One that was opened again keeps the day of its first answer, and waits for a new one.
+        page.Fact(waits ? "answeredBefore" : "decided", who.Day(a.ReviewedAtUtc));
+        page.Fact(waits ? "answeredBeforeBy" : "decidedBy", await NameAsync(a.ReviewedByUserId, ct));
         page.Fact("language", a.Language);
         page.Stranger("reasonForJoining", a.ReasonForJoining);
         page.Stranger("occupation", a.Occupation);

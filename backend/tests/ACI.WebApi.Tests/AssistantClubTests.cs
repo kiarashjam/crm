@@ -538,6 +538,10 @@ public class AssistantClubTests
         Names(await LookAsync(owner, new { what = "applications", state = "waitlisted" })).Should().Equal("Rita Moser");
         Names(await LookAsync(owner, new { what = "applications", to = Named(-30) })).Should().Equal("Ugo Blanc");
         (await LookAsync(owner, new { what = "applications", state = "Under review" })).GetProperty("total").GetInt32().Should().Be(0);
+        async Task<JsonValueKind> DecidedAsync(string state) => Items(await LookAsync(owner, new { what = "applications", state }))[0].GetProperty("decided").ValueKind;
+        (await DecidedAsync("waitlisted")).Should().Be(JsonValueKind.String);
+        await AnswerAsync(await owner.PostAsync($"/api/applications/{waiting}/status", Body(new { status = "UnderReview" })));
+        (await DecidedAsync("Under review")).Should().Be(JsonValueKind.Null, "it was opened again, and waits");
     }
 
     [Fact]
