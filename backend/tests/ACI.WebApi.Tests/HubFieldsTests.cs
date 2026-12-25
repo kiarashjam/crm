@@ -282,6 +282,10 @@ public class HubFieldsTests
         await team.App.ChangeAsync(db => db.Organizations.Single().OutboundWebhookUrl = "https://hooks.example.com");
         await Reads("effects", new { change = "new_lead", values = new { name = "Otto Oberli", email = "otto@example.com", status = "New" } },
             "statusBefore statusAfter rules.name rules.writesToPerson rules.steps.do rules.steps.what rules.steps.who rules.steps.at rules.steps.only tells also.what also.who also.amount also.currency also.at");
+        var clara = await LookWorld.IdAsync(team.Owner.PostAsync("/api/members", Body(new { firstName = "Clara", lastName = "Keller", email = "clara@example.com", tier = "Gold", status = "Active" })));
+        await Reads("effects", new { change = "check_in", values = new { memberId = clara, venue = "Lounge", guestCount = 1 } }, "also.what also.who also.amount");
+        (await team.Owner.PostAsync("/api/visits", Body(new { memberId = clara, venue = "Lounge", guestCount = 1 }))).EnsureSuccessStatusCode();
+        await Reads("effects", new { change = "check_in_back", id = await team.App.Services.Read(db => db.ClubVisits.Single().Id) }, "statusBefore also.what also.who also.amount also.at");
         missing.Should().BeEmpty();
     }
 

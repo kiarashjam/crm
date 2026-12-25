@@ -20,10 +20,10 @@ public interface IAssistantEffects
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantEffectsQuery
 {
-    /// <summary>lead_step, new_lead, deal, booking, booking_change, event_signup, event_sign_off, renewal_mark, member_tag, meeting_answer or task_day.</summary>
+    /// <summary>lead_step, new_lead, deal, booking, booking_change, event_signup, event_sign_off, check_in, check_in_back, renewal_mark, member_tag, meeting_answer or task_day.</summary>
     public string? Change { get; init; }
 
-    /// <summary>The lead, deal, booking, event, member, meeting or task; left out for a new lead, deal or booking, and for a renewal.</summary>
+    /// <summary>The lead, deal, booking, event, member, visit, meeting or task; left out for a new lead, deal, booking or visit, and for a renewal.</summary>
     public Guid? Id { get; init; }
 
     /// <summary>The change itself, as it is sent to its own address; { "answer": "approve" } or "decline" for a meeting.</summary>
@@ -47,6 +47,8 @@ public sealed class AssistantEffects : IAssistantEffects
         ["deal"] = (WorkspaceModules.Sales, [MemberPermissions.EditRecords], null),
         ["booking"] = (WorkspaceModules.Club, [MemberPermissions.FrontDesk], false),
         ["event_signup"] = (WorkspaceModules.Club, [MemberPermissions.ClubMembers, MemberPermissions.FrontDesk], true),
+        ["check_in"] = (WorkspaceModules.Club, [MemberPermissions.FrontDesk], false),
+        ["check_in_back"] = (WorkspaceModules.Club, [MemberPermissions.FrontDesk], true),
         ["meeting_answer"] = (WorkspaceModules.Sales, [MemberPermissions.EditRecords], true),
         ["task_day"] = (null, [MemberPermissions.EditRecords], null),
         // Nothing follows from these by itself: no rule starts, no bell rings. They are asked so that nobody reads a question about what they may not change.
@@ -61,6 +63,7 @@ public sealed class AssistantEffects : IAssistantEffects
     private readonly IMeetingBookingService _meetings;
     private readonly IClubReservations _bookings;
     private readonly IClubEvents _events;
+    private readonly IClubService _club;
     private readonly ITaskService _tasks;
     private readonly IAutomationEngine _rules;
     private readonly IWorkspaceModules _modules;
@@ -68,7 +71,7 @@ public sealed class AssistantEffects : IAssistantEffects
     private readonly IOrganizationRepository _organizations;
 
     public AssistantEffects(
-        ILeadService leads, IDealService deals, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, ITaskService tasks,
+        ILeadService leads, IDealService deals, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, IClubService club, ITaskService tasks,
         IAutomationEngine rules, IWorkspaceModules modules, IPermissionService permissions, IOrganizationRepository organizations)
     {
         _leads = leads;
@@ -76,6 +79,7 @@ public sealed class AssistantEffects : IAssistantEffects
         _meetings = meetings;
         _bookings = bookings;
         _events = events;
+        _club = club;
         _tasks = tasks;
         _rules = rules;
         _modules = modules;
@@ -99,6 +103,7 @@ public sealed class AssistantEffects : IAssistantEffects
         try
         {
             if (NotForClaude(change, query, json) is { } inTheApp) return inTheApp;
+            if (change == "check_in" && Read<VisitWriteRequest>(query, json).NotForClaude(await _club.VenuesAsync(organizationId, ct)) is { } visit) return visit;
             if (change is "event_signup" or "event_sign_off" && await _events.GetAsync(organizationId, id, ct) is { IsSuccess: true } ev && ev.Value.NotForClaude() is { } closed) return closed;
             foreseen = change switch
             {
@@ -108,6 +113,10 @@ public sealed class AssistantEffects : IAssistantEffects
                 "deal" => await _deals.ForeseeUpdateAsync(id, userId, organizationId, Read<UpdateDealRequest>(query, json), ct),
                 "booking" => await _bookings.ForeseeCreateAsync(organizationId, Read<ReservationWriteRequest>(query, json), rights.Contains(MemberPermissions.ManageMoney), ct),
                 "event_signup" => await _events.ForeseeRegistrationAsync(organizationId, id, Read<RegisterForEventRequest>(query, json), ct),
+                "check_in" => (await _club.ForeseeCheckInAsync(organizationId, Read<VisitWriteRequest>(query, json), ct))
+                    .Map(f => rights.Contains(MemberPermissions.DeleteRecords) ? f : f with { Also = [.. f.Also, new("for_good")] }),
+                "check_in_back" when !rights.Contains(MemberPermissions.DeleteRecords) => DomainErrors.Permission.Missing(MemberPermissions.DeleteRecords),
+                "check_in_back" => await _club.ForeseeTakeBackAsync(id, organizationId, ct),
                 "meeting_answer" => await MeetingAsync(id, userId, organizationId, Read<MeetingAnswer>(query, json).Answer, ct),
                 "booking_change" or "event_sign_off" or "renewal_mark" or "member_tag" => new Foreseen(query, null, null),
                 _ when query.Id == null => WhenOverdue(await _tasks.ForeseeCreateAsync(userId, organizationId, Read<CreateTaskRequest>(query, json), ct), members),

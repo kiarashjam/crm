@@ -75,6 +75,8 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 - leads: make, correct, move a step, hand over; deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
 - answer a meeting request; stop or continue the emails of a sequence
 - book, move or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
+- check a member in, with the number of guests. The loyalty points follow, as in the app. Whoever may delete
+  records can take a check-in back for a day (`POST /api/visits/{id}/take-back`), and the points go with it
 
 **What a change sets off.** A lead that moves can wake the workspace's rules, and a rule can write to a
 customer. So the hub first asks `effects`, which works out a change without saving it and names every
@@ -83,10 +85,10 @@ that starts no rule (a booking moved, somebody signed off, a renewal marked, a t
 about there too: what the person's role or Claude may not do is refused before anybody is asked.
 
 **What stays in the app**, although the person may do it there: deleting, merging, archiving and
-converting; contracts, signatures and deposits; sending an email; charges and payments; check-ins and
-no-shows; renewing or ending a membership; publishing an event; imports, exports, settings, users and
-rules. `AssistantWorkChanges` and `AssistantClubChanges` say which fields of an open address Claude may
-not touch.
+converting; contracts, signatures and deposits; sending an email; charges and payments; who came to a
+booking or an event, and no-shows; renewing or ending a membership; deciding on an application; publishing
+an event; imports, exports, settings, users and rules. `AssistantWorkChanges` and `AssistantClubChanges`
+say which fields of an open address Claude may not touch.
 
 ## Opening and closing it
 

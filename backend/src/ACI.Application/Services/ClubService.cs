@@ -141,6 +141,10 @@ public interface IClubRepository
 
     /// <summary>Saves a visit and the points it earned (when it earned any) together, in one save.</summary>
     Task AddVisitAsync(ClubVisit visit, LoyaltyLedgerEntry? earned = null, CancellationToken ct = default);
+    Task<ClubVisit?> VisitAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
+
+    /// <summary>Deletes a visit and the points saved with it (<see cref="AddVisitAsync"/>), in one save.</summary>
+    Task TakeBackVisitAsync(ClubVisit visit, CancellationToken ct = default);
     Task<bool> DeleteVisitAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
     Task<IReadOnlyList<LoyaltyLedgerEntry>> LedgerAsync(Guid? organizationId, CancellationToken ct = default);
     Task AddLedgerAsync(LoyaltyLedgerEntry entry, CancellationToken ct = default);
@@ -157,6 +161,16 @@ public interface IClubService
     Task<Result> MergeMembersAsync(Guid keepId, Guid dropId, Guid? organizationId, CancellationToken ct = default);
     Task<IReadOnlyList<VisitDto>> VisitsAsync(Guid? organizationId, CancellationToken ct = default);
     Task<Result<VisitDto>> CheckInAsync(Guid? organizationId, VisitWriteRequest request, CancellationToken ct = default);
+
+    /// <summary>What <see cref="CheckInAsync"/> would lead to: the venue as the settings write it, and the points the visit earns. Nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeCheckInAsync(Guid? organizationId, VisitWriteRequest request, CancellationToken ct = default);
+
+    /// <summary>The club's venues: those its settings give points for.</summary>
+    Task<IReadOnlyList<string>> VenuesAsync(Guid? organizationId, CancellationToken ct = default);
+
+    /// <summary>Takes a check-in of the last day back, with the points it earned, as if it had not been made. Deleting a visit leaves the member their points.</summary>
+    Task<Result<VisitDto>> TakeBackCheckInAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
+    Task<Result<Foreseen>> ForeseeTakeBackAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
     Task<Result> DeleteVisitAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
     Task<IReadOnlyList<LoyaltyEntryDto>> LedgerAsync(Guid? organizationId, CancellationToken ct = default);
     Task<Result<LoyaltyEntryDto>> AddLedgerAsync(Guid? organizationId, LoyaltyWriteRequest request, CancellationToken ct = default);
@@ -438,8 +452,13 @@ public sealed class ClubService : IClubService
     public async Task<IReadOnlyList<VisitDto>> VisitsAsync(Guid? organizationId, CancellationToken ct = default)
     {
         var rows = await _club.VisitsAsync(organizationId, ct);
-        return rows.Select(v => new VisitDto(v.Id, v.MemberId, v.MemberName, v.MemberTier, v.Venue, v.VisitedAtUtc, v.GuestCount, v.PointsAwarded, v.Notes)).ToList();
+        return rows.Select(ToDto).ToList();
     }
+
+    private static VisitDto ToDto(ClubVisit v) => new(v.Id, v.MemberId, v.MemberName, v.MemberTier, v.Venue, v.VisitedAtUtc, v.GuestCount, v.PointsAwarded, v.Notes);
+
+    public async Task<IReadOnlyList<string>> VenuesAsync(Guid? organizationId, CancellationToken ct = default) =>
+        (await _rules.ReadAsync(organizationId, ct)).Loyalty.VisitPointsByVenue.Keys.ToList();
 
     /// <remarks>
     /// The points a visit earns are the club's: the venue's points from the settings times
@@ -449,11 +468,26 @@ public sealed class ClubService : IClubService
     /// </remarks>
     public async Task<Result<VisitDto>> CheckInAsync(Guid? organizationId, VisitWriteRequest request, CancellationToken ct = default)
     {
+        var checkIn = await VisitAsync(organizationId, request, ct);
+        if (checkIn.IsFailure) return checkIn.Error;
+        await _club.AddVisitAsync(checkIn.Value.Visit, checkIn.Value.Earned, ct);
+        return ToDto(checkIn.Value.Visit);
+    }
+
+    public async Task<Result<Foreseen>> ForeseeCheckInAsync(Guid? organizationId, VisitWriteRequest request, CancellationToken ct = default) =>
+        (await VisitAsync(organizationId, request, ct)).Map(checkIn => new Foreseen(checkIn.Visit, null, checkIn.Visit.Venue) { Also = Points(checkIn.Visit) });
+
+    private static IReadOnlyList<AlsoForeseen> Points(ClubVisit visit) => visit.PointsAwarded > 0 ? [new("points", visit.MemberName, visit.PointsAwarded)] : [];
+
+    private async Task<Result<(ClubVisit Visit, LoyaltyLedgerEntry? Earned)>> VisitAsync(Guid? organizationId, VisitWriteRequest request, CancellationToken ct)
+    {
         var member = await _club.MemberAsync(request.MemberId, organizationId, ct);
         if (member == null) return new Error("Member.NotFound", "That member was not found.");
         if (Longer(request.Venue, 32)) return TooLong("A venue", 32);
         var rules = await _rules.ReadAsync(organizationId, ct);
-        var venue = string.IsNullOrWhiteSpace(request.Venue) ? "Lounge" : request.Venue.Trim();
+        var asked = string.IsNullOrWhiteSpace(request.Venue) ? "Lounge" : request.Venue.Trim();
+        // As the settings write it: "spa" would be counted apart from "Spa".
+        var venue = rules.Loyalty.VisitPointsByVenue.Keys.FirstOrDefault(v => string.Equals(v, asked, StringComparison.OrdinalIgnoreCase)) ?? asked;
         var name = $"{member.FirstName} {member.LastName}".Trim();
         var points = request.AwardPoints == false ? 0 : rules.PointsForVisit(venue, member.Tier);
         var now = DateTime.UtcNow;
@@ -482,12 +516,30 @@ public sealed class ClubService : IClubService
             Note = $"{venue} check-in",
             CreatedAtUtc = now,
         };
-        await _club.AddVisitAsync(visit, earned, ct);
-        return new VisitDto(visit.Id, visit.MemberId, visit.MemberName, visit.MemberTier, visit.Venue, visit.VisitedAtUtc, visit.GuestCount, visit.PointsAwarded, visit.Notes);
+        return (visit, earned);
     }
 
+    private static readonly Error VisitNotFound = new("Visit.NotFound", "That visit was not found.");
+
     public async Task<Result> DeleteVisitAsync(Guid id, Guid? organizationId, CancellationToken ct = default) =>
-        await _club.DeleteVisitAsync(id, organizationId, ct) ? Result.Success() : new Error("Visit.NotFound", "That visit was not found.");
+        await _club.DeleteVisitAsync(id, organizationId, ct) ? Result.Success() : VisitNotFound;
+
+    public async Task<Result<VisitDto>> TakeBackCheckInAsync(Guid id, Guid? organizationId, CancellationToken ct = default)
+    {
+        var visit = await RecentVisitAsync(id, organizationId, ct);
+        if (visit.IsSuccess) await _club.TakeBackVisitAsync(visit.Value, ct);
+        return visit.Map(ToDto);
+    }
+
+    public async Task<Result<Foreseen>> ForeseeTakeBackAsync(Guid id, Guid? organizationId, CancellationToken ct = default) =>
+        (await RecentVisitAsync(id, organizationId, ct)).Map(visit => new Foreseen(visit, visit.Venue, null) { Also = [new("visit", visit.MemberName, At: visit.VisitedAtUtc), .. Points(visit)] });
+
+    private async Task<Result<ClubVisit>> RecentVisitAsync(Guid id, Guid? organizationId, CancellationToken ct)
+    {
+        var visit = await _club.VisitAsync(id, organizationId, ct);
+        if (visit == null) return VisitNotFound;
+        return visit.VisitedAtUtc >= DateTime.UtcNow.AddDays(-1) ? visit : new Error("Visit.Conflict", "Only a check-in of the last 24 hours can be taken back. An older visit is deleted on the Visits page.");
+    }
 
     public async Task<IReadOnlyList<LoyaltyEntryDto>> LedgerAsync(Guid? organizationId, CancellationToken ct = default)
     {

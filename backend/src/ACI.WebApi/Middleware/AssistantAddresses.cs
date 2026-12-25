@@ -65,7 +65,9 @@ public static class AssistantAddresses
     {
         "POST /api/activities",
         "POST /api/tasks",
-        // A booking, a place at an event and a renewal's mark: less than the person may (AssistantClubChanges).
+        // A check-in, a booking, a place at an event and a renewal's mark: less than the person may (AssistantClubChanges).
+        "POST /api/visits",
+        "POST /api/visits/{id:guid}/take-back",
         "POST /api/reservations",
         "PUT /api/reservations/{id:guid}",
         "POST /api/events/{eventId:guid}/attendees",

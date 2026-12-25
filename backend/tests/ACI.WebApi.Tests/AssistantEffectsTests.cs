@@ -60,6 +60,9 @@ public class AssistantEffectsTests
     public Task ASignUpForAnEvent() => InMemoryAsync(SignUpAsync);
 
     [Fact]
+    public Task ACheckIn() => InMemoryAsync(CheckInAsync);
+
+    [Fact]
     public Task AnAnswerToAMeeting() => InMemoryAsync(MeetingAsync);
 
     [Fact]
@@ -70,7 +73,7 @@ public class AssistantEffectsTests
     public Task OnSqlServer() => OnSqlServerAsync(async team =>
     {
         await StatusesAsync(team);
-        foreach (var scenario in new Func<ClubTeam, Task>[] { LeadStepAsync, NewLeadAsync, DealAsync, BookingAsync, SignUpAsync, MeetingAsync, TaskDayAsync })
+        foreach (var scenario in new Func<ClubTeam, Task>[] { LeadStepAsync, NewLeadAsync, DealAsync, BookingAsync, SignUpAsync, CheckInAsync, MeetingAsync, TaskDayAsync })
             await scenario(team);
     }, Services);
 
@@ -251,6 +254,37 @@ public class AssistantEffectsTests
         })));
     }
 
+    private async Task CheckInAsync(ClubTeam team)
+    {
+        var clara = await IdAsync(team.Owner.PostAsync("/api/members", Body(new { firstName = "Clara", lastName = "Keller", email = "clara@example.com", tier = "Gold", status = "Active" })));
+        Task<List<int>> EarnedAsync() => team.App.Services.Read(db => db.LoyaltyLedger.Where(e => e.MemberId == clara).Select(e => e.Points).ToList());
+        var spa = new { memberId = clara, venue = "spa", guestCount = 1 };
+
+        var made = await ComesTrueAsync(team, team.Owner, "check_in", null, spa);
+        made.GetProperty("statusAfter").GetString().Should().Be("Spa", "as the settings write it");
+        Also(made).Should().Equal("points Clara Keller 90");
+        (await EarnedAsync()).Should().Equal(90);
+
+        var visit = await team.App.Services.Read(db => db.ClubVisits.Where(v => v.MemberId == clara).Select(v => new { v.Id, v.VisitedAtUtc }).Single());
+        var back = await ComesTrueAsync(team, team.Owner, "check_in_back", visit.Id, new { });
+        back.GetProperty("statusBefore").GetString().Should().Be("Spa", "whoever is asked reads which check-in it is");
+        back.GetProperty("also").EnumerateArray().First().GetProperty("at").GetDateTime().Should().Be(visit.VisitedAtUtc);
+        Also(back).Select(a => a.Split(' ')[0]).Should().Equal("visit", "points");
+        (await EarnedAsync()).Should().BeEmpty();
+
+        // The desk may take nobody's check-in back, so it is told before it makes one.
+        await team.App.ChangeAsync(db => db.OrganizationMembers.Single(m => m.OrganizationId == team.Org && m.UserId == team.RepId).PermissionPreset = MemberPermissions.FrontDeskPreset.Key);
+        Also(await ComesTrueAsync(team, team.Rep, "check_in", null, spa)).Should().Equal("points Clara Keller 90", "for_good");
+        var second = await team.App.Services.Read(db => db.ClubVisits.Single(v => v.MemberId == clara).Id);
+        await RefusedAlikeAsync(team.Rep, "check_in_back", second, new { }, HttpStatusCode.Forbidden);
+        await team.App.ChangeAsync(db => db.OrganizationMembers.Single(m => m.OrganizationId == team.Org && m.UserId == team.RepId).PermissionPreset = MemberPermissions.SalesRep.Key);
+
+        await RefusedAlikeAsync(team.Rep, "check_in", null, spa, HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(team.Rep, "check_in_back", second, new { }, HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(team.Owner, "check_in", null, new { memberId = Guid.NewGuid() }, HttpStatusCode.NotFound);
+        await RefusedAlikeAsync(team.Owner, "check_in_back", visit.Id, new { }, HttpStatusCode.NotFound);
+    }
+
     private async Task MeetingAsync(ClubTeam team)
     {
         await RulesAsync(team, Rule("A meeting", "lead.status_changed", null, ToDo("Book a room")));
@@ -364,7 +398,7 @@ public class AssistantEffectsTests
         async Task<string> Refused(object question, string errorType = "invalid") => await RefusedAsync(team.Rep, "effects", question, errorType);
 
         (await Refused(new { change = "newsletter", values = new { } }, "unknown_choice")).Should().Be(
-            "There is no change \"newsletter\". Choose one of: lead_step, new_lead, deal, booking, event_signup, meeting_answer, task_day, booking_change, event_sign_off, renewal_mark, member_tag.");
+            "There is no change \"newsletter\". Choose one of: lead_step, new_lead, deal, booking, event_signup, check_in, check_in_back, meeting_answer, task_day, booking_change, event_sign_off, renewal_mark, member_tag.");
         (await Refused(new { change = "lead_step", values = new { status = "Lost" } })).Should().Contain("\"id\"");
         (await Refused(new { change = "new_lead", id = lead, values = new { name = "X", status = "New" } })).Should().Contain("takes no \"id\"");
         (await Refused(new { change = "lead_step", id = lead })).Should().Contain("\"values\"");
@@ -410,6 +444,8 @@ public class AssistantEffectsTests
 
         await RefusedAlikeAsync(claude, "booking", null, Booking(-9), HttpStatusCode.Forbidden);
         await RefusedAlikeAsync(claude, "booking", null, Booking(9, "waive"), HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(claude, "check_in", null, new { memberId = member, notes = "In a bad mood" }, HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(claude, "check_in", null, new { memberId = member, venue = "Garage" }, HttpStatusCode.BadRequest);
         await RefusedAlikeAsync(claude, "booking_change", booking, new { notes = "By the window" }, HttpStatusCode.Forbidden);
         await RefusedAlikeAsync(claude, "event_sign_off", gala, new { status = "CheckedIn" }, HttpStatusCode.Forbidden);
         await RefusedAlikeAsync(claude, "renewal_mark", null, new { renewal.memberId, renewal.source, renewal.endsAtUtc, stage = "renewed" }, HttpStatusCode.Forbidden);
@@ -448,6 +484,8 @@ public class AssistantEffectsTests
         "booking_change" => who.PutAsync($"/api/reservations/{id}", Body(values)),
         "event_signup" => who.PostAsync($"/api/events/{id}/attendees", Body(values)),
         "event_sign_off" => who.PutAsync($"/api/events/{id}/attendees/{Guid.NewGuid()}", Body(values)),
+        "check_in" => who.PostAsync("/api/visits", Body(values)),
+        "check_in_back" => who.PostAsync($"/api/visits/{id}/take-back", null),
         "renewal_mark" => who.PostAsync("/api/renewals/stage", Body(values)),
         "member_tag" => who.PostAsync("/api/assistant/tags", Body(new { record = new { kind = "member", id }, add = new[] { "VIP" } })),
         "meeting_answer" => who.PostAsync($"/api/leads/meetings/{id}/{JsonSerializer.SerializeToElement(values).GetProperty("answer").GetString()}", null),
