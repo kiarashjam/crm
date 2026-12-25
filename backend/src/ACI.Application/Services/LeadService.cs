@@ -503,7 +503,8 @@ public class LeadService : ILeadService
                 return new Error("Lead.Duplicate", $"An open lead with this email already exists ({duplicate.Name}).");
         }
 
-        var previousStatus = existing.Status;
+        var (previousStatus, previousSource) = (existing.Status, existing.Source);
+        static bool IsOther(string? before, string? after) => !string.Equals(before?.Trim(), after?.Trim(), StringComparison.OrdinalIgnoreCase);
 
         // Apply partial updates. A field sent as null is taken off; one left out is kept.
         // Only "left out" used to be possible, so choosing "No company" logged "Company
@@ -537,10 +538,11 @@ public class LeadService : ILeadService
         else if (request.Clears(nameof(request.CompanyId))) existing.CompanyId = null;
         if (request.Source != null) existing.Source = request.Source.Trim();
         if (request.Status != null) existing.Status = request.Status.Trim();
+        // A source or a status sent by its name alone does not keep the id of the one before.
         if (request.LeadSourceId.HasValue) existing.LeadSourceId = request.LeadSourceId;
+        else if (IsOther(previousSource, existing.Source)) existing.LeadSourceId = null;
         if (request.LeadStatusId.HasValue) existing.LeadStatusId = request.LeadStatusId;
-        // Sent by its name alone: it does not keep the id of the status it no longer has.
-        else if (!string.Equals(previousStatus?.Trim(), existing.Status?.Trim(), StringComparison.OrdinalIgnoreCase)) existing.LeadStatusId = null;
+        else if (IsOther(previousStatus, existing.Status)) existing.LeadStatusId = null;
         // A score only becomes manual when someone actually changes it. Both edit
         // dialogs pre-fill the current automatic score and send it back with every
         // save, so fixing a typo in a phone number used to freeze that lead's score
@@ -584,8 +586,7 @@ public class LeadService : ILeadService
         // first response. Only call/meeting/email activities used to count, so a
         // lead moved along through the pipeline still raised "First response is
         // late" hours after it was called.
-        var worked = !string.Equals(existing.Status?.Trim(), "New", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(previousStatus?.Trim(), existing.Status?.Trim(), StringComparison.OrdinalIgnoreCase);
+        var worked = IsOther("New", existing.Status) && IsOther(previousStatus, existing.Status);
         if (existing.FirstResponseAtUtc == null && (worked || request.LastContactedAt.HasValue))
         {
             existing.FirstResponseAtUtc = DateTime.UtcNow;
