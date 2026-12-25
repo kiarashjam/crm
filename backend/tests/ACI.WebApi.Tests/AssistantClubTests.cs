@@ -293,6 +293,47 @@ public class AssistantClubTests
     }
 
     [Fact]
+    public async Task WhichBookingsWereCancelledIsAskedByTheDayOfThat_WithWhenAndByWhom()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        var (court, salon) = (await SpaceAsync(owner, "Court", 4), await SpaceAsync(owner, "Salon", 80));
+        var anna = await MemberAsync(owner, "Anna");
+        // Called off today: one of tomorrow, by a colleague, and one of next month, by the owner. The third is from before names were kept, and the last one stands.
+        var (tomorrow, later, older) = (await IdAsync(BookAsync(owner, court, Day(1, 9), Day(1, 10), 2, anna)), await IdAsync(BookAsync(owner, salon, Day(30, 9), Day(30, 10), 5)), await IdAsync(BookAsync(owner, court, Day(2, 9), Day(2, 10))));
+        await AnswerAsync(await BookAsync(owner, court, Day(3, 9), Day(3, 10)));
+        var desk = await ColleagueAsync(app, owner, club, "front_desk");
+        foreach (var (who, booking) in new[] { (desk, tomorrow), (owner, later), (owner, older) }) await AnswerAsync(await who.PutAsync($"/api/reservations/{booking}", Body(new { status = "Cancelled" })));
+        await app.ChangeAsync(db =>
+        {
+            var (first, last) = (db.ClubReservations.Single(b => b.Id == older), db.ClubReservations.Single(b => b.Id == later));
+            (first.CancelledAtUtc, first.CancelledByName) = (Now.AddDays(-9), null);
+            // Moments apart: the last one that was cancelled comes first.
+            last.CancelledAtUtc = db.ClubReservations.Single(b => b.Id == tomorrow).CancelledAtUtc!.Value.AddMilliseconds(-5);
+        });
+        // The space that a private event gives back was booked by nobody.
+        var dinner = await IdAsync(owner.PostAsync("/api/private-events", Body(new
+        {
+            title = "Dinner", contactId = await IdAsync(owner.PostAsync("/api/contacts", Body(new { name = "Nora Moser", email = "nora@example.com" }))), startAtUtc = Day(4, 18), endAtUtc = Day(4, 23), guestCount = 40, resourceIds = new[] { salon },
+        })));
+        await AnswerAsync(await owner.PostAsync($"/api/private-events/{dinner}/cancel", Body(new { reason = "They moved" })));
+        async Task<List<Guid>> CancelledAsync(object question) => Items(await LookAsync(owner, question)).Select(b => b.GetProperty("id").GetGuid()).ToList();
+
+        var today = await LookAsync(owner, new { what = "bookings", cancelled = true, from = Named(0), to = Named(0) });
+
+        Items(today).Select(b => (b.GetProperty("id").GetGuid(), b.GetProperty("cancelledBy").GetString())).Should().Equal((tomorrow, "front_desk@example.com"), (later, "owner@example.com"));
+        Items(today)[0].GetProperty("cancelledAt").GetDateTime().Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(5));
+        (today.GetProperty("total").GetInt32(), today.GetProperty("days").ValueKind).Should().Be((2, JsonValueKind.Null));
+        (await CancelledAsync(new { what = "bookings", cancelled = true, from = Named(-9), to = Named(-9) })).Should().Equal(older);
+        (await CancelledAsync(new { what = "bookings", cancelled = true, state = "cancelled", from = Named(-30), space = "court" })).Should().Equal(tomorrow, older);
+        (await CancelledAsync(new { what = "bookings", cancelled = true, member = anna })).Should().Equal(tomorrow);
+        // By the days they were for, as before: each says it too, and one that stands has nothing to say.
+        var court3 = Items(await LookAsync(owner, new { what = "bookings", from = Named(1), to = Named(3), space = "court" }));
+        court3.Select(b => (b.GetProperty("state").GetString(), b.GetProperty("cancelledAt").ValueKind == JsonValueKind.Null, b.GetProperty("cancelledBy").GetString()))
+            .Should().Equal(("Cancelled", false, "front_desk@example.com"), ("Cancelled", false, null), ("Confirmed", true, null));
+    }
+
+    [Fact]
     public async Task TheBookingsOfAMonthAreAddedUpByDay_MealsApart_WithTheEventsBesideThem()
     {
         await using var app = new CustomWebApplicationFactory();
@@ -795,6 +836,8 @@ public class AssistantClubTests
     [InlineData("""{ "what": "events", "state": "hot" }""", "unknown_choice", "Draft, Published, Cancelled, Completed")]
     [InlineData("""{ "what": "bookings", "state": "gone" }""", "unknown_choice", "Checked in")]
     [InlineData("""{ "what": "bookings", "space": "Moon" }""", "unknown_choice", "There is: Boardroom.")]
+    [InlineData("""{ "what": "bookings", "cancelled": true, "state": "Confirmed" }""", "invalid", "takes no other state")]
+    [InlineData("""{ "what": "events", "cancelled": true }""", "invalid", "\"events\" does not take \"cancelled\"")]
     [InlineData("""{ "what": "free", "space": "Moon" }""", "unknown_choice", "There is: Boardroom.")]
     [InlineData("""{ "what": "renewals", "stage": "hot" }""", "unknown_choice", "At risk")]
     [InlineData("""{ "what": "applications", "state": "hot" }""", "unknown_choice", "To decide, Submitted, Under review, Approved, Rejected, Waitlisted")]

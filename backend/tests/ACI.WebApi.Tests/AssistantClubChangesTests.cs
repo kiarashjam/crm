@@ -110,14 +110,15 @@ public class AssistantClubChangesTests
 
         var booked = await AnswerAsync(await BookAsync(claude, library, Day(3, 10), Day(3, 12), 4, anna));
 
-        Fields(booked).Should().Be("id spaceId space memberId name privateEventId people starts ends state madeBy made version");
+        Fields(booked).Should().Be("id spaceId space memberId name privateEventId people starts ends state madeBy made cancelledAt cancelledBy version");
         (booked.GetProperty("name").GetString(), booked.GetProperty("state").GetString(), booked.GetProperty("madeBy").GetString()).Should().Be(("Anna Keller", "Confirmed", "front_desk@example.com (Claude)"));
         (await world.App.Services.Read(db => db.ClubCharges.Single(c => c.MemberId == anna).Amount)).Should().Be(25, "a deposit goes on the member's account, as from the app");
 
         var id = booked.GetProperty("id").GetGuid();
         var moved = await AnswerAsync(await claude.PutAsync($"/api/reservations/{id}", Body(new { startAtUtc = Day(3, 14), endAtUtc = Day(3, 16), version = booked.GetProperty("version") })));
         (await claude.PutAsync($"/api/reservations/{id}", Body(new { status = "Cancelled", version = booked.GetProperty("version") }))).StatusCode.Should().Be(HttpStatusCode.Conflict, "it changed since");
-        (await AnswerAsync(await claude.PutAsync($"/api/reservations/{id}", Body(new { status = "Cancelled", version = moved.GetProperty("version") })))).GetProperty("state").GetString().Should().Be("Cancelled");
+        var cancelled = await AnswerAsync(await claude.PutAsync($"/api/reservations/{id}", Body(new { status = "Cancelled", version = moved.GetProperty("version") })));
+        (cancelled.GetProperty("state").GetString(), cancelled.GetProperty("cancelledBy").GetString()).Should().Be(("Cancelled", "front_desk@example.com (Claude)"));
         (await world.App.Services.Read(db => db.AuditEvents.Where(e => e.EntityId == anna && e.Action == "updated").OrderBy(e => e.CreatedAtUtc).Select(e => $"{e.ActorName}: {e.Summary}").ToList()))
             .Should().Equal("front_desk@example.com (Claude): Booking changed: Library", "front_desk@example.com (Claude): Booking cancelled: Library");
     }

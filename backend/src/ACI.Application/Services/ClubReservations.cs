@@ -97,6 +97,12 @@ public sealed class ReservationQuery
 
     /// <summary>…and start before this.</summary>
     public DateTime? ToUtc { get; set; }
+
+    /// <summary>Bookings that were cancelled from then on…</summary>
+    public DateTime? CancelledFromUtc { get; set; }
+
+    /// <summary>…and before this.</summary>
+    public DateTime? CancelledToUtc { get; set; }
 }
 
 /// <summary>A resource to add, or the fields of one to change: a field left out is kept.</summary>
@@ -229,6 +235,8 @@ public sealed record ReservationDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CreatedByName { get; init; }
     public DateTime CreatedAtUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTime? CancelledAtUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CancelledByName { get; init; }
     public DateTime UpdatedAtUtc { get; init; }
     public Guid Version { get; init; }
 }
