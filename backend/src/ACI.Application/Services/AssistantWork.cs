@@ -41,6 +41,9 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
     /// <summary>How many of the total are given to nobody, and count as the work of whoever made them.</summary>
     public int? GivenToNobody { get; init; }
 
+    /// <summary>How many of all the leads to phone have an <see cref="AssistantCallRow.AgainDue"/>.</summary>
+    public int? AgainOverdue { get; init; }
+
     /// <summary>After how long each pipeline marks a deal as quiet, when those were asked for.</summary>
     public IReadOnlyDictionary<string, string>? QuietAfter { get; init; }
 
@@ -320,8 +323,9 @@ public sealed record AssistantNextStepRow(
 /// <param name="Email">Only of somebody without a phone number.</param>
 /// <param name="LastContact">Null when nothing of them was put down, which <paramref name="Why"/> says.</param>
 /// <param name="LastEntry">As of an <see cref="AssistantTaskRow"/>.</param>
+/// <param name="AgainDue">The day on which they were to hear from us again, once it has passed and nobody has reached them since.</param>
 public sealed record AssistantCallRow(
-    Guid Id, string Name, string? Company, string? Phone, string? Email, string Why, string Status, string? Owner, string? LastContact, string? LastEntry, AssistantTheirWords? Strangers);
+    Guid Id, string Name, string? Company, string? Phone, string? Email, string Why, string Status, string? Owner, string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, DateOnly? AgainDue);
 
 /// <param name="Phone">With <paramref name="Email"/>, how to reach them when the request cannot be answered here.</param>
 /// <param name="How">video, address, hotel, in person or phone.</param>
@@ -338,9 +342,10 @@ public sealed record AssistantMeetingRequestRow(
 /// <param name="LastContact">With the person, as of an <see cref="AssistantTaskRow"/>, and the same for the last entry.</param>
 /// <param name="Amount">Of the deal it is for; what the contract itself asks for is not told.</param>
 /// <param name="ReasonWritten">Why they declined it is written on the contract, and stays there.</param>
+/// <param name="Owner">Who looks after the lead or the deal it belongs to, which need not be who sent it.</param>
 public sealed record AssistantContractRow(
     Guid Id, string Title, string Person, string? Phone, string? WaitsFor, DateOnly? Since, int? WaitingDays, DateOnly? DeclinedOn, bool ReasonWritten, DateOnly? Sent, DateOnly? Opened, string? SentBy,
-    string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId);
+    string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId, string? Owner);
 
 /// <summary>Somebody to whom a sequence writes.</summary>
 /// <param name="Status">active or paused.</param>

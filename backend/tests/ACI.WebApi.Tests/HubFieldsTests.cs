@@ -262,6 +262,7 @@ public class HubFieldsTests
             db.Leads.Add(nora);
             // Nobody has to be told to call Nora: a call to her is a task already.
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ada Moser", Email = "ada@example.com", Status = "New", CreatedAtUtc = now });
+            db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ida Frei", Email = "ida@example.com", Status = "Connected", CreatedAtUtc = now.AddDays(-9), PipelineState = $$"""{"outreachStatus":"contacted","contactOutcome":"follow_up","meetingDate":"{{now.AddDays(-3):yyyy-MM-dd}}"}""" });
             db.Deals.Add(new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora's membership", CreatedAtUtc = now });
             var hotels = new Company { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora Hotels", CreatedAtUtc = now };
             db.Companies.Add(hotels);
@@ -293,9 +294,9 @@ public class HubFieldsTests
             + "items.about.name items.repeats items.created items.finished");
         await Reads("work", new { what = "next_steps" }, "total page who givenToNobody groups.key groups.count items.id items.name items.company items.phone items.status items.step items.action items.because items.owner items.waitingDays "
             + "items.lastContact items.doNotContact");
-        await Reads("work", new { what = "next_steps", calls = true }, "total page who order notListed groups.key groups.count items.id items.name items.company items.phone items.email items.why items.status items.owner items.lastContact items.lastEntry items.strangers");
+        await Reads("work", new { what = "next_steps", calls = true }, "total page who order notListed groups.key groups.count items.id items.name items.company items.phone items.email items.why items.status items.owner items.lastContact items.lastEntry items.strangers againOverdue items.againDue");
         await Reads("work", new { what = "meeting_requests" }, "total page who answeredHere items.id items.leadId items.name items.phone items.email items.startsAt items.minutes items.how items.place items.past items.asked items.waitingDays items.owner");
-        await Reads("work", new { what = "contracts_out" }, "total page who notListed items.id items.title items.person items.phone items.waitsFor items.since items.waitingDays items.declinedOn items.reasonWritten items.sent items.sentBy items.lastContact items.lastEntry items.strangers items.doNotContact items.amount items.currency items.leadId items.dealId");
+        await Reads("work", new { what = "contracts_out" }, "total page who notListed items.id items.title items.person items.phone items.waitsFor items.since items.waitingDays items.declinedOn items.reasonWritten items.sent items.sentBy items.lastContact items.lastEntry items.strangers items.doNotContact items.amount items.currency items.leadId items.dealId items.owner");
         await Reads("work", new { what = "sequences" }, "total page who items.id items.name items.about.kind items.about.id items.about.name items.status items.step items.steps items.next items.startedBy");
         var welcome = new { type = "send_email", config = new { subject = "Welcome", body = "Good to meet you" } };
         (await team.Owner.PostAsync("/api/automations", Body(new { name = "Welcome", trigger = "lead.created", actions = new[] { welcome } }))).EnsureSuccessStatusCode();
