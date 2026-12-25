@@ -331,6 +331,8 @@ public class AssistantClubTests
         var court3 = Items(await LookAsync(owner, new { what = "bookings", from = Named(1), to = Named(3), space = "court" }));
         court3.Select(b => (b.GetProperty("state").GetString(), b.GetProperty("cancelledAt").ValueKind == JsonValueKind.Null, b.GetProperty("cancelledBy").GetString()))
             .Should().Equal(("Cancelled", false, "front_desk@example.com"), ("Cancelled", false, null), ("Confirmed", true, null));
+        var facts = (await AnswerAsync(await owner.GetAsync($"/api/assistant/look/record/booking/{tomorrow}"))).GetProperty("facts");
+        (facts.GetProperty("cancelled").GetString(), facts.GetProperty("cancelledBy").GetString()).Should().Be((Named(0), "front_desk@example.com"));
     }
 
     [Fact]
