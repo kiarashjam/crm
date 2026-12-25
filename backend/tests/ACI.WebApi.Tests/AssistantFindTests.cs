@@ -146,7 +146,7 @@ public class AssistantFindTests
         people.Select(p => $"{p.GetProperty("name")}, {p.GetProperty("jobTitle")}, {p.GetProperty("email")}, {p.GetProperty("phone")}, {p.GetProperty("doNotContact")}, {p.GetProperty("archived")}").Should().Equal(
             "Beat Moser, , beat@example.com, , True, ", "Käthi Keller, Owner, kaethi@example.com, +41 79 302 78 63, , ", "Zoé Blanc, , , +41 44 000 00 00, , ", "Aline Gone, , aline@example.com, , , True");
         people[1].GetProperty("contactId").GetGuid().Should().Be(world.Ids["contact"]);
-        Related(company).Should().NotContain(r => r.Kind == "contact", "they are named already");
+        Related(company).Where(r => r.Kind == "contact").Select(r => r.Title).Should().BeEquivalentTo(["Aline Gone", "Beat Moser", "Käthi Keller", "Zoé Blanc"], "they belong to it as its leads and deals do");
         Fact(company, "morePeople").Should().BeNull();
     }
 
@@ -302,7 +302,6 @@ public class AssistantFindTests
             for (var i = 1; i <= 40; i++)
             {
                 db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = $"Guest {i}", Email = $"guest{i}@example.com", CompanyId = w.Ids["company"], CreatedAtUtc = Now.AddMinutes(i) });
-                db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = $"Visitor {i}", Email = $"visitor{i}@example.com", CompanyId = w.Ids["company"], Status = "New", CreatedAtUtc = Now.AddMinutes(i) });
                 db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Type = "note", Body = $"Note {i}", DealId = w.Ids["deal"], OccurredAtUtc = Now.AddDays(-2).AddMinutes(i) });
             }
         });
@@ -311,8 +310,8 @@ public class AssistantFindTests
 
         History(company).Should().Equal(["meeting. Coffee, and a walk through the harbour.", .. Enumerable.Range(22, 19).Reverse().Select(i => $"Note {i}")]);
         company.GetProperty("moreHistory").GetInt32().Should().Be(21 + 3, "the other notes, the note, the call and the e-mail");
-        Related(company).Should().HaveCount(30).And.Contain(("deal", "Company membership"), "a hundred leads must not hide the deals");
-        company.GetProperty("moreRelated").GetInt32().Should().Be(41 + 3 - 30, "the leads, and a deal, a task and a private event");
+        Related(company).Should().HaveCount(30).And.Contain(("deal", "Company membership"), "a hundred contacts must not hide the deals");
+        company.GetProperty("moreRelated").GetInt32().Should().Be(41 + 4 - 30, "the contacts, and a lead, a deal, a task and a private event");
         company.GetProperty("facts").GetProperty("people").GetArrayLength().Should().Be(30);
         Fact(company, "morePeople").Should().Be("11");
     }

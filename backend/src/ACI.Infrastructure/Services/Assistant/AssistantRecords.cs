@@ -257,6 +257,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         await FlexAsync(page, RecordTypes.Company, who, ct);
 
         await PeopleAsync(page, id, who, ct);
+        await ContactsAsync(page, x => x.CompanyId == id, who, ct);
         await LeadsAsync(page, l => l.CompanyId == id, who, ct);
         await DealsAsync(page, d => d.CompanyId == id, who, ct);
         await TasksAsync(page, t => t.Contact!.CompanyId == id || t.Deal!.CompanyId == id || t.Lead!.CompanyId == id, who, ct);
