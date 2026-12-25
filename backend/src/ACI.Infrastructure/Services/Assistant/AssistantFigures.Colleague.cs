@@ -14,7 +14,7 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// </remarks>
 public sealed partial class AssistantFigures
 {
-    private const int Newest = 10;
+    private const int Newest = 10, NamesOfEach = 5;
     private const int FirstLetters = 100;
 
     public async Task<Result<ColleagueLook>> ColleagueAsync(Guid organizationId, Guid userId, ColleagueQuestion question, CancellationToken ct = default)
@@ -28,10 +28,11 @@ public sealed partial class AssistantFigures
         var end = until ?? DateTime.MaxValue;
 
         var did = new List<ColleagueDid>();
-        void Add(string what, IEnumerable<ColleagueDidRow> rows, Dictionary<string, decimal>? sum = null)
+        void Add(string what, IEnumerable<ColleagueDidRow> rows, Dictionary<string, decimal>? sum = null, Func<Guid, string>? into = null)
         {
             var all = rows.OrderByDescending(r => r.When).ThenBy(r => r.Id).ToList();
-            if (all.Count > 0) did.Add(new ColleagueDid(what, all.Count, sum, all.Take(Newest).ToList()));
+            if (all.Count > 0) did.Add(new ColleagueDid(what, all.Count, sum, all.Take(Newest).ToList(), into == null ? null
+                : all.GroupBy(r => into(r.Id)).Select(to => new ColleagueMoves(to.Key, to.Count(), to.Take(NamesOfEach).Select(r => r.Title).ToList())).OrderByDescending(to => to.Count).ThenBy(to => to.Key, StringComparer.Ordinal).ToList()));
         }
 
         if (!org.SalesModuleOff)
@@ -40,11 +41,11 @@ public sealed partial class AssistantFigures
                 .Where(d => d.UserId == who || d.AssigneeId == who || _db.DealStageChanges.Any(c => c.DealId == d.Id && c.ChangedByUserId == who && c.ChangedAtUtc >= start && c.ChangedAtUtc < end))
                 .Select(d => new { d.Id, d.Name, d.Amount, d.Currency, d.IsWon, d.ClosedAtUtc, d.CreatedAtUtc, Maker = d.UserId, Owner = d.AssigneeId ?? d.UserId }).ToListAsync(ct);
             string CurrencyOf(string? said) => RegionalSettings.TryCurrency(said, out var code) ? code : org.Currency;
-            void AddDeals(string what, Func<Guid, DateTime?> when, Func<Guid, string?>? how = null)
+            void AddDeals(string what, Func<Guid, DateTime?> when, Func<Guid, string?>? how = null, Func<Guid, string>? into = null)
             {
                 var them = deals.Select(d => (Deal: d, When: when(d.Id))).Where(d => d.When != null).ToList();
                 Add(what, them.Select(d => new ColleagueDidRow(LookText.Utc(d.When!.Value), LookKinds.Deal, d.Deal.Id, d.Deal.Name,
-                    LookText.Join(", ", how?.Invoke(d.Deal.Id), LookText.Money(d.Deal.Amount, CurrencyOf(d.Deal.Currency))))), SumsOf(them.Select(d => (d.Deal.Amount, (string?)CurrencyOf(d.Deal.Currency)))));
+                    LookText.Join(", ", how?.Invoke(d.Deal.Id), LookText.Money(d.Deal.Amount, CurrencyOf(d.Deal.Currency))))), SumsOf(them.Select(d => (d.Deal.Amount, (string?)CurrencyOf(d.Deal.Currency)))), into);
             }
 
             var closed = deals.Where(d => d.Owner == who && d.IsWon != null && d.ClosedAtUtc >= start && d.ClosedAtUtc < end).ToDictionary(d => d.Id);
@@ -53,7 +54,7 @@ public sealed partial class AssistantFigures
                 .OrderBy(c => c.ChangedAtUtc).Select(c => new { c.DealId, c.FromStageName, c.ToStageName, c.ChangedAtUtc }).ToListAsync(ct)).Where(c => !closed.ContainsKey(c.DealId)).ToLookup(c => c.DealId);
             AddDeals("deals_won", id => closed.TryGetValue(id, out var d) && d.IsWon == true ? d.ClosedAtUtc : null);
             AddDeals("deals_lost", id => closed.TryGetValue(id, out var d) && d.IsWon == false ? d.ClosedAtUtc : null);
-            AddDeals("deals_moved", id => moves[id].LastOrDefault()?.ChangedAtUtc, id => $"from {moves[id].First().FromStageName} to {moves[id].Last().ToStageName}");
+            AddDeals("deals_moved", id => moves[id].LastOrDefault()?.ChangedAtUtc, id => $"from {moves[id].First().FromStageName} to {moves[id].Last().ToStageName}", id => moves[id].Last().ToStageName);
             var opened = deals.Where(d => d.Maker == who && d.CreatedAtUtc >= start && d.CreatedAtUtc < end).ToDictionary(d => d.Id, d => (DateTime?)d.CreatedAtUtc);
             AddDeals("deals_opened", opened.GetValueOrDefault);
 
@@ -69,9 +70,10 @@ public sealed partial class AssistantFigures
                 where e.OrganizationId == organizationId && e.ChangedByUserId == who && e.FromStatus != null && e.ChangedAtUtc >= start && e.ChangedAtUtc < end
                 orderby e.ChangedAtUtc
                 select new { l.Id, l.Name, e.FromStatus, e.ToStatus, e.ChangedAtUtc }).ToListAsync(ct))
-                .GroupBy(e => e.Id).Select(g => (Lost: LeadStatusVocabulary.IsLost(g.Last().ToStatus), Row: new ColleagueDidRow(
+                .GroupBy(e => e.Id).Select(g => (g.Last().ToStatus, Lost: LeadStatusVocabulary.IsLost(g.Last().ToStatus), Row: new ColleagueDidRow(
                     LookText.Utc(g.Last().ChangedAtUtc), LookKinds.Lead, g.Key, g.Last().Name, $"from {g.First().FromStatus} to {g.Last().ToStatus}"))).ToList();
-            Add("leads_moved", steps.Where(s => !s.Lost).Select(s => s.Row));
+            var statuses = steps.ToDictionary(s => s.Row.Id, s => s.ToStatus);
+            Add("leads_moved", steps.Where(s => !s.Lost).Select(s => s.Row), into: id => statuses[id]);
             Add("leads_lost", steps.Where(s => s.Lost).Select(s => s.Row));
         }
 
