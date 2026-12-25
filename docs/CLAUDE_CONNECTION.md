@@ -155,5 +155,6 @@ both alike, and its next try works again.
 
 Start the API with `ASSISTANT_HUB_URL=https://claude.example.com` and `ASSISTANT_CHANGES=true`. The page
 then works up to **Allow**, which sends the browser to that invented address with the code. The tests go
-the rest of the way without a browser: `AssistantDoorTests`, `AssistantDoorOnSqlServerTests` (they need
-SQL Server) and `MemberLookupTests`, and `ConnectClaude.test.tsx` and `McpSetup.test.tsx` for the pages.
+the rest of the way without a browser: `AssistantDoorTests` and `AssistantDoorOnSqlServerTests` (they need
+SQL Server), `Assistant…Tests` beside them for what Claude can ask and change, and `ConnectClaude.test.tsx`
+and `McpSetup.test.tsx` for the pages.
