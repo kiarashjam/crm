@@ -63,14 +63,14 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | Question | Address |
 |---|---|
 | Find somebody or something, also when a name is spelt as it was heard. A member comes with the last visit, what they come for next and a renewal within 30 days, and the one who fits best with where their phone number stands (`MemberGlance`); a guest of an event, who has no page, is found as the event | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
-| One record with everything that belongs to it | `GET record/{kind}/{id}` |
-| Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
+| One record with everything that belongs to it, of a member also what they booked and which events they missed | `GET record/{kind}/{id}` |
+| Leads and deals, filtered, added up, in groups (stages in the order of their pipeline), page by page. Of a lead also how our contract with them stands (`ContractStand`), and who is closest to one | `leads`, `deals` |
 | Companies by name, town or industry, each with whom to ask for, its open and won deals and the last contact | `companies` |
-| What there is to do: tasks, the next step of each lead, whom to call first and why, meeting requests, contracts sent out, emails of sequences that still go out | `work` |
-| The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events and who comes, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
+| What there is to do: tasks, the next step of each lead, whom to call first and why, meeting requests, contracts that were sent out or declined, emails of sequences that still go out | `work` |
+| The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events, who comes and how many the room holds, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
-| Calls, notes and emails; who changed what | `activity`, `changes` |
+| Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once | `activity`, `changes` |
 | The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
 
 The same words mean the same in all of them, and what is not known is said to be not known:
@@ -85,16 +85,17 @@ The same words mean the same in all of them, and what is not known is said to be
   changed the words count as they sound, as in the search, without "de" or "with". Several wordings can be given,
   for people write in three languages: one that fits is enough.
 - **Last contact** is the last thing that the team really did (`LastTalks`): a call, also one that nobody answered, a
-  meeting that took place, an email that somebody wrote, on the person or on a deal of theirs, or an answer in the
-  tracker with a day. It says what it was and who did it. What they wrote themselves and the last note stand beside
+  meeting that took place, an email that somebody wrote, on the person or on a deal of theirs, an answer in the
+  tracker with a day, or a contract that went out: by the contract itself, and by the tracker only where CadenceE
+  has none. It says what it was and who did it. What they wrote themselves and the last note stand beside
   it, told apart. No contact is a status without a day, an email that the workspace sent by itself, and a meeting
   that they missed, that was cancelled or that is still to come.
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
 - **Left alone since** is the day of the last contact, or else the day a lead came.
-- **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, then who asked for
-  something, then who was tried and not reached, the new ones, and the ones that were left alone. Not on it is who has
-  signed, whose contract was declined or voided, who asked not to be contacted, and who has a meeting or a call
-  planned: the answer says how many and why.
+- **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, the longest
+  waiting first, then who asked for something, then who was tried and not reached, the new ones, and the ones that were left alone. Not on it is who has
+  signed, also while our own signature is missing, whose contract was declined or voided, who asked not to be
+  contacted, who has a meeting or a call planned, and who was spoken to today: the answer says how many and why.
 - An email of which nobody noted who sent it is in the list for both directions, and says so.
 
 **Change**, each time after the person said yes in Claude to the exact change:
