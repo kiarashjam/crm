@@ -190,10 +190,10 @@ public sealed record ClubCircleMemberLook(Guid MemberId, string Name, string Tie
 /// <param name="Ends">The day it ends, and renews when <paramref name="Renews"/>; of one that was ended before, the day it was.</param>
 /// <param name="FeeEntered">Whether a fee is entered for it. How much stays in the app, on the company's page.</param>
 /// <param name="WhyWritten">Whether that page says why it does not renew.</param>
-/// <param name="NotesWritten">Whether it has notes, which stay on that page too.</param>
+/// <param name="RemarkWritten">Whether it has notes, which stay on that page too.</param>
 public sealed record ClubCompanyMembershipLook(
     Guid Id, Guid CompanyId, string Company, string Name, string State, int Seats, int SeatsTaken, IReadOnlyList<ClubSeatLook> Members,
-    DateOnly Since, DateOnly Ends, bool Renews, bool FeeEntered, bool WhyWritten, bool NotesWritten);
+    DateOnly Since, DateOnly Ends, bool Renews, bool FeeEntered, bool WhyWritten, bool RemarkWritten);
 
 public sealed record ClubSeatLook(Guid MemberId, string Name);
 

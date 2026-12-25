@@ -665,7 +665,7 @@ public class AssistantClubTests
         (held.GetProperty("company").GetString(), held.GetProperty("seats").GetInt32(), held.GetProperty("seatsTaken").GetInt32(), held.GetProperty("renews").GetBoolean()).Should().Be(("Acme", 3, 1, true));
         held.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Should().Equal("Anna Keller");
         held.GetProperty("since").GetString().Should().Be(Named(-30));
-        (held.GetProperty("feeEntered").GetBoolean(), held.GetProperty("whyWritten").GetBoolean(), held.GetProperty("notesWritten").GetBoolean()).Should().Be((false, false, true));
+        (held.GetProperty("feeEntered").GetBoolean(), held.GetProperty("whyWritten").GetBoolean(), held.GetProperty("remarkWritten").GetBoolean()).Should().Be((false, false, true));
         (ended.GetProperty("ends").GetString(), ended.GetProperty("renews").GetBoolean()).Should().Be((Named(0), false));
         answer.GetRawText().Should().NotContainAny("Quarrel", "Pays late", "accounts@");
         Names(await LookAsync(owner, new { what = "company_memberships", state = "ended" })).Should().Equal("Over");

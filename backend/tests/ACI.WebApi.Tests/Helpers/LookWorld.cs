@@ -151,7 +151,7 @@ public static class LookWorld
             (look + "club", new { what = "visits", member = anna }, "cameSince"),
             (look + "club", new { what = "circles" }, page + Each("items.", "name family members newThisMonth engaged eventsHeld")),
             (look + "club", new { what = "circles", circle = "Wine" }, page + Each("items.", "memberId name tier lastVisit cameSince")),
-            (look + "club", new { what = "company_memberships" }, page + groups + Each("items.", "id companyId company name state seats seatsTaken members since ends renews feeEntered whyWritten notesWritten") + Each("items.members.", "memberId name")),
+            (look + "club", new { what = "company_memberships" }, page + groups + Each("items.", "id companyId company name state seats seatsTaken members since ends renews feeEntered whyWritten remarkWritten") + Each("items.members.", "memberId name")),
             (look + "club", new { what = "private_events" }, page + groups + period + Each("items.", "id title state starts ends for companyId contactId people spaces named arrived holds menuEntered depositAsked remarkWritten")),
             (look + "club", new { what = "counts" }, "from to start.day start.members start.perhapsMore end.day end.members end.perhapsMore beginLater members.key members.count activeByTier.key activeByTier.count months.month months.joined months.left leftUnknownWhen"
                 + Each("events.", "events limitedEvents capacity seatsTaken fillRate ended checkedIn noShows notMarked noShowRate") + " visits.checkIns visits.byVenue.name visits.byVenue.count"),
