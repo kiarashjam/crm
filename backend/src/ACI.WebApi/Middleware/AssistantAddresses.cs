@@ -36,12 +36,32 @@ public static class AssistantAddresses
         "GET /api/members/lookup",
         "GET /api/reporting/summary",
         "GET /api/reporting/forecast",
+        // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
+        "POST /api/assistant/look/club",
+        // What changed since somebody last looked, the recap email's figures and why leads and deals
+        // were lost, from what their own pages show them (IAssistantNews, IAssistantFigures).
+        "POST /api/assistant/look/news",
+        "POST /api/assistant/look/recap",
+        "POST /api/assistant/look/reasons",
+        // As their pages show them to everybody: price lists, prepared emails, and what is sent by itself.
+        "GET /api/catalog",
+        "GET /api/products",
+        "GET /api/email-templates",
+        "GET /api/automations",
+        "GET /api/sequences",
+        "GET /api/campaigns",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "POST /api/activities",
         "POST /api/tasks",
+        // A booking, a place at an event and a renewal's mark: less than the person may (AssistantClubChanges).
+        "POST /api/reservations",
+        "PUT /api/reservations/{id:guid}",
+        "POST /api/events/{eventId:guid}/attendees",
+        "PUT /api/events/{eventId:guid}/attendees/{attendeeId:guid}",
+        "POST /api/renewals/stage",
     };
 
     /// <summary>The address a request found, as the lists name it; null when it found none.</summary>

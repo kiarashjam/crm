@@ -138,6 +138,15 @@ public static class ClaudeDoor
         problem.RootElement.GetProperty("errorType").GetString().Should().Be(errorType, because);
     }
 
+    /// <summary>A refusal's words, where Claude's side looks for them.</summary>
+    public static async Task ShouldSayAsync(this HttpResponseMessage res, HttpStatusCode status, string words)
+    {
+        var body = await res.Content.ReadAsStringAsync();
+        res.StatusCode.Should().Be(status, body);
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("message").GetString().Should().Contain(words);
+    }
+
     private static HttpClient Bearer(this WebApplicationFactory<Program> app, string token)
     {
         var client = app.CreateClient();

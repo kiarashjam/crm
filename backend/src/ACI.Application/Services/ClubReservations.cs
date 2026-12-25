@@ -47,8 +47,16 @@ public interface IClubReservations
     /// </summary>
     Task<IReadOnlyList<ClubResourceDto>> AddUsualResourcesAsync(Guid? organizationId, CancellationToken ct = default);
 
-    /// <summary>Bookings, soonest first: all, one member's, or those overlapping a period.</summary>
+    /// <summary>Bookings, soonest first: all, one, one member's, or those overlapping a period.</summary>
     Task<IReadOnlyList<ReservationDto>> ReservationsAsync(Guid? organizationId, ReservationQuery query, CancellationToken ct = default);
+
+    /// <summary>
+    /// When each resource could take <paramref name="party"/> people for at least <paramref name="minutes"/> minutes
+    /// between two moments, by the rule <see cref="CreateAsync"/> checks: a booking inside a time given here is
+    /// accepted while nobody else books, and one that reaches out of it is refused. Between them at most 14 days,
+    /// the longest booking there is.
+    /// </summary>
+    Task<IReadOnlyList<ResourceFreeTimes>> FreeAsync(Guid? organizationId, DateTime fromUtc, DateTime toUtc, int party, int minutes, CancellationToken ct = default);
 
     /// <summary>Books a resource; a clash with another booking, or more people than it holds, is refused (409).</summary>
     /// <param name="mayHandleMoney">Whether the caller may record the deposit as paid or waive it (money.manage).</param>
@@ -77,6 +85,8 @@ public interface IClubReservations
 
 public sealed class ReservationQuery
 {
+    public Guid? Id { get; set; }
+
     public Guid? MemberId { get; set; }
 
     /// <summary>Bookings that end after this…</summary>
@@ -168,6 +178,11 @@ public sealed record ClubResourceDto
     /// <summary>The version to edit the resource's settings from (If-Match); a booking does not change it.</summary>
     public Guid Version { get; init; }
 }
+
+/// <param name="Free">Soonest first; empty when it cannot take them, and then <paramref name="Refusal"/> says why, as a booking would be refused.</param>
+public sealed record ResourceFreeTimes(ClubResourceDto Resource, IReadOnlyList<FreeTime> Free, string? Refusal);
+
+public sealed record FreeTime(DateTime FromUtc, DateTime ToUtc);
 
 public sealed record ReservationDto
 {

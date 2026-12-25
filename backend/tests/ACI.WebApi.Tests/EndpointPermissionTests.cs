@@ -64,6 +64,9 @@ public class EndpointPermissionTests
         // A member signed in to the member portal: no member of the team, so no permission of the
         // team's; the member's token reaches only their own records (MemberPortalService).
         ["MemberPortalController.*"] = "a member's own club account in the member portal, by their own session",
+        ["AssistantClubController.*"] = "reads only: what Claude looks up about the club, as anyone in the workspace reads its pages",
+        ["AssistantNewsController.News"] = "reads only: what changed, without the private deals of others",
+        ["AssistantReasonsController.*"] = "reads only: why leads and deals were lost, without the private deals of others",
     };
 
     private sealed record Endpoint(Type Controller, MethodInfo Action, string Verb)

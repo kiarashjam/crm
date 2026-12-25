@@ -463,7 +463,7 @@ public class AssistantDoorTests
 
         AssistantAddresses.Reading.Concat(AssistantAddresses.Changing).Where(a => !real.Contains(a))
             .Should().BeEmpty("a line that matches nothing looks as if it let something through");
-        AssistantAddresses.Reading.Should().OnlyContain(a => a.StartsWith("GET "));
+        AssistantAddresses.Reading.Should().OnlyContain(a => a.StartsWith("GET ") || a.StartsWith("POST /api/assistant/look/"));
         AssistantAddresses.Changing.Should().NotContain(a => a.StartsWith("GET ") || a.StartsWith("DELETE "));
     }
 

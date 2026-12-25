@@ -32,7 +32,7 @@ public sealed class ClubRenewalService : IClubRenewals
     /// A member who has left the club, as the privacy settings count former members: their
     /// renewal is lapsed whatever else the records say, and it is not marked renewed here.
     /// </summary>
-    private static readonly string[] LeftStatuses = ["Lapsed", "Cancelled", "Resigned"];
+    internal static readonly string[] LeftStatuses = ["Lapsed", "Cancelled", "Resigned"];
 
     private static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
     {
@@ -331,7 +331,7 @@ public sealed class ClubRenewalService : IClubRenewals
 
     public async Task<Result<RenewalCardDto>> SetStageAsync(Guid organizationId, Guid userId, RenewalStageRequest request, CancellationToken ct = default)
     {
-        var source = (request.Source ?? RenewalSources.Membership).Trim().ToLowerInvariant();
+        var source = SourceOf(request);
         if (source is not (RenewalSources.Membership or RenewalSources.Subscription)) return DomainErrors.Renewal.SourceInvalid;
         var stage = (request.Stage ?? "").Trim().ToLowerInvariant();
         if (stage != "auto" && !RenewalStages.Settable.Contains(stage)) return DomainErrors.Renewal.StageInvalid(request.Stage ?? "");
@@ -433,12 +433,19 @@ public sealed class ClubRenewalService : IClubRenewals
         return card is null ? DomainErrors.Club.MemberNotFound : card;
     }
 
+    public async Task<bool> IsSettledAsync(Guid organizationId, RenewalStageRequest renewal, CancellationToken ct = default) =>
+        (await CardsForMemberAsync(organizationId, renewal.MemberId, SourceOf(renewal), renewal.SubscriptionId, AsUtc(renewal.EndsAtUtc), DateTime.UtcNow, ct))
+            .Any(c => c.Stage == RenewalStages.Renewed || LeftStatuses.Contains(c.MemberStatus));
+
+    private static string SourceOf(RenewalStageRequest request) => (request.Source ?? RenewalSources.Membership).Trim().ToLowerInvariant();
+
     private async Task<List<RenewalCardDto>> CardsForMemberAsync(Guid organizationId, Guid memberId, string source, Guid? subscriptionId, DateTime endsAt,
         DateTime now, CancellationToken ct)
     {
         var members = await _db.ClubMembers.AsNoTracking().Where(m => m.Id == memberId && m.OrganizationId == organizationId)
             .Select(m => new MemberRow(m.Id, m.FirstName, m.LastName, m.Tier, m.Status, m.RenewsAtUtc, m.DuesAmount, m.DuesFrequency, m.OwnerUserId, m.ContactId))
             .ToListAsync(ct);
+        if (members.Count == 0) return [];
         var subscriptions = await _db.ClubSubscriptions.AsNoTracking().Where(s => s.OrganizationId == organizationId && s.MemberId == memberId)
             .Select(s => new SubscriptionRow(s.Id, s.MemberId, s.Name, s.Amount, s.Currency, s.Cadence, s.Status, s.NextChargeAtUtc))
             .ToListAsync(ct);

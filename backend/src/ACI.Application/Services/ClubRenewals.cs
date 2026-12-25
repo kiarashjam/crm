@@ -45,6 +45,9 @@ public interface IClubRenewals
     /// </summary>
     Task<Result<RenewalCardDto>> SetStageAsync(Guid organizationId, Guid userId, RenewalStageRequest request, CancellationToken ct = default);
 
+    /// <summary>Whether this member has renewed or left: either outranks what staff set, so a mark would not show.</summary>
+    Task<bool> IsSettledAsync(Guid organizationId, RenewalStageRequest renewal, CancellationToken ct = default);
+
     /// <summary>
     /// Notes each renewal coming up in the next 90 days that has no record yet, so a renewal made
     /// elsewhere (the member's form, the billing) still shows as renewed once its date has moved

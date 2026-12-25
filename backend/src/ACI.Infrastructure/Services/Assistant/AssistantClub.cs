@@ -1,0 +1,238 @@
+using ACI.Application.Common;
+using ACI.Application.Services;
+using ACI.Domain.Entities;
+using ACI.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace ACI.Infrastructure.Services.Assistant;
+
+/// <inheritdoc cref="IAssistantClub"/>
+/// <remarks>
+/// Answers come from the services behind the club's pages, so that the two cannot disagree: what is free is
+/// worked out by the rule a booking is checked against, a renewal's stage by the board. Only visits, which have
+/// none, and company memberships and private events, whose services read the money of each, are read here.
+/// </remarks>
+public sealed partial class AssistantClub : IAssistantClub
+{
+    /// <summary>What can be asked, and what each question takes beside a page.</summary>
+    private static readonly Dictionary<string, string[]> Questions = new()
+    {
+        ["events"] = ["from", "to", "state"],
+        ["event"] = ["id", "state"],
+        ["spaces"] = [],
+        ["free"] = ["day", "from", "to", "minutes", "people", "space"],
+        ["bookings"] = ["from", "to", "space", "member", "state"],
+        ["renewals"] = ["from", "to", "stage"],
+        ["at_risk"] = ["state"],
+        ["applications"] = ["from", "to", "state"],
+        ["visits"] = ["from", "to", "member"],
+        ["circles"] = ["circle"],
+        ["company_memberships"] = ["from", "to", "state"],
+        ["private_events"] = ["from", "to", "state"],
+        ["counts"] = ["from", "to"],
+    };
+
+    /// <summary>Where somebody stands with an event, in the order they are listed: on its guest list, or only invited.</summary>
+    private static readonly string[] GuestStates = ["Reserved", "Checked in", "Waitlisted", "No show", "Declined", "No answer", "Cancelled"];
+
+    private readonly AppDbContext _db;
+    private readonly IClubAssistantReads _club;
+    private readonly IClubEvents _events;
+    private readonly IEventInvitations _invitations;
+    private readonly IClubReservations _reservations;
+    private readonly IClubRenewals _renewals;
+    private readonly IClubRetention _retention;
+    private readonly IClubApplications _applications;
+    private readonly IClubCircles _circles;
+    private readonly IClubReports _reports;
+    private readonly IPermissionService _permissions;
+
+    public AssistantClub(AppDbContext db, IClubAssistantReads club, IClubEvents events, IEventInvitations invitations,
+        IClubReservations reservations, IClubRenewals renewals, IClubRetention retention, IClubApplications applications,
+        IClubCircles circles, IClubReports reports, IPermissionService permissions)
+    {
+        _db = db;
+        _club = club;
+        _events = events;
+        _invitations = invitations;
+        _reservations = reservations;
+        _renewals = renewals;
+        _retention = retention;
+        _applications = applications;
+        _circles = circles;
+        _reports = reports;
+        _permissions = permissions;
+    }
+
+    public async Task<Result<object>> LookAsync(Guid organizationId, Guid userId, ClubQuestion question, CancellationToken ct = default)
+    {
+        if (LookInput.Choice("\"what\"", question.What ?? "", Questions.Keys, out var what) is { } unknown) return unknown;
+        var takes = Questions[what!];
+        if (Asked(question).Except(takes).FirstOrDefault() is { } stray)
+            return DomainErrors.AssistantLook.Invalid($"\"{what}\" does not take \"{stray}\". It takes: {string.Join(", ", takes.Append("take").Append("page"))}.");
+        var (_, zone) = await _club.WorkspaceAsync(organizationId, ct);
+        return what switch
+        {
+            "events" => await EventsAsync(organizationId, question, zone, ct),
+            "event" => await EventAsync(organizationId, question, ct),
+            "spaces" => await SpacesAsync(organizationId, question, ct),
+            "free" => await FreeAsync(organizationId, question, zone, ct),
+            "bookings" => await BookingsAsync(organizationId, question, zone, ct),
+            "renewals" => await RenewalsAsync(organizationId, userId, question, zone, ct),
+            "at_risk" => await AtRiskAsync(organizationId, userId, question, ct),
+            "applications" => await ApplicationsAsync(organizationId, question, zone, ct),
+            "visits" => await VisitsAsync(organizationId, question, zone, ct),
+            "circles" => await CirclesAsync(organizationId, question, ct),
+            "company_memberships" => await CompanyMembershipsAsync(organizationId, question, zone, ct),
+            "private_events" => await PrivateEventsAsync(organizationId, question, zone, ct),
+            _ => await CountsAsync(organizationId, question, zone, ct),
+        };
+    }
+
+    private static IEnumerable<string> Asked(ClubQuestion q)
+    {
+        if (q.Id != null) yield return "id";
+        if (q.From != null) yield return "from";
+        if (q.To != null) yield return "to";
+        if (q.Day != null) yield return "day";
+        if (q.State != null) yield return "state";
+        if (q.Stage != null) yield return "stage";
+        if (q.Space != null) yield return "space";
+        if (q.Member != null) yield return "member";
+        if (q.Circle != null) yield return "circle";
+        if (q.Minutes != null) yield return "minutes";
+        if (q.People != null) yield return "people";
+    }
+
+    // ── events ───────────────────────────────────────────────────────────────
+
+    private async Task<Result<object>> EventsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (LookInput.Choice("state of an event", question.State, ClubEventStatuses.All, out var state) is { } unknown) return unknown;
+        if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
+        var events = (await _events.ListAsync(organizationId, ct))
+            .Where(e => e.EndAtUtc > from && (to == null || e.StartAtUtc < to) && (state == null || e.Status == state))
+            .OrderBy(e => e.StartAtUtc).ThenBy(e => e.Id)
+            .Select(ToLook).ToList();
+        return Page(question, events, e => e.State) with { From = from, To = to };
+    }
+
+    private async Task<Result<object>> EventAsync(Guid organizationId, ClubQuestion question, CancellationToken ct)
+    {
+        if (question.Id is not Guid id) return DomainErrors.AssistantLook.Invalid("Say which event: its \"id\", as \"events\" gives it.");
+        if (LookInput.Choice("state of a guest", question.State, GuestStates, out var state) is { } unknown) return unknown;
+        var found = await _events.GetAsync(organizationId, id, ct);
+        if (!found.IsSuccess) return found.Error;
+        var ev = found.Value;
+        var invited = (await _invitations.ListAsync(organizationId, id, ct)).Value.Invitations.ToDictionary(i => i.MemberId);
+        var list = (await _events.RegistrationsAsync(organizationId, id, ct)).Value;
+        // A place a member gave back is told by the invitation, or by the place they took since.
+        var elsewhere = list.Where(r => r.Status != RegistrationStatuses.Cancelled).Select(r => r.MemberId).OfType<Guid>().Concat(invited.Keys).ToHashSet();
+        var people = list
+            .Where(r => r.Status != RegistrationStatuses.Cancelled || r.MemberId is not Guid member || !elsewhere.Contains(member))
+            .Select(ClubGuestLook.Of)
+            .Concat(invited.Values
+                .Where(i => i.State is InvitationStates.Declined or InvitationStates.NoAnswer or InvitationStates.Cancelled)
+                .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, i.InvitedAtUtc, null)))
+            .Where(p => state == null || p.State == state)
+            .OrderBy(p => Array.IndexOf(GuestStates, p.State)).ThenBy(p => p.WaitingPlace)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id ?? p.MemberId).ToList();
+        var over = ev.EndAtUtc <= DateTime.UtcNow || ev.Status is ClubEventStatuses.Cancelled or ClubEventStatuses.Completed;
+        var expected = over ? null : (await _invitations.ExpectedAttendanceAsync(organizationId, id, ct)).GetValueOrDefault();
+        var page = Page(question, people, p => p.State);
+        return new ClubEventPeople(page.Total, page.Page, page.Items, ToLook(ev), Start(ev.Description, 600), expected?.Expected, ev.UnnamedSeats, invited.Count) { Groups = page.Groups };
+    }
+
+    private static ClubEventLook ToLook(ClubEventDto e) => new(
+        e.Id, e.Name, LookInput.Plain(e.Status), e.StartAtUtc, e.EndAtUtc, e.Location, LookInput.Plain(e.Visibility),
+        e.Capacity > 0 ? e.Capacity : null, e.RegisteredCount, e.SeatsLeft, e.WaitlistCount, e.MemberPrice, e.GuestPrice, e.Currency);
+
+    // ── spaces and bookings ──────────────────────────────────────────────────
+
+    private async Task<Result<object>> SpacesAsync(Guid organizationId, ClubQuestion question, CancellationToken ct) =>
+        Page(question, (await _reservations.ResourcesAsync(organizationId, ct)).Select(s => new ClubSpaceLook(
+            s.Id, s.Name, s.Kind, s.Capacity, s.BookingMode == BookingModes.Shared, s.Active, s.DepositAmount, s.NoShowFee, s.Currency, Start(s.Description, 600))).ToList());
+
+    private async Task<Result<object>> FreeAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (question.Day != null && (question.From ?? question.To) != null) return DomainErrors.AssistantLook.Invalid("Give a \"day\", or \"from\" and \"to\", not both.");
+        // One end alone means the day it is on.
+        var start = question.Day ?? question.From;
+        if (LookInput.Period(start, question.Day ?? question.To, zone, out var from, out var to) is { } wrong) return wrong;
+        to ??= RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(zone, from).AddDays(1), zone);
+        // The club would book a time that is over; nobody who asks what is free means one.
+        var now = DateTime.UtcNow;
+        if (from < now) from = now.AddTicks(TimeSpan.TicksPerMinute - now.Ticks % TimeSpan.TicksPerMinute);
+        if (to <= from) return DomainErrors.AssistantLook.Invalid("That time is over. Ask for one from now on.");
+        var time = to.Value - from;
+        if (time > TimeSpan.FromDays(14)) return DomainErrors.AssistantLook.Invalid("Ask for at most 14 days at a time.");
+        var people = question.People ?? 1;
+        if (people is < 1 or > 10_000) return DomainErrors.Reservation.PartyInvalid;
+        var minutes = question.Minutes ?? Math.Min(60, (int)time.TotalMinutes);
+        if (minutes < 1 || minutes > time.TotalMinutes) return DomainErrors.AssistantLook.Invalid($"\"minutes\" is from 1 to the {(int)time.TotalMinutes} minutes of the time asked for.");
+
+        var spaces = await _reservations.FreeAsync(organizationId, from, to.Value, people, minutes, ct);
+        if (Meant(question.Space, spaces.Select(s => s.Resource).ToList(), out var meant) is { } unknown) return unknown;
+        var asked = spaces.Where(s => meant?.Contains(s.Resource.Id) != false).ToList();
+        var free = asked
+            .SelectMany(s => s.Free.Select(f => new ClubFreeLook(s.Resource.Id, s.Resource.Name, s.Resource.Kind, f.FromUtc, f.ToUtc, s.Resource.DepositAmount, s.Resource.Currency)))
+            .OrderBy(f => f.From).ToList();
+        var page = Page(question, free);
+        return new ClubFreePage(page.Total, page.Page, page.Items, people, minutes,
+            asked.Where(s => s.Free.Count == 0).Select(s => new ClubNotFree(s.Resource.Id, s.Resource.Name, s.Refusal!)).ToList()) { From = from, To = to };
+    }
+
+    private async Task<Result<object>> BookingsAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (LookInput.Choice("state of a booking", question.State, ReservationStatuses.All, out var state) is { } unknown) return unknown;
+        if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
+        if (Meant(question.Space, question.Space == null ? [] : await _reservations.ResourcesAsync(organizationId, ct), out var spaces) is { } noSpace) return noSpace;
+        if (question.Member is Guid member && await _club.MemberRefAsync(organizationId, member, ct) == null) return DomainErrors.Club.MemberNotFound;
+        var bookings = (await _reservations.ReservationsAsync(organizationId, new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to }, ct))
+            .Where(b => (state == null || b.Status == state) && spaces?.Contains(b.ResourceId) != false)
+            .OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id)
+            .Select(ClubBookingLook.Of).ToList();
+        return Page(question, bookings, b => b.State) with { From = from, To = to };
+    }
+
+    /// <summary>The spaces meant by an id or a name; null when none was asked for.</summary>
+    private static Error? Meant(string? asked, IReadOnlyList<ClubResourceDto> spaces, out IReadOnlySet<Guid>? meant)
+    {
+        meant = asked == null ? null : spaces.Where(s => Guid.TryParse(asked, out var id) ? s.Id == id : LookInput.Same(s.Name, asked)).Select(s => s.Id).ToHashSet();
+        return meant is { Count: 0 } ? DomainErrors.AssistantLook.UnknownChoice("space", asked!, spaces.Select(s => s.Name)) : null;
+    }
+
+    // ── renewals ─────────────────────────────────────────────────────────────
+
+    private async Task<Result<object>> RenewalsAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    {
+        if (LookInput.Choice("stage of a renewal", question.Stage, RenewalStages.All, out var stage) is { } unknown) return unknown;
+        if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
+        var now = DateTime.UtcNow;
+        var end = to ?? now.AddDays(60);
+        // The board counts whole days from this moment, ahead and back.
+        var board = await _renewals.BoardAsync(organizationId, userId, new RenewalBoardQuery(
+            Math.Max(1, (int)Math.Ceiling((end - now).TotalDays)), Math.Max(0, (int)Math.Ceiling((now - from).TotalDays))), ct);
+        if (!board.IsSuccess) return board.Error;
+        var renewals = board.Value.Columns.SelectMany(c => c.Cards)
+            .Where(c => c.EndsAtUtc >= from && c.EndsAtUtc < end && (stage == null || c.Stage == stage))
+            .OrderBy(c => c.EndsAtUtc).ThenBy(c => c.Name).ThenBy(c => c.MemberId).ThenBy(c => c.SubscriptionId)
+            .Select(c => new ClubRenewalLook(
+                c.MemberId, c.Name, c.Tier, c.MemberStatus, c.Source, c.SubscriptionId, c.SubscriptionName,
+                RegionalSettings.TodayIn(zone, c.EndsAtUtc), c.EndsAtUtc, c.DaysLeft, LookInput.Plain(c.Stage), c.StageSetByHand, c.OwnerName, c.LastContactAtUtc, c.Version)).ToList();
+        return Page(question, renewals, r => r.Stage) with { From = from, To = end };
+    }
+
+    // ── answers ──────────────────────────────────────────────────────────────
+
+    private static LookPage<T> Page<T>(ClubQuestion question, IReadOnlyList<T> all, Func<T, string>? state = null)
+    {
+        var (skip, take, page) = LookInput.Paging(question.Take, question.Page);
+        return new LookPage<T>(all.Count, page, all.Skip(skip).Take(take).ToList())
+        {
+            Groups = state == null ? null : all.GroupBy(state).Select(g => new LookGroup(g.Key, g.Count())).OrderByDescending(g => g.Count).ThenBy(g => g.Key).ToList(),
+        };
+    }
+
+    private static string? Start(string? text, int most) => text?.Length > most ? text[..most] + "…" : text;
+}
