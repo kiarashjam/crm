@@ -100,12 +100,12 @@ public class AssistantFindTests
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "Contacted", CreatedAtUtc = Now });
         });
 
-        // Ben called about her deal, which is a call with her; what she wrote herself is told apart, and so is a note.
+        // Ben called about her deal, which is a call with her; what she wrote herself is told apart, and so is a note. What stands over it is only on the record.
         var (yesterday, call) = ($"{Day(Now.AddDays(-1))}, e-mail, Ben Favre; last note on {Day(Now.AddDays(-1))}, Ben Favre", $"{Day(Now.AddDays(-6))}, call, Ben Favre; they wrote on {Day(Now.AddDays(-3))}");
-        foreach (var (client, last) in new[] { (world.Ben.Client, yesterday), (world.Anna.Client, call) })
+        foreach (var (client, last, more) in new[] { (world.Ben.Client, yesterday, ": \"note\", which may tell of a call or a visit"), (world.Anna.Client, call, null) })
         {
             foreach (var kind in new[] { "lead", "contact", "company", "deal" })
-                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(last, kind);
+                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(last + more, kind);
             var found = (await AskAsync(client, "search", new { words = new[] { "Käthi Keller", "Company membership", "Zara Dupont" }, kinds = new[] { "lead", "contact", "deal" } })).GetProperty("found")
                 .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
             found["Käthi Keller"].Should().EndWith($", last contact: {last}");

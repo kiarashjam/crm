@@ -85,7 +85,7 @@ public sealed class AssistantSearch : IAssistantSearch
             var id = Guid.Parse(h.Id);
             if (there.Contains(id)) return LookText.Join(", ", h.Detail, "can only be answered on the website");
             return !talks.TryGetValue(h.Kind, out var last) ? h.Detail : LookText.Join(", ",
-                [h.Detail, .. late[id].Take(2).Select(t => $"task \"{LookText.Clip(t.Title, FirstWords)}\" late since {LookText.Day(t.Due, zone)}"), $"last contact: {last[id].In(zone)}"]);
+                [h.Detail, .. late[id].Take(2).Select(t => $"task \"{LookText.Clip(t.Title, FirstWords)}\" late since {LookText.Day(t.Due, zone)}"), $"last contact: {last[id].In(zone, inFull: false)}"]);
         }
         return new LookFoundDto(
             answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, LookText.Join(", ", Detail(h), members.GetValueOrDefault(Guid.Parse(h.Id))), h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),

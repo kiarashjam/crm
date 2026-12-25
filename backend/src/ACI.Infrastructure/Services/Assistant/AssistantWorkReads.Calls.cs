@@ -34,8 +34,7 @@ public sealed partial class AssistantWorkReads
     /// </summary>
     private async Task<Result<object>> CallsAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
     {
-        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId && !l.IsConverted);
-        if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
+        var leads = LeadsOf(scope).Where(l => !l.IsConverted);
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
         var open = (await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct)).Where(l => l.State == "open" && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson)).ToList();
         var ids = open.Select(l => l.Id).ToList();

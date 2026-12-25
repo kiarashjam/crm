@@ -14,9 +14,9 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <param name="At">When the team last spoke to them, met them, wrote to them or tried to, or sent them a contract; null when nothing of it was put down.</param>
 /// <param name="What">What that was, what came of it, and who put it down.</param>
 /// <param name="They">When they last wrote or signed, or called and nobody took it.</param>
-/// <param name="Note">The last note about them, and whose.</param>
+/// <param name="Note">The last note about them, whose it is and what stands over it.</param>
 /// <param name="Written">The last entry of any kind that has words in it (<see cref="LastTalks.WordsAsync"/>).</param>
-internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At, string How)? They = null, (DateTime At, string By)? Note = null, (DateTime At, Guid Entry)? Written = null)
+internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At, string How)? They = null, (DateTime At, (string By, string? Title) Is)? Note = null, (DateTime At, Guid Entry)? Written = null)
 {
     public static readonly LastTalk None = new((DateTime?)null);
 
@@ -42,10 +42,11 @@ internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At,
     private static (DateTime At, T)? Later<T>((DateTime At, T)? one, (DateTime At, T)? another) => one == null || another?.At > one.Value.At ? another : one;
 
     /// <summary>In words. What they wrote and a note are said when they are newer: "never" beside a note of yesterday would be taken for "nobody knows them".</summary>
-    public string In(TimeZoneInfo zone) => LookText.Join("; ",
+    /// <param name="inFull">With what stands over the note, because many a call is only written down in one. A hit of the search leaves it out: it would look like words that were found.</param>
+    public string In(TimeZoneInfo zone, bool inFull = true) => LookText.Join("; ",
         At is DateTime at ? $"{LookText.Day(at, zone)}, {What}" : "no call, meeting or e-mail written down",
         They is { } they && !(they.At < At) ? $"they {they.How} on {LookText.Day(they.At, zone)}" : null,
-        Note is { } note && !(note.At < At) ? $"last note on {LookText.Day(note.At, zone)}, {note.By}" : null)!;
+        Note is { } note && !(note.At < At) ? $"last note on {LookText.Day(note.At, zone)}, {note.Is.By}{(inFull ? $"{(note.Is.Title is { } title ? $": \"{title}\"" : null)}, which may tell of a call or a visit" : null)}" : null)!;
 }
 
 /// <summary>Reads the <see cref="LastTalk"/> of records. Each that was asked for is in the answer.</summary>
@@ -56,7 +57,7 @@ internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At,
 /// </remarks>
 internal static class LastTalks
 {
-    private const int FirstWords = 240, Few = 100;
+    private const int FirstWords = 240, OfATitle = 60, Few = 100;
 
     private static readonly string[] Types = ["call", "meeting", "video", "demo", "email", "note"], CameToNothing = ["no_show", "cancelled", "rescheduled"];
 
@@ -113,14 +114,14 @@ internal static class LastTalks
     }
 
     /// <summary>The first words of what was last written about somebody, with its day and whose it is: ours, or what they wrote themselves.</summary>
-    public static async Task<Func<LastTalk?, (string? Ours, AssistantTheirWords? Theirs)>> WordsAsync(AppDbContext db, IEnumerable<LastTalk> talks, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
+    public static async Task<Func<LastTalk?, (string? Ours, AssistantTheirWords? Theirs)>> WordsAsync(AppDbContext db, IEnumerable<LastTalk> talks, Guid organizationId, TimeZoneInfo zone, CancellationToken ct, int letters = FirstWords)
     {
         var ids = talks.Select(t => t.Written?.Entry).OfType<Guid>().Distinct().ToList();
         var entries = (await db.Activities.AsNoTracking().Where(a => ids.Contains(a.Id)).ReadAsync(db, organizationId, 0, ids.Count, sales: false, null, ct)).ToDictionary(e => e.Id!.Value);
         return talk =>
         {
             if (talk?.Written is not { } written || !entries.TryGetValue(written.Entry, out var entry)) return (null, null);
-            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What == "email" ? "e-mail" : entry.What, entry.Who)}: {LookText.Clip(entry.Text, FirstWords)}";
+            var said = $"{LookText.Join(", ", LookText.Day(entry.When, zone), entry.What == "email" ? "e-mail" : entry.What, entry.Who)}: {LookText.Clip(entry.Text, letters)}";
             return entry.FromOutside ? (null, new(said)) : (said, null);
         };
     }
@@ -148,14 +149,14 @@ internal static class LastTalks
         return asked.Distinct().ToDictionary(id => id, id => of[id].Aggregate(LastTalk.None, (last, part) => last.And(part)));
     }
 
-    private sealed record Entry(Guid Id, Guid? LeadId, Guid? ContactId, Guid? DealId, string Type, string? Direction, string? Outcome, DateTime OccurredAtUtc, string Who, bool HasWords);
+    private sealed record Entry(Guid Id, Guid? LeadId, Guid? ContactId, Guid? DealId, string Type, string? Direction, string? Outcome, DateTime OccurredAtUtc, string Who, string? Title, bool HasWords);
 
     /// <summary>What stands on each of these records itself, whatever kind it is.</summary>
     private static async Task<Dictionary<Guid, LastTalk>> OnAsync(AppDbContext db, IReadOnlyCollection<Guid> records, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
         var written = WrittenDown(db, userId, organizationId).Where(a => Types.Contains(a.Type));
         Task<List<Entry>> ReadAsync(Expression<Func<Activity, bool>> which) => written.Where(which)
-            .Select(a => new Entry(a.Id, a.LeadId, a.ContactId, a.DealId, a.Type, a.Direction, a.Outcome, a.OccurredAtUtc, a.User.Name, (a.Body != null && a.Body != "") || (a.Subject != null && a.Subject != ""))).ToListAsync(ct);
+            .Select(a => new Entry(a.Id, a.LeadId, a.ContactId, a.DealId, a.Type, a.Direction, a.Outcome, a.OccurredAtUtc, a.User.Name, a.Type == "note" ? a.Subject : null, (a.Body != null && a.Body != "") || (a.Subject != null && a.Subject != ""))).ToListAsync(ct);
         // One kind of record after the other, for the same reason.
         List<Entry> entries = records.Count > Few ? await ReadAsync(a => true) :
         [
@@ -165,7 +166,7 @@ internal static class LastTalks
         ];
         var on = entries.DistinctBy(e => e.Id).SelectMany(e =>
         {
-            var talk = Of(e.Type, e.Direction, e.Outcome, e.OccurredAtUtc, e.Who) with { Written = e.HasWords ? (e.OccurredAtUtc, e.Id) : null };
+            var talk = Of(e.Type, e.Direction, e.Outcome, e.OccurredAtUtc, e.Who, LookText.Clip(e.Title, OfATitle)) with { Written = e.HasWords ? (e.OccurredAtUtc, e.Id) : null };
             return new[] { e.LeadId, e.ContactId, e.DealId }.OfType<Guid>().Distinct().Select(id => (Id: id, e.Type, At: e.OccurredAtUtc, Talk: talk));
         }).ToLookup(e => e.Id);
         // A contract is as hidden as the private deal it belongs to.
@@ -192,7 +193,7 @@ internal static class LastTalks
     }
 
     /// <summary>What one entry says; nothing, for a meeting that did not take place.</summary>
-    private static LastTalk Of(string type, string? direction, string? outcome, DateTime at, string who)
+    private static LastTalk Of(string type, string? direction, string? outcome, DateTime at, string who, string? title)
     {
         var (missed, writes) = (outcome switch
         {
@@ -204,7 +205,7 @@ internal static class LastTalks
         }, type == "email");
         return type switch
         {
-            "note" => new(null, Note: (at, who)),
+            "note" => new(null, Note: (at, (who, title))),
             _ when !ActivityFacts.IsOurResponse(type, direction, outcome) => new(null, They: (at, type == "call" ? "called" : "wrote")),
             _ when CameToNothing.Contains(outcome) => LastTalk.None,
             _ => new(at, LookText.Join(", ", writes ? "e-mail" : type, missed, who)) { Spoke = writes || missed != null ? null : at, Reached = missed == null ? at : null, Tried = !writes && missed != null },

@@ -72,6 +72,7 @@ public class AssistantToDoTests
         await Leaves(team.Owner, new { who = team.RepId }, "Call the bank", "Order chairs", "Send the flowers", "No day yet");
         await Leaves(team.Rep, new { who = "team" }, "Made for nobody", "Call the bank", "Order chairs", "Send the flowers", "No day yet");
         await Leaves(team.Rep, new { who = team.OwnerId }, "Made for nobody");
+        (await Leaves(team.Rep, new { who = "Nobody" }, "Made for nobody", "No day yet")).GetProperty("who").GetString().Should().Be("nobody", "whoever made them");
         foreach (var (who, scope) in new[] { (team.Rep, "me"), (team.Owner, "team") })
         {
             using var page = await ClaudeDoor.JsonAsync(await who.GetAsync($"/api/tasks?pageSize=100&status=todo&scope={(scope == "me" ? "mine" : "team")}"));
@@ -243,6 +244,8 @@ public class AssistantToDoTests
         (await Steps(team.Owner, new { }, "Berta Bär")).GetProperty("givenToNobody").GetInt32().Should().Be(1);
         await Steps(team.Reader, new { });
         await Steps(team.Owner, new { who = team.RepId }, "Dora Dürr", "Carl Chevrolet", "Anna Alt");
+        await Steps(team.Rep, new { who = "nobody" }, "Berta Bär");
+        await Steps(team.Rep, new { who = "nobody", calls = true }, "Berta Bär");
         await Steps(team.Rep, new { who = "team", words = "koniz" }, "Berta Bär");
         await Steps(team.Rep, new { words = "signature" }, "Carl Chevrolet");
         await Steps(team.Rep, new { calls = true }, "Carl Chevrolet", "Anna Alt");
@@ -256,6 +259,7 @@ public class AssistantToDoTests
         request[1].GetProperty("place").GetString().Should().Be("Café Glück");
         request[1].GetProperty("asked").GetString().Should().Be(Day(-2));
         await Requests(team.Rep, new { who = "me" }, "Carl Chevrolet");
+        await Requests(team.Rep, new { who = "nobody" }, "Berta Bär");
         await Requests(team.Rep, new { from = Day(3), to = Day(3) }, "Berta Bär");
         await Requests(team.Rep, new { words = "gluck" }, "Berta Bär");
 
@@ -427,7 +431,7 @@ public class AssistantToDoTests
         var named = await LeavesAsync(team.Rep, "contracts_out", new { words = "aebischer" }, "person", "Shirin Aebischer");
         var shirin = named.GetProperty("items")[0];
         shirin.GetProperty("phone").GetString().Should().Be("+41 44 555 03 03");
-        shirin.GetProperty("lastContact").GetString().Should().Be($"{Day(-20)}, contract sent, Olga Owner; last note on {Day(-12)}, Olga Owner");
+        shirin.GetProperty("lastContact").GetString().Should().Be($"{Day(-20)}, contract sent, Olga Owner; last note on {Day(-12)}, Olga Owner, which may tell of a call or a visit");
         shirin.GetProperty("lastEntry").GetString().Should().Be($"{Day(-12)}, note, Olga Owner: Wants to read it with her lawyer.");
         named.GetProperty("notListed").GetString()!.Split("; ").Should().BeEquivalentTo(
             $"Kathrin Aebischer: declined on {Day(-10)}, a reason is written on the contract in CadenceE", $"Noah Aebischer: voided on {Day(-10)}", $"Lina Aebischer: countersigned on {Day(-45)}");
@@ -488,7 +492,7 @@ public class AssistantToDoTests
         var tasks = (await LeavesAsync(team.Rep, "tasks", new { }, "title", "Beat de Weck anrufen", "Send the offer to Beat")).GetProperty("items");
         tasks[0].GetProperty("lastEntry").GetString().Should().Be($"{Day(-70)}, note, Olga Owner: Wants an offer for eight.");
         tasks[1].GetProperty("lastEntry").ValueKind.Should().Be(JsonValueKind.Null, "only who phones needs it");
-        tasks[0].GetProperty("lastContact").GetString().Should().Be($"no call, meeting or e-mail written down; last note on {Day(-70)}, Olga Owner");
+        tasks[0].GetProperty("lastContact").GetString().Should().Be($"no call, meeting or e-mail written down; last note on {Day(-70)}, Olga Owner, which may tell of a call or a visit");
         tasks.EnumerateArray().Should().OnlyContain(t => t.GetProperty("doNotContact").GetBoolean());
     }
 
@@ -542,6 +546,7 @@ public class AssistantToDoTests
     [InlineData("""{"what":"tasks","status":"completed","late":true}""", "invalid", "Only open tasks can be late.")]
     [InlineData("""{"what":"next_steps","from":"2026-01-01"}""", "invalid", "\"from\" is only for tasks, meeting_requests, contracts_out.")]
     [InlineData("""{"what":"next_steps","status":"open"}""", "invalid", "\"status\" is only for tasks, contracts_out.")]
+    [InlineData("""{"what":"contracts_out","who":"nobody"}""", "invalid", "\"nobody\" is only for tasks, next_steps, meeting_requests.")]
     [InlineData("""{"what":"contracts_out","status":"completed"}""", "unknown_choice", "There is no status \"completed\". Choose one of: open, declined.")]
     [InlineData("""{"what":"contracts_out","calls":true}""", "invalid", "\"calls\" is only for tasks, next_steps.")]
     [InlineData("""{"what":"tasks","from":"2026-02-01","to":"2026-01-01"}""", "invalid", "\"from\" and \"to\" are the wrong way round.")]

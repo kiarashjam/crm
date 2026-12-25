@@ -258,7 +258,7 @@ public class HubFieldsTests
         await team.App.ChangeAsync(db =>
         {
             var now = DateTime.UtcNow;
-            var nora = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora Novak", Email = "nora@example.com", Status = "New", CreatedAtUtc = now };
+            var nora = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora Novak", Email = "nora@example.com", Status = "New", Description = "A table for ten", CreatedAtUtc = now };
             db.Leads.Add(nora);
             // Nobody has to be told to call Nora: a call to her is a task already.
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ada Moser", Email = "ada@example.com", Status = "New", CreatedAtUtc = now });
@@ -269,6 +269,7 @@ public class HubFieldsTests
             foreach (var won in new bool?[] { null, true })
                 db.Deals.Add(new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Hotel membership", CompanyId = hotels.Id, IsWon = won, CreatedAtUtc = now });
             db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Title = "Call Nora", LeadId = nora.Id, CreatedAtUtc = now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, LeadId = nora.Id, Type = "email", Direction = "inbound", Subject = "Re: Welcome", OccurredAtUtc = now, CreatedAtUtc = now });
             db.MeetingBookings.Add(new MeetingBooking { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, BookingId = "1", Status = MeetingBookingStatuses.Requested, StartsAtUtc = now, CreatedAtUtc = now, UpdatedAtUtc = now });
             db.Contracts.Add(new Contract { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, Title = "Gold", CounterpartyName = "Nora Novak", CounterpartyEmail = "nora@example.com", Status = ContractStatuses.Sent, SentAtUtc = now, CreatedByUserId = team.OwnerId, CreatedAtUtc = now, UpdatedAtUtc = now });
             var sequence = new OutreachSequence { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, Name = "Outreach", Status = "active", CreatedAtUtc = now };
@@ -285,7 +286,7 @@ public class HubFieldsTests
         const string list = "total page state order otherStates note allHave groups.key groups.count groups.id groups.givenToNobody moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
         await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} givenToNobody quietAfter later groups.sum items.companyIs items.town items.madeBy sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
             + "items.created items.inStageSince items.daysInStage items.movedBy items.quietSince");
-        await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} neverContacted groups.outcome items.town items.townIs items.phone items.email items.status items.step items.nextStep items.source items.came items.waitingDays items.aloneSince items.score items.doNotContact items.contract");
+        await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} neverContacted groups.outcome items.town items.townIs items.phone items.email items.status items.step items.nextStep items.source items.came items.waitingDays items.aloneSince items.score items.doNotContact items.contract items.lastEntry items.strangers.message items.strangers.lastEntry");
         await Reads("companies", new { groupBy = "town", take = 20 }, "total page note allHave groups.key groups.count items.id items.name items.industry items.town items.contact.id items.contact.name items.contact.jobTitle items.contact.phone items.contact.email items.contact.doNotContact "
             + "items.people items.open.count items.open.sum items.won.count items.won.sum items.lastContact");
         await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.late items.assignee items.madeBy items.phone items.lastContact items.lastEntry items.strangers items.doNotContact items.about.kind items.about.id "

@@ -14,11 +14,11 @@ namespace ACI.Infrastructure.Services.Assistant;
 
 public sealed partial class AssistantWorkReads
 {
-    private const string Tasks = "tasks", NextSteps = "next_steps", MeetingRequests = "meeting_requests", ContractsOut = "contracts_out", Sequences = "sequences";
+    private const string Tasks = "tasks", NextSteps = "next_steps", MeetingRequests = "meeting_requests", ContractsOut = "contracts_out", Sequences = "sequences", Nobody = "nobody";
 
     /// <summary>What narrows every one of these lists.</summary>
-    /// <param name="Who">me, team, or a colleague's id, as asked or as this list takes it.</param>
-    /// <param name="Whose">The person <paramref name="Who"/> is; null for the team.</param>
+    /// <param name="Who">me, team, nobody, or a colleague's id, as asked or as this list takes it.</param>
+    /// <param name="Whose">The person <paramref name="Who"/> is; null for the team, and for what nobody was given.</param>
     private sealed record Scope(Guid UserId, Guid OrganizationId, string Who, Guid? Whose, AssistantRecordRef? Record, DateTime? From, DateTime? Before);
 
     public async Task<Result<object>> ToDoAsync(Guid userId, Guid organizationId, AssistantToDoQuery query, CancellationToken ct = default)
@@ -43,7 +43,8 @@ public sealed partial class AssistantWorkReads
 
         var who = MatchKeys.Fold(query.Who);
         if (who == "") who = what is Tasks or NextSteps && !asked.Words.Any && query.Record == null ? "me" : "team";
-        var whose = who switch { "team" => null, "me" => userId, _ => await ColleagueAsync(asked, who, organizationId, ct) };
+        var whose = who switch { "team" or Nobody => null, "me" => userId, _ => await ColleagueAsync(asked, who, organizationId, ct) };
+        OnlyOf(Nobody, who == Nobody ? who : null, Tasks, NextSteps, MeetingRequests);
         if (query.Record is { } record)
         {
             string[] kinds = what switch
@@ -93,6 +94,7 @@ public sealed partial class AssistantWorkReads
         var today = here.Start(here.DayOf(here.Now));
         var tasks = _db.TaskItems.AsNoTracking().VisibleTo(_db, scope.UserId, scope.OrganizationId);
         if (scope.Whose is Guid person) tasks = tasks.Where(WorkScope.TaskOf(person));
+        if (scope.Who == Nobody) tasks = tasks.Where(t => t.AssigneeId == null);
         tasks = status switch
         {
             open => tasks.Where(t => !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled),
@@ -192,14 +194,20 @@ public sealed partial class AssistantWorkReads
 
     // ── What to do next for each lead ────────────────────────────────────────
 
+    /// <summary>The leads of whoever was asked for. As My Work takes them: one given to nobody is the work of whoever made it.</summary>
+    private IQueryable<Lead> LeadsOf(Scope scope)
+    {
+        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId);
+        if (scope.Who == Nobody) leads = leads.Where(l => l.AssignedToUserId == null);
+        return scope.Whose is Guid person ? leads.Where(WorkScope.LeadOf(person)) : leads;
+    }
+
     /// <summary>The steps that are a call, as the tracker names them. Whom to phone is worked out from more than these (<see cref="CallsAsync"/>).</summary>
     private static readonly string[] CallSteps = ["start_outreach", "try_again"];
 
     private async Task<Result<object>> NextStepsAsync(Asked asked, Place here, Scope scope, bool? calls, CancellationToken ct)
     {
-        // As My Work takes them: a lead given to nobody is the work of whoever made it.
-        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId && !l.IsConverted);
-        if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
+        var leads = LeadsOf(scope).Where(l => !l.IsConverted);
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
 
         var judged = await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct);
@@ -227,8 +235,7 @@ public sealed partial class AssistantWorkReads
 
     private async Task<Result<object>> MeetingRequestsAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
     {
-        var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId);
-        if (scope.Whose is Guid person) leads = leads.Where(WorkScope.LeadOf(person));
+        var leads = LeadsOf(scope);
         if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
         var requests = _db.MeetingBookings.AsNoTracking().Where(b => b.OrganizationId == scope.OrganizationId && b.Status == MeetingBookingStatuses.Requested);
         if (scope.From is DateTime start) requests = requests.Where(b => b.StartsAtUtc >= start);
