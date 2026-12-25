@@ -43,6 +43,13 @@ public static class AssistantAddresses
         "POST /api/assistant/look/news",
         "POST /api/assistant/look/recap",
         "POST /api/assistant/look/reasons",
+        // As their pages show them to everybody: price lists, prepared emails, and what is sent by itself.
+        "GET /api/catalog",
+        "GET /api/products",
+        "GET /api/email-templates",
+        "GET /api/automations",
+        "GET /api/sequences",
+        "GET /api/campaigns",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
