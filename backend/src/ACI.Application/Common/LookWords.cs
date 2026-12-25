@@ -21,13 +21,17 @@ public sealed class LookWords
     private sealed class One(string said)
     {
         private readonly Word _word = new(said);
+        private readonly IReadOnlySet<string>? _town = NamesOf(said);
         private readonly Dictionary<string, double> _heard = new(StringComparer.Ordinal);
 
         public string Said { get; } = said;
         public string Plain { get; } = MatchKeys.Fold(said);
 
+        /// <summary>Whether it stands there as it is written, if only in a longer word. A town of few letters does not: "Sion" is in every "adhésion".</summary>
+        public bool IsIn(string text) => (_town == null || Plain.Length > 5) && text.Contains(Plain, StringComparison.Ordinal);
+
         public (string Word, double Like) Nearest(IEnumerable<string> there) => there.Select(w => (w, Like(w))).DefaultIfEmpty(("", 0)).MaxBy(b => b.Item2);
-        private double Like(string there) => _heard.TryGetValue(there, out var like) ? like : _heard[there] = Alike.Of(_word, new Word(there), name: true);
+        private double Like(string there) => _heard.TryGetValue(there, out var like) ? like : _heard[there] = _town?.Contains(Word.MakePlain(there)) == true ? 1 : Alike.Of(_word, new Word(there), name: true);
     }
 
     private sealed class Wording(string words)
@@ -53,13 +57,13 @@ public sealed class LookWords
     {
         if (_wordings.Count == 0) return true;
         var text = MatchKeys.Fold(string.Join('\n', texts));
-        if (_wordings.Exists(w => w.Asked.TrueForAll(a => text.Contains(a.Plain, StringComparison.Ordinal)))) return true;
+        if (_wordings.Exists(w => w.Asked.TrueForAll(a => a.IsIn(text)))) return true;
 
         var there = Each(texts);
         var near = new List<string>();
         foreach (var wording in _wordings)
         {
-            var nearest = wording.Asked.Where(a => !text.Contains(a.Plain, StringComparison.Ordinal)).ToDictionary(m => m, m => m.Nearest(there));
+            var nearest = wording.Asked.Where(a => !a.IsIn(text)).ToDictionary(m => m, m => m.Nearest(there));
             if (nearest.Values.All(n => n.Like >= Same)) return true;
             if (nearest.Values.All(n => n.Like >= SearchIndex.Sure)) near.Add(string.Join(' ', nearest.Values.Where(n => n.Like < Same).Select(n => n.Word)));
             foreach (var a in wording.Asked) if (!nearest.TryGetValue(a, out var n) || n.Like >= Same) Count(wording.Alone, a.Said);
@@ -85,6 +89,12 @@ public sealed class LookWords
             alone.Count == 0 ? null : $"Nothing has all {(_wordings.Count > 1 ? "the words of one wording" : "of these words")}. Alone: {string.Join("; ", alone)}.",
         ]);
     }
+
+    /// <summary>Whether two towns are the same one, whoever wrote them down in which language: "Genf" is "Genève".</summary>
+    public static bool IsSameTown(string one, string other) => Compared(one).SequenceEqual(Compared(other)) || NamesOf(one)?.Contains(Word.MakePlain(other.Trim())) == true;
+
+    /// <summary>What a town is called in each language, as the search has it; null for any other word.</summary>
+    private static IReadOnlySet<string>? NamesOf(string word) => new Question(word).Parts is [{ Same: { } names, Kinds: [], Month: 0 }] ? names : null;
 
     /// <summary>The words of a text as they are compared: "Müller" is "Mueller" and "Zoë" is "ZOE".</summary>
     public static string[] Compared(string? text) => Texts.Words(text ?? "").Select(w => new Word(w).Fold).ToArray();

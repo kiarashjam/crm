@@ -212,6 +212,15 @@ public class AssistantLeadsTests
         anywhere.GetProperty("note").GetString().Should().Be(
             "None with this name is known to be from there. Listed is one of whom nobody wrote down the town or the company's: it may be the one. 1 lead is from there, whatever the words.");
 
+        // On the website each writes the town in their own language, and some with its number.
+        Names(await LookAsync(team.Rep, "leads", new { town = "Genf" })).Should().Equal("Waits longest");
+        await team.App.ChangeAsync(db => db.Leads.Single(l => l.Name == "Waits too").City = "1800 Vevey");
+        var both = await LookAsync(team.Rep, "leads", new { town = "Vevey" });
+        Names(both).Should().Equal("Called twice");
+        both.GetProperty("note").GetString().Should().StartWith("Not in this list, because it may be another place: \"1800 Vevey\".");
+        Names(await LookAsync(team.Rep, "leads", new { town = "1800" })).Should().Equal("Waits too");
+        await team.App.ChangeAsync(db => db.Leads.Single(l => l.Name == "Waits too").City = null);
+
         var nowhere = await LookAsync(team.Rep, "leads", new { town = "Bern", sources = new[] { "Website" } });
         nowhere.GetProperty("total").GetInt32().Should().Be(0);
         nowhere.GetProperty("note").GetString().Should().Be("No lead, and no lead's company, is written down in \"Bern\". Towns that are: Genève, Vevey. Not in this list: 1 more of whom nobody wrote down the town or the company's.");

@@ -123,14 +123,20 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
             return holding;
         }
 
-        /// <summary>The same for a town, folded. That nobody is from there is an answer and no mistake, so it is said and not refused.</summary>
+        /// <summary>
+        /// The same for a town, folded, in whichever language somebody wrote it. That nobody is from there is an answer and
+        /// no mistake, so it is said and not refused.
+        /// </summary>
         public IReadOnlySet<string>? PickTown(string? asked, IEnumerable<string?> there, string whose)
         {
             if (Blank(asked) is not { } town) return null;
             var towns = there.OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
-            var holding = Holding(MatchKeys.Fold(town), towns.Append(NoTown));
-            if (holding.Count == 0) Say($"No {whose} is written down in \"{town}\". Towns that are: {LookText.Join(", ", [.. towns.Take(20)]) ?? "none"}.");
-            return holding;
+            var same = towns.Where(t => LookWords.IsSameTown(town, t)).ToList();
+            var holding = towns.Append(NoTown).Except(same).Where(t => MatchKeys.Fold(t).Contains(MatchKeys.Fold(town))).ToList();
+            if (same.Count + holding.Count == 0) Say($"No {whose} is written down in \"{town}\". Towns that are: {LookText.Join(", ", [.. towns.Take(20)]) ?? "none"}.");
+            // "1003 Lausanne" is the same place and "Le Mont-sur-Lausanne" is not.
+            if (same.Count > 0 && holding.Count > 0) Say($"Not in this list, because it may be another place: {string.Join(", ", holding.Take(10).Select(t => $"\"{t}\""))}.");
+            return (same.Count > 0 ? same : holding).Select(MatchKeys.Fold).ToHashSet();
         }
 
         /// <summary>What was typed just so, else all that hold it.</summary>
