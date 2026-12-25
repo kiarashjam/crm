@@ -167,6 +167,9 @@ public sealed partial class AssistantWorkReads
             AllHave = AllHave(found, ("state", d => d.State), ("stage", d => d.Stage), ("pipeline", d => d.Pipeline), ("owner", d => d.Owner ?? "nobody")),
             QuietAfter = query.Quiet == null ? null : pipelines.DefaultIfEmpty(new(default, "All deals", null)).DistinctBy(p => p.Name).ToDictionary(p => p.Name, p => DaysOf(p.Id) is > 0 and var days ? $"{days} days" : "never"),
         };
+        // A franc and a euro are never compared: first the currency that most of the money is in.
+        var currencies = answer.Sum!.Keys.ToList();
+        decimal[] Worth(List<DealFacts> of) { var sum = Money(of); return currencies.Select(c => sum.GetValueOrDefault(c)).ToArray(); }
         if (groupBy != null)
         {
             var monthOf = state switch { "open" => "closes", "all" => "created", _ => "closedOn" };
@@ -179,16 +182,15 @@ public sealed partial class AssistantWorkReads
                 "company" => (d.CompanyId, d.Company ?? NoCompany),
                 "loss_reason" => (null, d.Reason),
                 _ => (null, MonthOf(monthOf switch { "closes" => ClosesOn(d), "created" => here.DayOf(d.CreatedAtUtc), _ => ClosedOn(d) })),
-            }, months: groupBy == "month", (group, of) => group with { Sum = Money(of), GivenToNobody = groupBy == "owner" ? of.Count(d => d.OwnerId == null) : null });
+            }, months: groupBy == "month", (group, of) => group with { Sum = Money(of), GivenToNobody = groupBy == "owner" ? of.Count(d => d.OwnerId == null) : null },
+                worth: sort == "amount" && groupBy != "month" ? Worth : null);
             answer = answer with { Groups = groups, MoreGroups = more, MonthOf = groupBy == "month" ? monthOf : null };
             if (query.Take == null) return answer;
         }
         if (asked.Take == 0) return answer;
 
-        var currencies = answer.Sum!.Keys.ToList();
         var page = PageOf(asked, (sort switch
         {
-            // A franc and a euro are never compared: first the currency that most of the money is in.
             "amount" => found.OrderBy(d => d.Amount == null).ThenBy(d => currencies.IndexOf(CurrencyOf(d))).ThenByDescending(d => d.Amount),
             "newest" => found.OrderByDescending(d => d.CreatedAtUtc),
             "oldest" => found.OrderBy(d => d.CreatedAtUtc),

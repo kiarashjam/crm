@@ -126,6 +126,16 @@ public class AssistantDealsTests
     }
 
     [Fact]
+    public async Task TheGroupsWithTheMostMoneyCanComeFirst()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage" })).Should().Equal("Enquiry", "No stage", "Proposal", "Tour");
+        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage", sort = "amount" })).Should().Equal("Enquiry", "Proposal", "Tour", "No stage");
+    }
+
+    [Fact]
     public async Task AStageThatClosesADealIsNotSaidToBeEmpty()
     {
         await using var team = await OpenAsync();
