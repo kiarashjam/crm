@@ -16,18 +16,24 @@ namespace ACI.Infrastructure.Services.Assistant;
 public sealed class AssistantNews : IAssistantNews
 {
     private const int DaysBack = 31;
+    private const int FirstLetters = 300; // of what somebody wrote
+    private const int OfTheRest = 8;
+
+    /// <summary>What the news is about, in the order it is told.</summary>
+    private enum Part { ForThem, Done, People, Rest }
 
     /// <summary>
-    /// The sorts of news, in the order they are told, and what each is counted under. A record is told once,
-    /// by its first sort here, so that an answered request is not told as one still waiting.
+    /// The sorts of news, and what each is counted under. A record is told once, by its first sort here,
+    /// so that an answered request is not told as one still waiting.
     /// </summary>
-    private static readonly (string What, string Count)[] Sorts =
+    private static readonly (string What, string Count, Part Part)[] Sorts =
     [
-        ("meeting_answered", "meetings_answered"), ("meeting_asked", "meetings_asked"), ("customer_wrote", "customers_wrote"), ("task_given", "tasks_given"),
-        ("deal_won", "deals_won"), ("deal_lost", "deals_lost"), ("deal_given", "deals_given"), ("lead_given", "leads_given"),
-        ("application_decided", "applications_decided"), ("new_application", "new_applications"), ("renewal_decided", "renewals_decided"),
-        ("new_lead", "new_leads"), ("deal_moved", "deals_moved"), ("new_deal", "new_deals"),
-        ("booking_cancelled", "bookings_cancelled"), ("new_booking", "new_bookings"), ("event_signup", "event_signups"),
+        ("task_comment", "task_comments", Part.ForThem), ("mention", "mentions", Part.ForThem), ("customer_wrote", "customers_wrote", Part.ForThem),
+        ("meeting_answered", "meetings_answered", Part.Done), ("meeting_asked", "meetings_asked", Part.ForThem), ("task_given", "tasks_given", Part.ForThem),
+        ("deal_won", "deals_won", Part.Done), ("deal_lost", "deals_lost", Part.Done), ("deal_given", "deals_given", Part.ForThem), ("lead_given", "leads_given", Part.ForThem),
+        ("application_decided", "applications_decided", Part.Done), ("renewal_decided", "renewals_decided", Part.Done), ("deal_moved", "deals_moved", Part.Done),
+        ("new_application", "new_applications", Part.People), ("new_member", "new_members", Part.People), ("event_signup", "event_signups", Part.People),
+        ("new_lead", "new_leads", Part.Rest), ("new_deal", "new_deals", Part.Rest), ("booking_cancelled", "bookings_cancelled", Part.Rest), ("new_booking", "new_bookings", Part.Rest),
     ];
 
     private readonly AppDbContext _db;
@@ -38,8 +44,11 @@ public sealed class AssistantNews : IAssistantNews
     private sealed class Row
     {
         public Guid Id { get; init; }
+        /// <summary>For what one record can have several of: which one.</summary>
+        public Guid? Of { get; init; }
         public DateTime? When { get; init; }
         public string Title { get; init; } = "";
+        public string? Wrote { get; init; }
         public Guid? By { get; init; }
         public string? ByName { get; init; }
         public bool Outside { get; init; }
@@ -56,18 +65,21 @@ public sealed class AssistantNews : IAssistantNews
     }
 
     /// <summary>One person's question, and the news gathered for it.</summary>
-    private sealed record Gathering(Guid OrganizationId, Guid UserId, DateTime Since, int Most, TimeZoneInfo Zone, string Currency, CancellationToken Ct)
+    private sealed record Gathering(Guid OrganizationId, Guid UserId, DateTime Since, DateTime Until, int Most, TimeZoneInfo Zone, string Currency, CancellationToken Ct)
     {
         public Dictionary<string, int> Counts { get; } = new();
+        public Dictionary<string, int> Mine { get; } = new();
         public List<(string What, string Kind, Row Row, string? Detail)> Items { get; } = new();
 
-        /// <param name="counted">How many there were, when that is not the number of <paramref name="rows"/>.</param>
-        public async Task AddAsync(string what, string kind, IQueryable<Row> rows, Func<Row, string?> detail, int? counted = null)
+        /// <param name="counted">How many there were and how many of them this person's, when that is not the number of <paramref name="rows"/>.</param>
+        public async Task AddAsync(string what, string kind, IQueryable<Row> rows, Func<Row, string?> detail, (int All, int Mine)? counted = null)
         {
-            rows = rows.Where(r => r.When >= Since);
-            var count = counted ?? await rows.CountAsync(Ct);
+            rows = rows.Where(r => r.When >= Since && r.When < Until);
+            var (count, mine) = counted ?? (await rows.CountAsync(Ct), await rows.CountAsync(r => r.By == UserId, Ct));
             if (count == 0) return;
-            Counts[Sorts.First(s => s.What == what).Count] = count;
+            var word = Sorts.First(s => s.What == what).Count;
+            Counts[word] = Counts.GetValueOrDefault(word) + count;
+            if (mine > 0) Mine[word] = mine;
             // What this person did they know.
             var others = await rows.Where(r => r.By != UserId).OrderByDescending(r => r.When).ThenBy(r => r.Id).Take(Most).ToListAsync(Ct);
             Items.AddRange(others.Select(r => (what, kind, r, detail(r))));
@@ -91,23 +103,29 @@ public sealed class AssistantNews : IAssistantNews
         if (start > now) return DomainErrors.AssistantLook.Invalid("\"since\" is still to come.");
         if (start < RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(zone, now).AddDays(-DaysBack), zone))
             return DomainErrors.AssistantLook.Invalid($"\"since\" is at most {DaysBack} days back.");
+        var end = DateTime.MaxValue;
+        if (question.Until != null && LookInput.Moment("until", question.Until, zone, out end) is { } wrongEnd) return wrongEnd;
+        if (end <= start) return DomainErrors.AssistantLook.Invalid("The period ends before it starts.");
 
         var size = Math.Clamp(question.Take ?? 40, 1, 100);
-        var news = new Gathering(organizationId, userId, start, Math.Max(5, size / 4), zone, org.Currency, ct);
+        var news = new Gathering(organizationId, userId, start, end, Math.Max(5, size / 4), zone, org.Currency, ct);
         await WorkAsync(news, !org.SalesModuleOff);
         if (!org.SalesModuleOff) await SalesAsync(news);
         if (!org.ClubModuleOff) await ClubAsync(news);
 
-        var told = news.Items.OrderBy(i => Array.FindIndex(Sorts, s => s.What == i.What)).DistinctBy(i => (i.Kind, i.Row.Id)).Take(size).ToList();
+        var once = news.Items.OrderBy(i => Array.FindIndex(Sorts, s => s.What == i.What)).DistinctBy(i => (i.Kind, i.Row.Id, i.Row.Of)).ToLookup(i => Sorts.First(s => s.What == i.What).Part);
+        // Of the rest a few of each sort: two hundred new leads are a number, not news.
+        var few = once[Part.Rest].GroupBy(i => i.What).SelectMany(sort => sort.Select((item, place) => (item, place))).OrderBy(i => i.place).Take(OfTheRest).Select(i => i.item);
+        var told = new[] { once[Part.ForThem], once[Part.Done], once[Part.People], few }.SelectMany(part => part.OrderByDescending(i => i.Row.When)).Take(size).ToList();
         var ids = told.Select(i => i.Row.By).OfType<Guid>().Distinct().ToList();
         var names = await _db.Users.Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
-        return new NewsAnswer(start, news.Counts, told.Select(i => new NewsItem(
+        return new NewsAnswer(start, question.Until == null ? null : end, news.Counts, news.Mine.Count == 0 ? null : news.Mine, told.Select(i => new NewsItem(
             i.Row.When!.Value, i.What, i.Kind, i.Row.Id, i.Row.Title, string.IsNullOrWhiteSpace(i.Detail) ? null : i.Detail,
-            i.Row.ByName ?? (i.Row.By is Guid by ? names.GetValueOrDefault(by) : null), i.Row.Outside)).ToList());
+            i.Row.ByName ?? (i.Row.By is Guid by ? names.GetValueOrDefault(by) : null), i.Row.Outside, LookText.Clip(i.Row.Wrote, FirstLetters))).ToList());
     }
 
     private IQueryable<AuditEvent> History(Gathering news, string type, string action) =>
-        _db.AuditEvents.Where(a => a.OrganizationId == news.OrganizationId && a.EntityType == type && a.Action == action);
+        _db.AuditEvents.Where(a => a.OrganizationId == news.OrganizationId && a.EntityType == type && a.Action == action && a.CreatedAtUtc < news.Until);
 
     /// <summary>
     /// This person's records by who handed them over last, and when. One that nobody handed over keeps the
@@ -139,19 +157,49 @@ public sealed class AssistantNews : IAssistantNews
                 && _db.OutboundMessages.Any(m => m.Id == mail.OutboundMessageId && m.RepliedAtUtc <= mail.ReceivedAtUtc)
             select new Row
             {
-                Id = entry.Id, When = mail.ReceivedAtUtc, By = null, Outside = true, Text = mail.Subject,
+                Id = entry.Id, When = mail.ReceivedAtUtc, By = null, Outside = true, Text = mail.Subject, Wrote = entry.Body,
                 Title = entry.Lead != null ? entry.Lead.Name : entry.Contact != null ? entry.Contact.Name : mail.FromAddress,
+                Mine = entry.UserId == news.UserId, State = entry.User.Name,
             },
-            r => r.Text);
+            r => LookText.Join(", ", r.Text, r.Mine ? null : $"an answer to {r.State}"));
 
+        var tasks = _db.TaskItems.VisibleTo(_db, news.UserId, news.OrganizationId);
+        await TellThemAsync(news, tasks);
         await news.AddAsync("task_given", "task",
-            Given(news, "task", _db.TaskItems.VisibleTo(_db, news.UserId, news.OrganizationId)
+            Given(news, "task", tasks
                 .Where(t => !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled)
                 .Select(t => new Row
                 {
                     Id = t.Id, When = t.CreatedAtUtc, By = t.UserId, Title = t.Title, Mine = t.AssigneeId == news.UserId, Outside = false, Text = null, Starts = t.DueDateUtc,
                 })),
             r => r.Starts == null ? null : $"due {news.At(r.Starts, "ddd d MMM")}");
+    }
+
+    /// <summary>What colleagues wrote for this person: comments on the tasks they work or made, and whatever names them as "@Anna". It is what their bell rings for.</summary>
+    private async Task TellThemAsync(Gathering news, IQueryable<TaskItem> tasks)
+    {
+        var people = await _db.OrganizationMembers.Where(m => m.OrganizationId == news.OrganizationId).Select(m => new Mentions.Person(m.UserId, m.User.Name, m.User.Email)).ToListAsync(news.Ct);
+        var called = "@" + (people.FirstOrDefault(p => p.UserId == news.UserId)?.Name ?? "").Split(' ')[0];
+        List<Guid> Naming(IEnumerable<(Guid Id, string? Text)> texts) => texts.Where(t => Mentions.Find(t.Text, people).Contains(news.UserId)).Select(t => t.Id).ToList();
+
+        var comments = from c in _db.TaskComments
+                       join t in tasks on c.TaskItemId equals t.Id
+                       select new { c.Id, c.Body, c.AuthorId, c.CreatedAtUtc, Task = t.Id, t.Title, Mine = t.AssigneeId == news.UserId || t.UserId == news.UserId };
+        var naming = Naming((await comments.Where(c => !c.Mine && c.CreatedAtUtc >= news.Since && c.CreatedAtUtc < news.Until && c.Body.Contains(called)).Select(c => new { c.Id, c.Body }).ToListAsync(news.Ct))
+            .Select(c => (c.Id, (string?)c.Body)));
+        await news.AddAsync("task_comment", "task",
+            comments.Where(c => c.Mine || naming.Contains(c.Id)).Select(c => new Row { Id = c.Task, Of = c.Id, When = c.CreatedAtUtc, By = c.AuthorId, Title = c.Title, Wrote = c.Body }), _ => null);
+
+        var entries = _db.Activities.VisibleTo(_db, news.UserId, news.OrganizationId).Where(a => a.UserId != news.UserId && a.Type != "system" && a.Direction != ActivityFacts.Inbound);
+        var named = Naming((await entries.Where(a => a.CreatedAtUtc >= news.Since && a.CreatedAtUtc < news.Until && (a.Body!.Contains(called) || a.Subject!.Contains(called)))
+            .Select(a => new { a.Id, a.Subject, a.Body }).ToListAsync(news.Ct)).Select(a => (a.Id, (string?)Mentions.TextOf(a.Subject, a.Body))));
+        if (named.Count == 0) return;
+        foreach (var sort in (await entries.Where(a => named.Contains(a.Id)).Select(a => a.Type).Distinct().ToListAsync(news.Ct)).GroupBy(t => LookKinds.OfActivity(t)!))
+            await news.AddAsync("mention", sort.Key, entries.Where(a => named.Contains(a.Id) && sort.Contains(a.Type)).Select(a => new Row
+            {
+                Id = a.Id, When = a.CreatedAtUtc, By = a.UserId, Text = a.Subject, Wrote = a.Body,
+                Title = a.Lead != null ? a.Lead.Name : a.Contact != null ? a.Contact.Name : a.Deal != null ? a.Deal.Name : "",
+            }), r => r.Text);
     }
 
     // ── Sales ────────────────────────────────────────────────────────────────
@@ -208,8 +256,9 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("deal_moved", "deal",
             from move in _db.DealStageChanges
             join d in deals on move.DealId equals d.Id
-            // Each deal's latest move. The first is where it was made, and one that is closed was won or lost.
-            where d.IsWon == null && move.FromStageName != null && !_db.DealStageChanges.Any(later => later.DealId == move.DealId && later.ChangedAtUtc > move.ChangedAtUtc)
+            // Each deal's latest move. The first is where it was made, and one that was closed was won or lost.
+            where (d.IsWon == null || d.ClosedAtUtc >= news.Until) && move.FromStageName != null
+                && !_db.DealStageChanges.Any(later => later.DealId == move.DealId && later.ChangedAtUtc > move.ChangedAtUtc && later.ChangedAtUtc < news.Until)
             select new Row { Id = d.Id, When = move.ChangedAtUtc, By = move.ChangedByUserId, Title = d.Name, State = move.FromStageName, Text = move.ToStageName },
             r => $"from {r.State} to {r.Text}");
     }
@@ -233,6 +282,11 @@ public sealed class AssistantNews : IAssistantNews
                 Title = a.FirstName + " " + a.LastName, Text = a.RequestedTier, State = a.Status,
                 Outside = a.Source == ApplicationSources.PublicForm,
             }), Application);
+        // Whoever came by an application is told as decided.
+        var members = _db.ClubMembers.Where(m => m.OrganizationId == news.OrganizationId && m.ErasedAtUtc == null && m.JoinedAtUtc >= news.Since && m.JoinedAtUtc < news.Until && m.JoinedAtUtc <= DateTime.UtcNow);
+        await news.AddAsync("new_member", "member",
+            members.Where(m => !applications.Any(a => a.MemberId == m.Id)).Select(m => new Row { Id = m.Id, When = m.JoinedAtUtc, By = null, Title = m.FirstName + " " + m.LastName, Text = m.Tier }),
+            r => r.Text, (await members.CountAsync(news.Ct), 0));
         await news.AddAsync("renewal_decided", "member",
             from r in _db.ClubRenewals
             join m in _db.ClubMembers on r.MemberId equals m.Id
@@ -265,13 +319,13 @@ public sealed class AssistantNews : IAssistantNews
             }), Booking);
 
         // An event is told once, with how many signed up, and counted by the sign-ups.
-        var signups = _db.ClubEventRegistrations.Where(r => r.OrganizationId == news.OrganizationId && r.RegisteredAtUtc >= news.Since && r.Status != RegistrationStatuses.Cancelled);
+        var signups = _db.ClubEventRegistrations.Where(r => r.OrganizationId == news.OrganizationId && r.RegisteredAtUtc >= news.Since && r.RegisteredAtUtc < news.Until && r.Status != RegistrationStatuses.Cancelled);
         await news.AddAsync("event_signup", "event",
             from s in signups.Where(r => r.CreatedByUserId != news.UserId).GroupBy(r => r.EventId)
                 .Select(g => new { EventId = g.Key, Last = g.Max(r => r.RegisteredAtUtc), People = g.Count(), Waiting = g.Count(r => r.Status == RegistrationStatuses.Waitlisted) })
             join e in _db.ClubEvents on s.EventId equals e.Id
             select new Row { Id = e.Id, When = s.Last, By = null, Title = e.Name, Starts = e.StartAtUtc, People = s.People, Waiting = s.Waiting },
             r => $"{r.People} signed up for {news.At(r.Starts)}{(r.Waiting == 0 ? "" : $", {r.Waiting} of them on the waiting list")}",
-            await signups.CountAsync(news.Ct));
+            (await signups.CountAsync(news.Ct), await signups.CountAsync(r => r.CreatedByUserId == news.UserId, news.Ct)));
     }
 }

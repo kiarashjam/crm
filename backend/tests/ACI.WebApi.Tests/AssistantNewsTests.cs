@@ -13,15 +13,19 @@ namespace ACI.WebApi.Tests;
 /// </summary>
 public class AssistantNewsTests
 {
-    private static async Task<JsonElement> NewsAsync(HttpClient person, string? since = null, int? take = null) =>
-        await AnswerAsync(await person.PostAsync("/api/assistant/look/news", Body(new { since = since ?? Named(0), take })));
+    private static async Task<JsonElement> NewsAsync(HttpClient person, string? since = null, int? take = null, string? until = null) =>
+        await AnswerAsync(await person.PostAsync("/api/assistant/look/news", Body(new { since = since ?? Named(0), until, take })));
 
     /// <summary>One line for each thing told: "deal_won Villa: CHF 20,000 (sales_rep)".</summary>
     private static List<string> Told(JsonElement news) => Items(news).Select(i =>
         $"{i.GetProperty("what")} {i.GetProperty("title")}{(i.GetProperty("detail").GetString() is { } detail ? $": {detail}" : "")}{(i.GetProperty("who").GetString() is { } who ? $" ({who.Split('@')[0]})" : "")}").ToList();
 
-    private static string Counts(JsonElement news) =>
-        string.Join(", ", news.GetProperty("counts").EnumerateObject().Select(c => $"{c.Name} {c.Value}").Order());
+    private static string Counts(JsonElement news, string which = "counts") =>
+        news.GetProperty(which) is { ValueKind: JsonValueKind.Object } counts ? string.Join(", ", counts.EnumerateObject().Select(c => $"{c.Name} {c.Value}").Order()) : "";
+
+    /// <summary>What somebody wrote, as it is passed on: "Call Nora: She rang back (owner)".</summary>
+    private static List<string> Written(JsonElement news) => Items(news).Where(i => i.GetProperty("text").ValueKind == JsonValueKind.String)
+        .Select(i => $"{i.GetProperty("title")}: {i.GetProperty("text")}{(i.GetProperty("who").GetString() is { } who ? $" ({who.Split('@')[0]})" : "")}").ToList();
 
     /// <summary>A pipeline with two steps and the one that wins.</summary>
     private static async Task<(Guid Pipeline, Guid First, Guid Second, Guid Won)> PipelineAsync(HttpClient owner)
@@ -54,9 +58,10 @@ public class AssistantNewsTests
         var news = await NewsAsync(owner);
 
         Told(news).Should().Equal(
-            "deal_won Villa: CHF 20,000 (sales_rep)", "deal_lost Barn: CHF 100, Too far away (sales_rep)",
-            "new_lead Nora Weiss: Website (sales_rep)", "deal_moved Loft: from Qualified to Proposal (sales_rep)");
+            ["deal_lost Barn: CHF 100, Too far away (sales_rep)", "deal_moved Loft: from Qualified to Proposal (sales_rep)", "deal_won Villa: CHF 20,000 (sales_rep)", "new_lead Nora Weiss: Website (sales_rep)"],
+            "the newest comes first, and a new lead after what became of the deals");
         Counts(news).Should().Be("deals_lost 1, deals_moved 2, deals_won 1, new_deals 4, new_leads 2");
+        Counts(news, "mine").Should().Be("deals_moved 1, new_deals 1, new_leads 1", "that is why they are counted and not told");
         Items(news).Should().OnlyContain(i => !i.GetProperty("fromOutside").GetBoolean());
         Told(await NewsAsync(rep)).Should().BeEquivalentTo("new_lead Otto Own (owner)", "deal_moved My own: from Qualified to Proposal (owner)");
     }
@@ -81,7 +86,8 @@ public class AssistantNewsTests
         var news = await NewsAsync(rep);
 
         Told(news).Should().Equal(
-            $"task_given Call Nora: due {Said(3)} (owner)", "deal_given Open (owner)", "lead_given Nora Weiss: Website (owner)");
+            $"task_given Call Nora: due {Said(3)} (owner)", "lead_given Nora Weiss: Website (owner)", "deal_given Open (owner)");
+        Counts(news, "mine").Should().BeEmpty();
         Counts(news).Should().Be("deals_given 1, leads_given 1, new_deals 1, new_leads 1, tasks_given 1");
         Counts(await NewsAsync(owner)).Should().Be("deals_moved 1, new_deals 2, new_leads 1", "it is the owner's own deal");
     }
@@ -131,6 +137,8 @@ public class AssistantNewsTests
             "customer_wrote carla@example.com: Re: Welcome", "new_lead Asked", "new_lead Answered", "new_lead Called off");
         Counts(news).Should().Be("customers_wrote 1, meetings_answered 2, meetings_asked 3, new_leads 3");
         Items(news).Should().OnlyContain(i => i.GetProperty("fromOutside").GetBoolean(), "strangers typed their names and what they write");
+        Written(news).Should().Equal("carla@example.com: I have three questions");
+        Told(await NewsAsync(rep)).Should().Contain("customer_wrote carla@example.com: Re: Welcome, an answer to owner@example.com", "it is not to them");
 
         await app.ChangeAsync(db => db.Organizations.Single(o => o.Id == club).SalesModuleOff = true);
         Told(await NewsAsync(owner)).Should().Equal("customer_wrote carla@example.com: Re: Welcome");
@@ -161,11 +169,12 @@ public class AssistantNewsTests
 
         var (tomorrow, evening) = ($"{Said(1)}, 10:00 to 11:00", $"{Said(5)}, 18:00");
         Told(news).Should().Equal(
-            "application_decided Carla Blanc: Gold, waitlisted (membership_director)", "renewal_decided Anna Keller: will not renew (membership_director)",
+            "renewal_decided Anna Keller: will not renew (membership_director)", "application_decided Carla Blanc: Gold, waitlisted (membership_director)",
+            $"event_signup Concert: 2 signed up for {evening}, 1 of them on the waiting list",
             $"booking_cancelled Beat Keller: Boardroom, {tomorrow}, 2 people, cancelled (membership_director)",
-            $"new_booking Anna Keller: Boardroom, {tomorrow}, 2 people (membership_director)",
-            $"event_signup Concert: 2 signed up for {evening}, 1 of them on the waiting list");
+            $"new_booking Anna Keller: Boardroom, {tomorrow}, 2 people (membership_director)");
         Counts(news).Should().Be("applications_decided 1, bookings_cancelled 2, event_signups 3, new_applications 1, new_bookings 3, renewals_decided 1");
+        Counts(news, "mine").Should().Be("bookings_cancelled 1, event_signups 1, new_bookings 2");
 
         await app.ChangeAsync(db => db.Organizations.Single(o => o.Id == club).ClubModuleOff = true);
         Counts(await NewsAsync(owner)).Should().BeEmpty();
@@ -200,6 +209,88 @@ public class AssistantNewsTests
         Items(news).Skip(1).Select(i => i.GetProperty("title").GetString()).Should().Equal(Enumerable.Range(0, 6).Select(i => $"Guest {i}"), "a quarter of the places, the newest first");
         news.GetProperty("counts").GetProperty("new_bookings").GetInt32().Should().Be(30);
         Items(await NewsAsync(owner, take: 1)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WhatAColleagueWroteForMeComesFirst_WithTheirWords()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        var rep = await ColleagueAsync(app, owner, club, "sales_rep");
+        var me = (await AnswerAsync(await rep.GetAsync("/api/auth/me"))).GetProperty("id").GetGuid();
+        await app.ChangeAsync(db => db.Users.Single(u => u.Id == me).Name = "René Rep");
+        Task<Guid> TaskAsync(string title, Guid? to = null, Guid? deal = null) => IdAsync(owner.PostAsync("/api/tasks", Body(new { title, assigneeId = to, dealId = deal })));
+        async Task CommentAsync(HttpClient person, Guid task, string body) => await AnswerAsync(await person.PostAsync($"/api/tasks/{task}/comments", Body(new { body })));
+        var (mine, theirs, hidden) = (await TaskAsync("Call Nora", me), await TaskAsync("Order wine"), await IdAsync(owner.PostAsync("/api/deals", Body(new { name = "Secret", amount = 1 }))));
+        await AnswerAsync(await owner.PutAsync($"/api/deals/{hidden}", Body(new { isPrivate = true })));
+        var lead = await IdAsync(owner.PostAsync("/api/leads", Body(new { name = "Nora Weiss", email = "nora@example.com", status = "New" })));
+
+        await CommentAsync(owner, mine, "She rang back. " + new string('a', 400));
+        await CommentAsync(rep, mine, "Good, I call her");
+        await CommentAsync(owner, theirs, "Nobody is meant");
+        await CommentAsync(owner, theirs, "@René Rep can you order it?");
+        await CommentAsync(owner, await TaskAsync("Private", deal: hidden), "@René Rep not for you");
+        foreach (var body in new[] { "@René what do you think?", "René was there" })
+            await AnswerAsync(await owner.PostAsync("/api/activities", Body(new { type = "note", body, leadId = lead })));
+
+        var news = await NewsAsync(rep);
+
+        var written = Written(news);
+        written.Should().HaveCount(3);
+        written[0].Should().Be("Nora Weiss: @René what do you think? (owner)");
+        written[1].Should().Be("Order wine: @René Rep can you order it? (owner)");
+        written[2].Should().StartWith("Call Nora: She rang back. aaa").And.HaveLength("Call Nora: ".Length + 300 + " (owner)".Length);
+        Told(news)[3].Should().Be("task_given Call Nora (owner)", "the task and what is said of it are two things");
+        Counts(news).Should().StartWith("mentions 1").And.Contain("task_comments 3");
+        Counts(news, "mine").Should().Be("task_comments 1");
+        Written(await NewsAsync(owner)).Should().Equal("Call Nora: Good, I call her (René Rep)");
+    }
+
+    [Fact]
+    public async Task APeriodHasOnlyWhatHappenedInIt()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        await app.ChangeAsync(db =>
+        {
+            var ownerId = db.Organizations.Single(o => o.Id == club).OwnerUserId;
+            foreach (var days in new[] { -4, -3, -2, -1 })
+                db.Leads.Add(new Lead { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = $"Lead {-days}", Status = "New", CreatedAtUtc = Day(days, 12) });
+            // Moved in the period, and won since.
+            var deal = new Deal { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = "Villa", IsWon = true, CreatedAtUtc = Day(-20), ClosedAtUtc = Day(-1, 9) };
+            db.Deals.Add(deal);
+            foreach (var (from, to, days) in new[] { ("Visit", "Offer sent", -3), ("Offer sent", "Won", -1) })
+                db.DealStageChanges.Add(new DealStageChange { Id = Guid.NewGuid(), DealId = deal.Id, FromStageName = from, ToStageName = to, ChangedByUserId = Guid.NewGuid(), ChangedAtUtc = Day(days, 9) });
+            db.ClubMembers.Add(new ClubMember { Id = Guid.NewGuid(), OrganizationId = club, OwnerUserId = ownerId, FirstName = "Nora", LastName = "Meier", Tier = "Gold", Status = "Active", JoinedAtUtc = Day(-2, 12) });
+        });
+
+        var news = await NewsAsync(owner, Named(-3), until: Named(-1));
+
+        Told(news).Should().Equal("deal_moved Villa: from Visit to Offer sent", "new_member Nora Meier: Gold", "new_lead Lead 2", "new_lead Lead 3");
+        Counts(news).Should().Be("deals_moved 1, new_leads 2, new_members 1");
+        news.GetProperty("until").GetDateTime().Should().Be(Day(-1));
+        (await NewsAsync(owner)).GetProperty("until").ValueKind.Should().Be(JsonValueKind.Null);
+        await (await owner.PostAsync("/api/assistant/look/news", Body(new { since = Named(-1), until = Named(-1) }))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+    }
+
+    [Fact]
+    public async Task OfTheRestAFewAreTold_OfEachSort()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await ClubAsync(app);
+        await app.ChangeAsync(db =>
+        {
+            var ownerId = db.Organizations.Single(o => o.Id == club).OwnerUserId;
+            for (var i = 0; i < 20; i++) db.Leads.Add(new Lead { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = $"Lead {i:00}", Status = "New", CreatedAtUtc = Now.AddMinutes(-i) });
+            for (var i = 0; i < 3; i++)
+                db.ClubReservations.Add(new ClubReservation
+                {
+                    Id = Guid.NewGuid(), OrganizationId = club, ResourceName = "Terrace", MemberName = $"Guest {i}", StartAtUtc = Day(1, 10), EndAtUtc = Day(1, 11), Status = "Confirmed", CreatedAtUtc = Now.AddHours(-1).AddMinutes(-i), UpdatedAtUtc = Now,
+                });
+        });
+
+        Items(await NewsAsync(owner, Named(-1))).Select(i => i.GetProperty("title").GetString())
+            .Should().Equal("Lead 00", "Lead 01", "Lead 02", "Lead 03", "Lead 04", "Guest 0", "Guest 1", "Guest 2");
     }
 
     [Theory]

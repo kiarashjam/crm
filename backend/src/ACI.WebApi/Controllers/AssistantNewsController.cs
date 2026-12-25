@@ -9,8 +9,8 @@ namespace ACI.WebApi.Controllers;
 
 /// <summary>
 /// What Claude looks up about the time that has passed: what changed for somebody since they last looked
-/// (IAssistantNews) and the figures of the recap email (IAssistantFigures). In no module: every part of an
-/// answer follows its own.
+/// (IAssistantNews), the figures of the recap email and what one colleague did (IAssistantFigures). In no module:
+/// every part of an answer follows its own.
 /// </summary>
 [ApiController]
 [Route("api/assistant/look")]
@@ -30,7 +30,7 @@ public class AssistantNewsController : ControllerBase
         _user = user;
     }
 
-    /// <summary>What is new since a day or a moment, at most 31 days back: how many of each sort, and the most important ones.</summary>
+    /// <summary>What is new since a day or a moment, at most 31 days back, or between two: how many of each sort, and the most important ones.</summary>
     [HttpPost("news")]
     public async Task<ActionResult<NewsAnswer>> News([FromBody] NewsQuestion question, CancellationToken ct)
     {
@@ -45,6 +45,14 @@ public class AssistantNewsController : ControllerBase
     {
         if (_user.UserId is not Guid userId || _user.CurrentOrganizationId is not Guid org) return Unauthorized();
         return (await _figures.RecapAsync(org, userId, question, ct)).ToLookResult();
+    }
+
+    /// <summary>What one colleague did between two days: calls, meetings, e-mails, notes, tasks, leads and deals, each with its newest ones.</summary>
+    [HttpPost("colleague")]
+    public async Task<ActionResult<ColleagueLook>> Colleague([FromBody] ColleagueQuestion question, CancellationToken ct)
+    {
+        if (_user.UserId is not Guid userId || _user.CurrentOrganizationId is not Guid org) return Unauthorized();
+        return (await _figures.ColleagueAsync(org, userId, question, ct)).ToLookResult();
     }
 }
 

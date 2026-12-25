@@ -32,11 +32,12 @@ public static class AssistantAddresses
         "GET /api/reporting/forecast",
         // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
         "POST /api/assistant/look/club",
-        // What changed since somebody last looked, the recap email's figures and why leads and deals
-        // were lost, from what their own pages show them (IAssistantNews, IAssistantFigures).
+        // What changed since somebody last looked, the recap email's figures, why leads and deals were lost and
+        // what one colleague did, from what their own pages show them (IAssistantNews, IAssistantFigures).
         "POST /api/assistant/look/news",
         "POST /api/assistant/look/recap",
         "POST /api/assistant/look/reasons",
+        "POST /api/assistant/look/colleague",
         // As their pages show them to everybody: price lists, prepared emails, and what is sent by itself.
         "GET /api/catalog",
         "GET /api/products",

@@ -66,6 +66,7 @@ public class EndpointPermissionTests
         ["MemberPortalController.*"] = "a member's own club account in the member portal, by their own session",
         ["AssistantClubController.*"] = "reads only: what Claude looks up about the club, as anyone in the workspace reads its pages",
         ["AssistantNewsController.News"] = "reads only: what changed, without the private deals of others",
+        ["AssistantNewsController.Colleague"] = "reads only: what one colleague did, without the private deals of others",
         ["AssistantReasonsController.*"] = "reads only: why leads and deals were lost, without the private deals of others",
         ["AssistantFindController.*"] = "reads only: a POST because of all it can be asked",
         ["AssistantSalesController.*"] = "reads only: the deals and leads the caller can see, a POST because of all they can be asked",

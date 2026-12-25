@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ACI.Infrastructure.Services.Assistant;
 
 /// <inheritdoc cref="IAssistantFigures"/>
-public sealed class AssistantFigures : IAssistantFigures
+public sealed partial class AssistantFigures : IAssistantFigures
 {
     private const string Nobody = "Nobody";
     private const string NotRecorded = "Not recorded";
@@ -66,26 +66,34 @@ public sealed class AssistantFigures : IAssistantFigures
         if (groupBy != null)
         {
             var names = await NamesAsync(groupBy == "Owner" ? lost.Select(l => l.Owner) : [], ct);
-            string Key(Loss l) => groupBy switch
+            // Two colleagues can have the same name.
+            (Guid? Id, string Name) Key(Loss l) => groupBy switch
             {
-                "Month" => TimeZoneInfo.ConvertTimeFromUtc(l.When, zone).ToString("yyyy-MM", CultureInfo.InvariantCulture),
-                "Owner" => l.Owner is Guid id ? names.GetValueOrDefault(id, Nobody) : Nobody,
-                _ => l.Step ?? NotRecorded,
+                "Month" => (null, TimeZoneInfo.ConvertTimeFromUtc(l.When, zone).ToString("yyyy-MM", CultureInfo.InvariantCulture)),
+                "Owner" => l.Owner is Guid id && names.TryGetValue(id, out var name) ? (id, name) : (null, Nobody),
+                _ => (null, l.Step ?? NotRecorded),
             };
-            var all = lost.GroupBy(Key).Select(g => new LossGroup(g.Key, g.Count(), g.Count(l => l.Reason == null), Reasons(g)));
+            var all = lost.GroupBy(Key).Select(g => new LossGroup(g.Key.Name, g.Count(), Worth(g), g.Count(l => l.Reason == null), Reasons(g), g.Key.Id));
             groups = (groupBy == "Month" ? all.OrderBy(g => g.Key, StringComparer.Ordinal) : all.OrderByDescending(g => g.Count).ThenBy(g => g.Key, StringComparer.Ordinal)).ToList();
         }
 
-        var priced = of == "Deals" ? lost.Where(l => l.Amount != null).ToList() : null;
         return new LossReasons(of!.ToLowerInvariant(), from, to, lost.Count, lost.Count(l => l.Reason == null), Reasons(lost),
-            priced?.GroupBy(l => l.Currency!).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => Math.Round(g.Sum(l => l.Amount!.Value), 2)),
-            priced == null ? null : lost.Count - priced.Count,
+            of == "Deals" ? Worth(lost) ?? new Dictionary<string, decimal>() : null, Worth(lost.Where(l => l.Reason == null)), of == "Deals" ? lost.Count(l => l.Amount == null) : null,
             groups?.Take(LookInput.MostGroups).ToList(), Math.Max(0, (groups?.Count ?? 0) - LookInput.MostGroups));
+    }
+
+    /// <summary>What they were worth, by currency; null when none has an amount, as leads never have.</summary>
+    private static Dictionary<string, decimal>? Worth(IEnumerable<Loss> lost) => SumsOf(lost.Select(l => (l.Amount, l.Currency)));
+
+    private static Dictionary<string, decimal>? SumsOf(IEnumerable<(decimal? Amount, string? Currency)> deals)
+    {
+        var sums = deals.Where(d => d.Amount != null).GroupBy(d => d.Currency!).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => Math.Round(g.Sum(d => d.Amount!.Value), 2));
+        return sums.Count == 0 ? null : sums;
     }
 
     private static List<LossReason> Reasons(IEnumerable<Loss> lost) => lost.Where(l => l.Reason != null)
         .GroupBy(l => (l.ByUs, Reason: l.Reason!.ToUpperInvariant()))
-        .Select(g => new LossReason(g.First().Reason!, g.Key.ByUs, g.Count(), g.Select(l => l.Said).OfType<string>().Distinct().Take(5).ToList()))
+        .Select(g => new LossReason(g.First().Reason!, g.Key.ByUs, g.Count(), Worth(g), g.Select(l => l.Said).OfType<string>().Distinct().Take(5).ToList()))
         .OrderByDescending(r => r.Count).ThenBy(r => r.Reason, StringComparer.Ordinal)
         .Take(LookInput.MostGroups).ToList();
 
