@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
@@ -34,7 +35,14 @@ public sealed partial class AssistantWorkReads
         public string? ReasonCategory { get; init; }
 
         public string State => IsWon switch { true => "won", false => "lost", _ => "open" };
-        public string Reason => string.IsNullOrWhiteSpace(ReasonCategory) ? string.IsNullOrWhiteSpace(ReasonText) ? NoReason : ReasonText.Trim() : ReasonCategory;
+        public string Reason => string.IsNullOrWhiteSpace(ReasonCategory) ? string.IsNullOrWhiteSpace(ReasonText) ? NoReason : ReasonText.Trim() : InWords(ReasonCategory);
+
+        /// <summary>"No decision" for the "NoDecision" or "no_decision" that a category is kept as.</summary>
+        private static string InWords(string category)
+        {
+            var words = Regex.Replace(category.Trim().Replace('_', ' '), "(?<=[a-z])(?=[A-Z])", " ").ToLowerInvariant();
+            return char.ToUpperInvariant(words[0]) + words[1..];
+        }
     }
 
     public async Task<Result<AssistantWorkList<AssistantDealRow>>> DealsAsync(Guid userId, Guid organizationId, AssistantDealQuery query, CancellationToken ct = default)
@@ -45,13 +53,18 @@ public sealed partial class AssistantWorkReads
 
         var sort = asked.Word("sort", query.Sort, "closing", "amount", "newest", "oldest", "quiet") ?? "closing";
         var groupBy = asked.Word("group", query.GroupBy, "stage", "pipeline", "state", "owner", "company", "loss_reason", "month");
-        var aboutReasons = query.LossReason != null || groupBy == "loss_reason";
-        // A question about the past, or about these very deals, is about the closed ones too.
-        var state = asked.Word("state", query.State, "open", "won", "lost", "all")
-            ?? (aboutReasons ? "lost" : query.Ids != null || (query.ClosedFrom ?? query.ClosedTo ?? query.CreatedFrom ?? query.CreatedTo) != null ? "all" : "open");
-        if (aboutReasons && state != "lost") asked.Refuse(DomainErrors.AssistantDoor.Unanswerable("Only lost deals have a reason. Ask for the lost ones."));
         var inPipelines = asked.Pick("pipeline", query.Pipeline, pipelines, p => p.Name, p => p.Id);
         var inStages = asked.Pick("stage", query.Stage, [.. stages.Select(s => (s.Id, s.Name)), (null, NoStage)], s => s.Name, s => s.Id);
+        var aboutReasons = query.LossReason != null || groupBy == "loss_reason";
+        // A question about the past, about a stage that closes a deal, or about these very deals, is about the closed ones too.
+        var aboutClosed = groupBy == "state" || query.Ids != null || (query.ClosedFrom ?? query.ClosedTo ?? query.CreatedFrom ?? query.CreatedTo) != null
+            || stages.Any(s => (s.Won || s.Lost) && inStages?.Contains((s.Id, s.Name)) == true);
+        var state = asked.Word("state", query.State, "open", "won", "lost", "all") ?? (aboutReasons ? "lost" : aboutClosed ? "all" : "open");
+        if (aboutReasons && state != "lost") asked.Refuse(DomainErrors.AssistantDoor.Unanswerable("Only lost deals have a reason. Ask for the lost ones."));
+        asked.InOrder("amountFrom", query.AmountFrom, "amountTo", query.AmountTo);
+        asked.InOrder("closesFrom", query.ClosesFrom, "closesTo", query.ClosesTo);
+        asked.InOrder("closedFrom", query.ClosedFrom, "closedTo", query.ClosedTo);
+        asked.InOrder("createdFrom", query.CreatedFrom, "createdTo", query.CreatedTo);
 
         var deals = _db.Deals.AsNoTracking().VisibleTo(_db, userId, organizationId);
         if (asked.Ids(query.Ids) is { } ids) deals = deals.Where(d => ids.Contains(d.Id));
@@ -117,6 +130,8 @@ public sealed partial class AssistantWorkReads
         string CurrencyOf(DealFacts d) => string.IsNullOrWhiteSpace(d.Currency) ? here.Currency : d.Currency.Trim().ToUpperInvariant();
         DateOnly? ClosesOn(DealFacts d) => d.ExpectedCloseDateUtc is DateTime day ? DateOnly.FromDateTime(day) : null;
         DateOnly? ClosedOn(DealFacts d) => d.IsWon != null && d.ClosedAtUtc is DateTime at ? here.DayOf(at) : null;
+        // Two pipelines can each have a stage of the same name.
+        string StageOf(DealFacts d) => d.Stage == null ? NoStage : stages.Count(s => DealStageMoves.SameName(s.Name, d.Stage)) > 1 ? $"{d.Stage} ({d.Pipeline})" : d.Stage;
         IReadOnlyDictionary<string, decimal> Money(IEnumerable<DealFacts> of) => Sum(of.Select(d => (CurrencyOf(d), d.Amount)));
 
         var answer = new AssistantWorkList<AssistantDealRow>(found.Count, asked.Page, null) { State = state, Sum = Money(found), WithoutAmount = found.Count(d => d.Amount == null) };
@@ -125,7 +140,7 @@ public sealed partial class AssistantWorkReads
             var monthOf = state switch { "open" => "closes", "all" => "created", _ => "closedOn" };
             var (groups, more) = Grouped(found, d => groupBy switch
             {
-                "stage" => (d.StageId, d.Stage ?? NoStage),
+                "stage" => (d.StageId, StageOf(d)),
                 "pipeline" => (d.PipelineId, d.Pipeline ?? "No pipeline"),
                 "state" => (null, d.State),
                 "owner" => (d.OwnerId, d.Owner ?? "Nobody"),

@@ -60,6 +60,8 @@ public class AssistantDealsTests
 
     private static IEnumerable<string> Names(JsonElement answer) => answer.GetProperty("items").EnumerateArray().Select(d => d.GetProperty("name").GetString()!);
 
+    private static IEnumerable<string?> Keys(JsonElement answer) => answer.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("key").GetString());
+
     private static Dictionary<string, decimal> Sum(JsonElement of) => of.GetProperty("sum").EnumerateObject().ToDictionary(s => s.Name, s => s.Value.GetDecimal());
 
     [Fact]
@@ -100,11 +102,11 @@ public class AssistantDealsTests
     [Theory]
     [InlineData("stage", "stage", "all", "Enquiry Declined Signed Tour Proposal", "No stage")]
     [InlineData("pipeline", "pipeline", "all", "Memberships Events", null)]
-    [InlineData("state", "state", "all", "open lost won", null)]
+    [InlineData("state", "state", null, "open lost won", null)]
     [InlineData("owner", "owner", "open", "Olga René", "Nobody")]
     [InlineData("company", "company", "open", "Berner", "No company")]
     [InlineData("loss_reason", "lossReason", "lost", "Timing Far", "No reason given")]
-    public async Task EveryGroupCanBeAskedForAlone(string groupBy, string filter, string state, string known, string? without)
+    public async Task EveryGroupCanBeAskedForAlone(string groupBy, string filter, string? state, string known, string? without)
     {
         await using var team = await OpenAsync();
         await SeedAsync(team);
@@ -121,6 +123,37 @@ public class AssistantDealsTests
             alone.GetProperty("total").GetInt32().Should().Be(group.GetProperty("count").GetInt32(), group.GetProperty("key").GetString());
             Sum(alone).Should().Equal(Sum(group), group.GetProperty("key").GetString());
         }
+    }
+
+    [Fact]
+    public async Task AStageThatClosesADealIsNotSaidToBeEmpty()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        Names(await LookAsync(team.Rep, "deals", new { stage = "signed" })).Should().BeEquivalentTo("Family membership", "Won by its stage");
+        (await LookAsync(team.Rep, "deals", new { stage = "Tour" })).GetProperty("state").GetString().Should().Be("open");
+    }
+
+    [Fact]
+    public async Task TwoStagesOfTheSameNameAreToldApart()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db => db.DealStages.Single(s => s.Name == "Proposal").Name = "enquiry");
+
+        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage" })).Should().BeEquivalentTo("Enquiry (Memberships)", "enquiry (Events)", "Tour", "No stage");
+    }
+
+    [Fact]
+    public async Task AReasonIsSaidInWords()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db => (db.Deals.Single(d => d.Name == "Spring ball").ClosedReasonCategory, db.Deals.Single(d => d.Name == "Autumn ball").ClosedReasonCategory) = ("no_decision", "NoDecision"));
+
+        Keys(await LookAsync(team.Rep, "deals", new { groupBy = "loss_reason" })).Should().BeEquivalentTo("No decision", "Far too expensive");
+        Names(await LookAsync(team.Rep, "deals", new { lossReason = "no decision" })).Should().BeEquivalentTo("Spring ball", "Autumn ball");
     }
 
     [Theory]
@@ -148,6 +181,8 @@ public class AssistantDealsTests
         await RefusedAsync(team.Rep, "deals", new { words = new string('a', 101) }, "invalid");
         await RefusedAsync(team.Rep, "deals", new { ids = Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()) }, "invalid");
         await RefusedAsync(team.Rep, "deals", new { state = "won", groupBy = "loss_reason" }, "invalid");
+        foreach (var turned in new object[] { new { amountFrom = 2, amountTo = 1 }, new { closesFrom = "2027-02-01", closesTo = "2027-01-01" }, new { closedFrom = "2026-02-01", closedTo = "2026-01-01" }, new { createdFrom = "2026-02-01", createdTo = "2026-01-01" } })
+            (await RefusedAsync(team.Rep, "deals", turned, "invalid")).Should().EndWith("are the wrong way round.");
         (await team.Rep.PostAsync("/api/assistant/look/deals", Body(new { stag = "Tour" }))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "a filter spelt wrongly would be left out");
         (await team.Rep.PostAsync("/api/assistant/look/deals", Body(new { closesTo = "soon" }))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }

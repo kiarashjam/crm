@@ -18,7 +18,7 @@ public interface IAssistantWorkReads
 
     Task<Result<AssistantWorkList<AssistantLeadRow>>> LeadsAsync(Guid userId, Guid organizationId, AssistantLeadQuery query, CancellationToken ct = default);
 
-    /// <summary>One of the four lists of <see cref="AssistantToDoQuery.What"/>, each an <see cref="AssistantWorkList{T}"/> with rows of its own.</summary>
+    /// <summary>One of the lists of <see cref="AssistantToDoQuery.What"/>, each an <see cref="AssistantWorkList{T}"/> with rows of its own.</summary>
     Task<Result<object>> ToDoAsync(Guid userId, Guid organizationId, AssistantToDoQuery query, CancellationToken ct = default);
 }
 
@@ -161,10 +161,10 @@ public sealed record AssistantLeadRow(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantToDoQuery : AssistantWorkQuery
 {
-    /// <summary>tasks, next_steps, meeting_requests or contracts_out.</summary>
+    /// <summary>tasks, next_steps, meeting_requests, contracts_out or sequences.</summary>
     public string? What { get; init; }
 
-    /// <summary>me, team, or a colleague's id. Left out, tasks and next steps are one's own and the other two the team's.</summary>
+    /// <summary>me, team, or a colleague's id. Left out, tasks and next steps are one's own and the others the team's.</summary>
     public string? Who { get; init; }
 
     /// <summary>The days tasks are due (of finished ones, were finished), meetings are asked for, or contracts were sent.</summary>
@@ -189,11 +189,11 @@ public sealed record AssistantRecordRef(string? Kind, Guid Id);
 
 public sealed record AssistantRecordName(string Kind, Guid Id, string Name);
 
-/// <param name="DueAt">The moment, for a task that is due at a time of day.</param>
+/// <param name="Due">The day, or the moment for a task that is due at a time of day.</param>
 /// <param name="About">The lead, deal and contact it is on.</param>
 /// <param name="Repeats">daily, weekly or monthly: finishing it makes the next one.</param>
 public sealed record AssistantTaskRow(
-    Guid Id, string Title, string Status, string Priority, DateOnly? Due, DateTime? DueAt, bool Late, string? Assignee, IReadOnlyList<AssistantRecordName> About,
+    Guid Id, string Title, string Status, string Priority, string? Due, bool Late, string? Assignee, IReadOnlyList<AssistantRecordName> About,
     string? Repeats, DateOnly Created, DateOnly? Finished);
 
 /// <param name="Id">The lead.</param>
@@ -201,7 +201,7 @@ public sealed record AssistantTaskRow(
 public sealed record AssistantNextStepRow(
     Guid Id, string Name, string? Company, string Status, string Step, string Action, string Because, string? Owner, DateOnly? LastContact);
 
-/// <param name="How">video, address, hotel, in_person or phone.</param>
+/// <param name="How">video, address, hotel, in person or phone.</param>
 /// <param name="Place">What the person typed on the website.</param>
 /// <param name="Past">Its time has passed: it can only be declined.</param>
 public sealed record AssistantMeetingRequestRow(
@@ -210,3 +210,9 @@ public sealed record AssistantMeetingRequestRow(
 /// <param name="WaitsFor">"them" to sign, or "us" to countersign.</param>
 public sealed record AssistantContractRow(
     Guid Id, string Title, string Person, string WaitsFor, int WaitingDays, DateOnly? Sent, string? SentBy, Guid? LeadId, Guid? DealId);
+
+/// <summary>Somebody to whom a sequence writes.</summary>
+/// <param name="Status">active or paused.</param>
+/// <param name="Step">Which of its <paramref name="Steps"/> comes next.</param>
+/// <param name="Next">The day it comes; null while it is held.</param>
+public sealed record AssistantSequenceRow(Guid Id, string Name, AssistantRecordName About, string Status, int Step, int Steps, DateOnly? Next, string? StartedBy);

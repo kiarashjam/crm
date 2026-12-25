@@ -1,3 +1,4 @@
+using System.Globalization;
 using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Common;
@@ -11,9 +12,9 @@ namespace ACI.Infrastructure.Services.Assistant;
 
 public sealed partial class AssistantWorkReads
 {
-    private const string Tasks = "tasks", NextSteps = "next_steps", MeetingRequests = "meeting_requests", ContractsOut = "contracts_out";
+    private const string Tasks = "tasks", NextSteps = "next_steps", MeetingRequests = "meeting_requests", ContractsOut = "contracts_out", Sequences = "sequences";
 
-    /// <summary>What narrows every one of the four lists.</summary>
+    /// <summary>What narrows every one of these lists.</summary>
     /// <param name="Who">me, team, or a colleague's id, as asked or as this list takes it.</param>
     /// <param name="Whose">The person <paramref name="Who"/> is; null for the team.</param>
     private sealed record Scope(Guid UserId, Guid OrganizationId, string Who, Guid? Whose, AssistantRecordRef? Record, DateTime? From, DateTime? Before);
@@ -21,7 +22,7 @@ public sealed partial class AssistantWorkReads
     public async Task<Result<object>> ToDoAsync(Guid userId, Guid organizationId, AssistantToDoQuery query, CancellationToken ct = default)
     {
         var asked = new Asked(query);
-        string[] lists = [Tasks, NextSteps, MeetingRequests, ContractsOut];
+        string[] lists = [Tasks, NextSteps, MeetingRequests, ContractsOut, Sequences];
         if (asked.Word("list", query.What, lists) is not { } what) return asked.Refusal ?? DomainErrors.AssistantDoor.UnknownChoice("list", "", lists);
         if (what != Tasks && !await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct)) return DomainErrors.Modules.Off(WorkspaceModules.Sales);
 
@@ -35,6 +36,7 @@ public sealed partial class AssistantWorkReads
         OnlyOf("late", query.Late, Tasks);
         OnlyOf("from", query.From, Tasks, MeetingRequests, ContractsOut);
         OnlyOf("to", query.To, Tasks, MeetingRequests, ContractsOut);
+        asked.InOrder("from", query.From, "to", query.To);
 
         var who = MatchKeys.Fold(query.Who);
         if (who == "") who = what is Tasks or NextSteps ? "me" : "team";
@@ -45,6 +47,7 @@ public sealed partial class AssistantWorkReads
             {
                 Tasks => [RecordTypes.Lead, RecordTypes.Deal, RecordTypes.Contact, RecordTypes.Company],
                 ContractsOut => [RecordTypes.Lead, RecordTypes.Deal],
+                Sequences => [RecordTypes.Lead, RecordTypes.Contact],
                 _ => [RecordTypes.Lead],
             };
             if (!kinds.Contains(record.Kind)) asked.Refuse(DomainErrors.AssistantDoor.UnknownChoice("kind", record.Kind ?? "", kinds));
@@ -60,6 +63,7 @@ public sealed partial class AssistantWorkReads
             Tasks => await TasksAsync(asked, here, scope, query, ct),
             NextSteps => await NextStepsAsync(asked, here, scope, ct),
             MeetingRequests => await MeetingRequestsAsync(asked, here, scope, ct),
+            Sequences => await SequencesAsync(asked, here, scope, ct),
             _ => await ContractsOutAsync(asked, here, scope, ct),
         };
     }
@@ -123,11 +127,19 @@ public sealed partial class AssistantWorkReads
             var about = new (string Kind, Guid? Id, string? Name)[] { (RecordTypes.Lead, t.LeadId, t.Lead), (RecordTypes.Deal, t.DealId, t.Deal), (RecordTypes.Contact, t.ContactId, t.Contact) };
             return new AssistantTaskRow(
                 t.Id, t.Title, t.Status switch { TaskStatus.InProgress => inProgress, TaskStatus.Completed => completed, TaskStatus.Cancelled => cancelled, _ => todo },
-                t.Priority.ToString().ToLowerInvariant(), due == null ? null : here.DayOf(due.Value), due == null || due == here.Start(here.DayOf(due.Value)) ? null : due,
+                t.Priority.ToString().ToLowerInvariant(), DueOf(due, here),
                 due < today && !t.Completed && t.Status is TaskStatus.Todo or TaskStatus.InProgress, t.Assignee,
                 about.Where(a => a.Name != null).Select(a => new AssistantRecordName(a.Kind, a.Id!.Value, a.Name!)).ToList(),
                 t.Recurrence, here.DayOf(t.CreatedAtUtc), t.CompletedAtUtc is DateTime done ? here.DayOf(done) : null);
         }) with { State = status };
+    }
+
+    /// <summary>The day, or the moment when it is due at a time. A day alone is kept as its midnight, here or in UTC, or as its last minute.</summary>
+    private static string? DueOf(DateTime? due, Place here)
+    {
+        if (due is not DateTime at) return null;
+        var time = TimeZoneInfo.ConvertTimeFromUtc(at, here.Zone);
+        return time is { Hour: < 3 } or { Hour: 23, Minute: 59 } ? $"{time:yyyy-MM-dd}" : at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
     }
 
     // ── What to do next for each lead ────────────────────────────────────────
@@ -168,7 +180,7 @@ public sealed partial class AssistantWorkReads
         }).ToListAsync(ct);
         var found = rows.Where(b => asked.WordsAreIn(b.Name, b.Place, b.Owner)).ToList();
         return PageOf(asked, scope, found, found.OrderBy(b => b.StartsAtUtc).ThenBy(b => b.Id), b => new AssistantMeetingRequestRow(
-            b.Id, b.LeadId, b.Name, DateTime.SpecifyKind(b.StartsAtUtc, DateTimeKind.Utc), b.DurationMinutes, b.MeetingType, b.Place, b.StartsAtUtc < here.Now,
+            b.Id, b.LeadId, b.Name, DateTime.SpecifyKind(b.StartsAtUtc, DateTimeKind.Utc), b.DurationMinutes, b.MeetingType?.Replace('_', ' '), b.Place, b.StartsAtUtc < here.Now,
             here.DayOf(b.CreatedAtUtc), here.DaysSince(b.CreatedAtUtc), b.Owner));
     }
 
@@ -197,5 +209,25 @@ public sealed partial class AssistantWorkReads
         return PageOf(asked, scope, found, found.OrderBy(c => c.Since).ThenBy(c => c.Id), c => new AssistantContractRow(
             c.Id, c.Title, c.CounterpartyName, c.Status == ContractStatuses.Sent ? "them" : "us", here.DaysSince(c.Since),
             c.SentAtUtc is DateTime sent ? here.DayOf(sent) : null, c.SentBy, c.LeadId, c.DealId));
+    }
+
+    // ── Whom a sequence of prepared emails still writes to ───────────────────
+
+    private async Task<Result<object>> SequencesAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
+    {
+        const string active = "active", paused = "paused";
+        var people = _db.OutreachEnrollments.AsNoTracking().Where(e => e.OrganizationId == scope.OrganizationId && (e.Status == active || e.Status == paused));
+        if (scope.Whose is Guid person) people = people.Where(e => e.EnrolledByUserId == person);
+        if (scope.Record is { Id: var id, Kind: var kind }) people = people.Where(e => e.TargetType == kind && e.TargetId == id);
+
+        var rows = await people.Join(_db.OutreachSequences, e => e.SequenceId, s => s.Id, (e, s) => new
+        {
+            e.Id, e.TargetType, e.TargetId, e.TargetName, e.Status, e.CurrentStep, e.NextActionAtUtc, s.Name, Steps = s.Steps.Count, GoesOut = e.Status == active && s.Status == active,
+            StartedBy = _db.Users.Where(u => u.Id == e.EnrolledByUserId).Select(u => u.Name).FirstOrDefault(),
+        }).ToListAsync(ct);
+        var found = rows.Where(e => asked.WordsAreIn(e.TargetName, e.Name, e.StartedBy)).ToList();
+        return PageOf(asked, scope, found, found.OrderByDescending(e => e.GoesOut).ThenBy(e => e.NextActionAtUtc).ThenBy(e => e.Id), e => new AssistantSequenceRow(
+            e.Id, e.Name, new AssistantRecordName(e.TargetType, e.TargetId, e.TargetName), e.Status, Math.Min(e.CurrentStep + 1, e.Steps), e.Steps,
+            e.GoesOut && e.NextActionAtUtc is DateTime next ? here.DayOf(next) : null, e.StartedBy));
     }
 }

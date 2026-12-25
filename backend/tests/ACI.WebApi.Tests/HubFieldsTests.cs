@@ -206,6 +206,9 @@ public class HubFieldsTests
             db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Title = "Call Nora", LeadId = nora.Id, CreatedAtUtc = now });
             db.MeetingBookings.Add(new MeetingBooking { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, BookingId = "1", Status = MeetingBookingStatuses.Requested, StartsAtUtc = now, CreatedAtUtc = now, UpdatedAtUtc = now });
             db.Contracts.Add(new Contract { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, Title = "Gold", CounterpartyName = "Nora Novak", CounterpartyEmail = "nora@example.com", Status = ContractStatuses.Sent, SentAtUtc = now, CreatedByUserId = team.OwnerId, CreatedAtUtc = now, UpdatedAtUtc = now });
+            var sequence = new OutreachSequence { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, Name = "Outreach", Status = "active", CreatedAtUtc = now };
+            db.OutreachSequences.Add(sequence);
+            db.OutreachEnrollments.Add(new OutreachEnrollment { Id = Guid.NewGuid(), OrganizationId = team.Org, SequenceId = sequence.Id, TargetId = nora.Id, TargetName = "Nora Novak", EnrolledByUserId = team.OwnerId, EnrolledAtUtc = now });
         });
         var missing = new List<string>();
         async Task Reads(string what, object question, string fields)
@@ -218,12 +221,13 @@ public class HubFieldsTests
         await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} groups.sum sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
             + "items.created items.daysInStage items.quietSince");
         await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} items.town items.status items.step items.nextStep items.source items.came items.waitingDays items.score");
-        await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.dueAt items.late items.assignee items.about.kind items.about.id "
+        await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.late items.assignee items.about.kind items.about.id "
             + "items.about.name items.repeats items.created items.finished");
         await Reads("work", new { what = "next_steps" }, "total page who givenToNobody groups.key groups.count items.id items.name items.company items.status items.step items.action items.because items.owner "
             + "items.lastContact");
         await Reads("work", new { what = "meeting_requests" }, "total page who items.id items.leadId items.name items.startsAt items.minutes items.how items.place items.past items.asked items.waitingDays items.owner");
         await Reads("work", new { what = "contracts_out" }, "total page who items.id items.title items.person items.waitsFor items.waitingDays items.sent items.sentBy items.leadId items.dealId");
+        await Reads("work", new { what = "sequences" }, "total page who items.id items.name items.about.kind items.about.id items.about.name items.status items.step items.steps items.next items.startedBy");
         var welcome = new { type = "send_email", config = new { subject = "Welcome", body = "Good to meet you" } };
         (await team.Owner.PostAsync("/api/automations", Body(new { name = "Welcome", trigger = "lead.created", actions = new[] { welcome } }))).EnsureSuccessStatusCode();
         await team.App.ChangeAsync(db => db.Organizations.Single().OutboundWebhookUrl = "https://hooks.example.com");

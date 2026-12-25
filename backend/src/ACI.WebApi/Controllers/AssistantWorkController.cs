@@ -31,7 +31,7 @@ public class AssistantWorkController : ControllerBase
         _currentUser = currentUser;
     }
 
-    /// <summary>Tasks, each lead's next step, meetings to answer, or contracts that are not signed yet: a page of one of them.</summary>
+    /// <summary>Tasks, each lead's next step, meetings to answer, contracts that are not signed yet, or whom a sequence writes to: a page of one of them.</summary>
     [HttpPost("look/work")]
     public async Task<ActionResult<object>> Work([FromBody] AssistantToDoQuery query, CancellationToken ct) =>
         (await _work.ToDoAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, query, ct)).ToActionResult();

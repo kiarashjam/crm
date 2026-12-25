@@ -10,7 +10,7 @@ using TaskStatus = ACI.Domain.Enums.TaskStatus;
 
 namespace ACI.WebApi.Tests;
 
-/// <summary>What there is to do, as Claude looks through it: tasks, next steps, meetings to answer and contracts that are out.</summary>
+/// <summary>What there is to do, as Claude looks through it: tasks, next steps, meetings to answer, contracts that are out, and whom sequences write to.</summary>
 public class AssistantToDoTests
 {
     private static readonly DateTime Now = DateTime.UtcNow;
@@ -46,9 +46,9 @@ public class AssistantToDoTests
             db.Leads.Add(new Lead { Id = lead, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ueli Örtli", Email = "ueli@example.com", Status = "New", CreatedAtUtc = Now });
             db.Deals.Add(new Deal { Id = secret, UserId = team.OwnerId, OrganizationId = team.Org, Name = "The founder's secret", Value = "", IsPrivate = true, CreatedAtUtc = Now });
 
-            Task("Call the bank", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(-1); t.Priority = TaskPriority.Low; });
-            Task("Send the flowers", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(1); t.ContactId = contact; t.Status = TaskStatus.InProgress; });
-            Task("Order chairs", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(1); t.Priority = TaskPriority.High; });
+            Task("Call the bank", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddMinutes(-1); t.Priority = TaskPriority.Low; });
+            Task("Send the flowers", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(15); t.ContactId = contact; t.Status = TaskStatus.InProgress; });
+            Task("Order chairs", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(15); t.Priority = TaskPriority.High; });
             Task("No day yet", t => { t.UserId = team.RepId; t.LeadId = lead; t.Description = "Owes CHF 4,000"; });
             Task("Made for nobody", t => t.DueDateUtc = Start(-8));
             Task("About the secret", t => { t.AssigneeId = team.OwnerId; t.DealId = secret; t.DueDateUtc = Start(3); });
@@ -92,13 +92,12 @@ public class AssistantToDoTests
         await Leaves(team.Owner, new { record = new { kind = "deal", id = secret } }, "About the secret");
 
         var flowers = (await LookAsync(team.Rep, "work", new { what = "tasks", words = "flowers" })).GetProperty("items")[0];
-        flowers.GetProperty("due").GetString().Should().Be(Day(0));
-        flowers.GetProperty("dueAt").GetDateTime().Should().Be(Start(0).AddHours(1));
+        flowers.GetProperty("due").GetString().Should().Be($"{Start(0).AddHours(15):yyyy-MM-ddTHH:mm:ss}Z");
         flowers.GetProperty("late").GetBoolean().Should().BeFalse("the day is not over");
         flowers.GetProperty("assignee").GetString().Should().Be("René Rep");
         flowers.GetProperty("about")[0].GetProperty("name").GetString().Should().Be("Zoë Müller");
         var late = (await LookAsync(team.Rep, "work", new { what = "tasks", late = true })).GetProperty("items")[0];
-        late.GetProperty("dueAt").ValueKind.Should().Be(JsonValueKind.Null, "a whole day has no time");
+        late.GetProperty("due").GetString().Should().Be(Day(-1), "the last minute of a day stands for all of it");
         late.GetProperty("late").GetBoolean().Should().BeTrue();
 
         var hidden = await team.Rep.PostAsync("/api/assistant/look/work", Body(new { what = "tasks", who = "team", record = new { kind = "deal", id = secret } }));
@@ -118,7 +117,7 @@ public class AssistantToDoTests
     [SqlServerFact]
     public Task TheTasksAreThoseOfTheTasksPage_OnSqlServer() => OnSqlServerAsync(TasksAsync);
 
-    /// <summary>On both hosts: the steps, the most pressing first, the requests nobody answered, and the contracts not signed on both sides.</summary>
+    /// <summary>On both hosts: the steps, the most pressing first, the requests nobody answered, the contracts not signed on both sides, and who still gets a sequence's emails.</summary>
     private static async Task SalesAsync(ClubTeam team)
     {
         var (secret, webLead) = (Guid.NewGuid(), Guid.NewGuid());
@@ -144,6 +143,13 @@ public class AssistantToDoTests
             Contract("Not sent yet", "Anna Alt", ContractStatuses.Draft);
             Contract("Done", "Emil", ContractStatuses.Countersigned, c => c.SentAtUtc = Start(-30));
 
+            var (outreach, off) = (Sequence("Outreach", "active"), Sequence("Last year's", "paused"));
+            Enrolled(outreach, "Carl Chevrolet", "active", 4, e => { e.TargetId = signs.Id; e.CurrentStep = 1; e.EnrolledByUserId = team.RepId; });
+            Enrolled(outreach, "Zoë Müller", "active", 2, e => { e.TargetType = "contact"; e.CurrentStep = 2; });
+            Enrolled(outreach, "Berta Bär", "paused", 1);
+            Enrolled(off, "Anna Alt", "active", 1);
+            Enrolled(outreach, "Dora Dürr", "completed", 0);
+
             Lead Lead(string name, string status, string? tracker, Action<Lead> more)
             {
                 var lead = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = status, PipelineState = tracker, CreatedAtUtc = Now };
@@ -162,6 +168,22 @@ public class AssistantToDoTests
                     CreatedByUserId = team.OwnerId, CreatedAtUtc = Now, UpdatedAtUtc = Now, SigningTokenHash = $"the-link-{Guid.NewGuid():N}" };
                 more?.Invoke(contract);
                 db.Contracts.Add(contract);
+            }
+            Guid Sequence(string name, string status)
+            {
+                var sequence = new OutreachSequence { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, Name = name, Status = status, CreatedAtUtc = Now };
+                for (var i = 0; i < 3; i++) sequence.Steps.Add(new OutreachStep { Id = Guid.NewGuid(), SortOrder = i, Type = "email", DayOffset = 3, Subject = "Hello", Body = "The email itself" });
+                return db.OutreachSequences.Add(sequence).Entity.Id;
+            }
+            void Enrolled(Guid sequence, string name, string status, int next, Action<OutreachEnrollment>? more = null)
+            {
+                var person = new OutreachEnrollment
+                {
+                    Id = Guid.NewGuid(), OrganizationId = team.Org, SequenceId = sequence, TargetId = Guid.NewGuid(), TargetName = name, TargetEmail = "getter@example.com", Status = status,
+                    EnrolledByUserId = team.OwnerId, EnrolledAtUtc = Now, NextActionAtUtc = Start(next).AddHours(9),
+                };
+                more?.Invoke(person);
+                db.OutreachEnrollments.Add(person);
             }
         });
         Task<JsonElement> Steps(HttpClient who, object question, params string[] leads) => LeavesAsync(who, "next_steps", question, "name", leads);
@@ -203,6 +225,17 @@ public class AssistantToDoTests
         await Contracts(team.Rep, new { to = Day(-10) }, "Gold for Zoë");
         await Contracts(team.Owner, new { record = new { kind = "deal", id = secret } }, "Secret dinner");
         contracts.ToString().Should().NotContain("The whole text").And.NotContain("signer@example.com").And.NotContain("the-link").And.NotContain("5000");
+
+        // Somebody held, or in a sequence that is itself paused, gets nothing on that day.
+        var people = (await LookAsync(team.Reader, "work", new { what = "sequences" })).GetProperty("items");
+        people.EnumerateArray().Select(p => $"{p.GetProperty("name")}: {p.GetProperty("about").GetProperty("kind")} {p.GetProperty("about").GetProperty("name")}, {p.GetProperty("status")}, step {p.GetProperty("step")} of {p.GetProperty("steps")}, {p.GetProperty("next")}")
+            .Should().BeEquivalentTo($"Outreach: contact Zoë Müller, active, step 3 of 3, {Day(2)}", $"Outreach: lead Carl Chevrolet, active, step 2 of 3, {Day(4)}",
+                "Outreach: lead Berta Bär, paused, step 1 of 3, ", "Last year's: lead Anna Alt, active, step 1 of 3, ");
+        people[0].GetProperty("startedBy").GetString().Should().Be("Olga Owner", "the next email comes first, and it is Zoë's");
+        people.ToString().Should().NotContain("getter@example.com").And.NotContain("The email itself");
+        Total(await LookAsync(team.Rep, "work", new { what = "sequences", who = "me" })).Should().Be(1);
+        Total(await LookAsync(team.Rep, "work", new { what = "sequences", words = "bar" })).Should().Be(1);
+        Total(await LookAsync(team.Rep, "work", new { what = "sequences", record = new { kind = "lead", id = webLead } })).Should().Be(0, "it is another Berta's");
     }
 
     [Fact]
@@ -214,7 +247,7 @@ public class AssistantToDoTests
         // With Sales off the tasks are still there; the rest are its pages.
         await team.App.ChangeAsync(db => db.Organizations.Single().SalesModuleOff = true);
         await LookAsync(team.Rep, "work", new { what = "tasks" });
-        foreach (var what in new[] { "next_steps", "meeting_requests", "contracts_out" })
+        foreach (var what in new[] { "next_steps", "meeting_requests", "contracts_out", "sequences" })
         {
             var refused = await team.Rep.PostAsync("/api/assistant/look/work", Body(new { what }));
             refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, what);
@@ -226,7 +259,7 @@ public class AssistantToDoTests
     public Task TheRestIsWhatWaitsForSomebody_OnSqlServer() => OnSqlServerAsync(SalesAsync);
 
     [Theory]
-    [InlineData("""{}""", "unknown_choice", "There is no list \"\". Choose one of: tasks, next_steps, meeting_requests, contracts_out.")]
+    [InlineData("""{}""", "unknown_choice", "There is no list \"\". Choose one of: tasks, next_steps, meeting_requests, contracts_out, sequences.")]
     [InlineData("""{"what":"calls"}""", "unknown_choice", "There is no list \"calls\"")]
     [InlineData("""{"what":"tasks","status":"done soon"}""", "unknown_choice", "There is no status \"done soon\". Choose one of: open, todo, in_progress, completed, cancelled, all.")]
     [InlineData("""{"what":"tasks","priority":"urgent"}""", "unknown_choice", "There is no priority \"urgent\". Choose one of: none, low, medium, high.")]
@@ -235,6 +268,7 @@ public class AssistantToDoTests
     [InlineData("""{"what":"tasks","status":"completed","late":true}""", "invalid", "Only open tasks can be late.")]
     [InlineData("""{"what":"next_steps","from":"2026-01-01"}""", "invalid", "\"from\" is only for tasks, meeting_requests, contracts_out.")]
     [InlineData("""{"what":"contracts_out","status":"open"}""", "invalid", "\"status\" is only for tasks.")]
+    [InlineData("""{"what":"tasks","from":"2026-02-01","to":"2026-01-01"}""", "invalid", "\"from\" and \"to\" are the wrong way round.")]
     public async Task WhatAListCannotBeAskedIsRefused_NotLeftOut(string question, string errorType, string words)
     {
         await using var team = await OpenAsync();

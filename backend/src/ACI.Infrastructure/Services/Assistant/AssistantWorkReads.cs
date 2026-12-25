@@ -63,6 +63,12 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
 
         public void Refuse(Error why) => Refusal ??= why;
 
+        /// <summary>A period or a range the wrong way round holds nothing, which would read as "there are none".</summary>
+        public void InOrder<T>(string from, T? first, string to, T? last) where T : struct, IComparable<T>
+        {
+            if (first is T start && last is T end && end.CompareTo(start) < 0) Refuse(DomainErrors.AssistantDoor.Unanswerable($"\"{from}\" and \"{to}\" are the wrong way round."));
+        }
+
         /// <summary>Whether every word is somewhere in these texts.</summary>
         public bool WordsAreIn(params string?[] texts)
         {

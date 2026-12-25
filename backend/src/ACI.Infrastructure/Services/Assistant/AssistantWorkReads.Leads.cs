@@ -67,6 +67,7 @@ public sealed partial class AssistantWorkReads
             ?? (aboutReasons ? "lost"
                 : query.Ids != null || (query.From ?? query.To) != null || query.Statuses is { Count: > 0 } || groupBy is "status" or "month" ? "all" : "open");
         if (aboutReasons && state != "lost") asked.Refuse(DomainErrors.AssistantDoor.Unanswerable("Only lost leads have a reason. Ask for the lost ones."));
+        asked.InOrder("from", query.From, "to", query.To);
         var steps = asked.PickAll("step", query.Steps, [.. LeadTracker.Steps.Select(s => s.Name), NoStep]);
 
         // The workspace's own lists, and what its leads still hold from before.
