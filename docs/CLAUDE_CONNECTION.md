@@ -40,10 +40,10 @@ systems have the same addresses, so the hub treats them all alike.
 After that come the usual rules, unchanged: the person's role, the modules, private deals, and the
 workspace's single sign-on rule, by how the person had signed in when they pressed Allow.
 
-Some answers are shorter than the person's own. `AssistantAnswers` takes out who owes what: the club's day
-and the morning brief say how many members owe something, not who or how much, and tasks come without
-their description, because in the task that the club's rules make for a member at risk it says what they
-owe. The addresses under `/api/assistant/look/` never read such things in the first place.
+Some answers are shorter than the person's own. `AssistantAnswers` takes out who owes what: the morning
+brief says how many members owe something, not who or how much, and tasks come without their description,
+because in the task that the club's rules make for a member at risk it says what they owe. The addresses
+under `/api/assistant/look/` never read such things in the first place.
 
 **Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
 members, applications and private events, and whether there are any; a member's own address, phone and

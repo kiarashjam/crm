@@ -101,10 +101,6 @@ public class HubFieldsTests
         await Reads("/api/tasks?search=Nora&scope=all&pageSize=100", "items.", Task);
         await Reads($"/api/tasks/{task}", "", Task);
         await Reads("/api/agent/brief", "now.", "timeZone sections.key sections.title sections.count sections.lines.text sections.lines.link");
-        await Reads("/api/club-reports/today", "", "date checkIns reservations.count eventsThisWeek.count applications.count anniversaries.firstName anniversaries.lastName anniversaries.date anniversaries.years");
-        await Reads("/api/club-reports/today", "reservations.items.", "memberName resourceName partySize startAtUtc status");
-        await Reads("/api/club-reports/today", "eventsThisWeek.items.", "id name startAtUtc capacity registeredCount");
-        await Reads("/api/club-reports/today", "applications.items.", "firstName lastName requestedTier occupation status");
         await Reads($"/api/reporting/summary?{period}&scope=org&tz=Europe/Zurich", "", "headlineCurrency winRate averageSalesCycleDays weighted.currency weighted.value weighted.missing activities.total activities.byType.key activities.byType.count");
         foreach (var deals in new[] { "open.", "created.", "won.", "lost." })
             await Reads("/api/reporting/summary", deals, "count byCurrency.currency byCurrency.value byCurrency.unreadable");

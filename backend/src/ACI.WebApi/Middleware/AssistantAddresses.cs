@@ -24,10 +24,9 @@ public static class AssistantAddresses
         "GET /api/activities/deal/{dealId:guid}",
         "GET /api/activities/contact/{contactId:guid}",
         "GET /api/calendar",
-        // These three come without who owes what (AssistantAnswers).
+        // These two come without who owes what (AssistantAnswers).
         "GET /api/tasks",
         "GET /api/agent/brief",
-        "GET /api/club-reports/today",
         "GET /api/reporting/summary",
         "GET /api/reporting/forecast",
         // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
