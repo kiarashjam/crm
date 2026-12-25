@@ -41,6 +41,8 @@ public static class AssistantAddresses
         "GET /api/assistant/look/people",
         "GET /api/assistant/look/choices",
         "POST /api/assistant/look/search",
+        "POST /api/assistant/look/activity",
+        "POST /api/assistant/look/changes",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

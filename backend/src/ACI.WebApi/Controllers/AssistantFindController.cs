@@ -25,13 +25,16 @@ public class AssistantFindController : ControllerBase
     private readonly IAssistantRecords _records;
     private readonly IAssistantWorkspace _workspace;
     private readonly IAssistantSearch _search;
+    private readonly IAssistantHistory _history;
     private readonly ICurrentUserService _user;
 
-    public AssistantFindController(IAssistantRecords records, IAssistantWorkspace workspace, IAssistantSearch search, ICurrentUserService user)
+    public AssistantFindController(
+        IAssistantRecords records, IAssistantWorkspace workspace, IAssistantSearch search, IAssistantHistory history, ICurrentUserService user)
     {
         _records = records;
         _workspace = workspace;
         _search = search;
+        _history = history;
         _user = user;
     }
 
@@ -60,6 +63,20 @@ public class AssistantFindController : ControllerBase
     [HttpPost("search")]
     public async Task<ActionResult<LookFoundDto>> Search([FromBody] LookSearchQuery query, CancellationToken ct) =>
         Answer(await _search.FindAsync(query, Asker.UserId, Asker.Org, ct));
+
+    /// <summary>What the team did, and what customers answered: a page of it, newest first.</summary>
+    /// <response code="400">A filter names something there is not (errorType unknown_choice), or cannot be read (invalid).</response>
+    /// <response code="404">The record is not there, or not one this person may see (errorType not_found).</response>
+    [HttpPost("activity")]
+    public async Task<ActionResult<LookListDto<LookHistoryDto>>> Activity([FromBody] LookActivityQuery query, CancellationToken ct) =>
+        Answer(await _history.ActivityAsync(query, Asker.UserId, Asker.Org, ct));
+
+    /// <summary>Who changed what on leads, deals, contacts, companies and tasks: a page of it, newest first.</summary>
+    /// <response code="400">As for activity.</response>
+    /// <response code="404">As for activity.</response>
+    [HttpPost("changes")]
+    public async Task<ActionResult<LookListDto<LookChangeDto>>> Changes([FromBody] LookChangesQuery query, CancellationToken ct) =>
+        Answer(await _history.ChangesAsync(query, Asker.UserId, Asker.Org, ct));
 
     private ActionResult<T> Answer<T>(Result<T> result) => result.IsSuccess ? result.Value : Refusal(result.Error);
 

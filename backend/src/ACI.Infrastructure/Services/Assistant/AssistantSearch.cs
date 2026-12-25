@@ -62,6 +62,12 @@ public sealed class AssistantSearch : IAssistantSearch
             answer.Counts, answer.Words, looked);
     }
 
+    public async Task<IReadOnlyList<Guid>> IdsAsync(string words, IReadOnlyList<string> kinds, Guid userId, Guid organizationId, CancellationToken ct = default)
+    {
+        var (index, visible, _) = await OpenAsync(kinds, userId, organizationId, ct);
+        return index.Fitting([words], visible).Select(Guid.Parse).ToList();
+    }
+
     /// <summary>The workspace's copy, and what of it this person may see now.</summary>
     private async Task<(SearchIndex Index, Func<SearchRecord, bool> Visible, IReadOnlyList<string> Looked)> OpenAsync(
         IReadOnlyList<string>? kinds, Guid userId, Guid organizationId, CancellationToken ct)

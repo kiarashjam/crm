@@ -241,6 +241,7 @@ public static class DependencyInjection
         services.AddScoped<IMorningBrief, ACI.Infrastructure.Services.Assistant.MorningBriefService>();
         services.AddScoped<IAssistantRecords, ACI.Infrastructure.Services.Assistant.AssistantRecords>();
         services.AddScoped<IAssistantWorkspace, ACI.Infrastructure.Services.Assistant.AssistantWorkspace>();
+        services.AddScoped<IAssistantHistory, ACI.Infrastructure.Services.Assistant.AssistantHistory>();
         services.AddScoped<IAssistantSearch, ACI.Infrastructure.Services.Assistant.AssistantSearch>();
         services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchMemory>();
         services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchFreshness>();

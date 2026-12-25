@@ -77,7 +77,7 @@ public sealed class FindWorld : IAsyncDisposable
 
     public Task<JsonElement> RecordAsync(HttpClient client, string kind) => RecordAsync(client, kind, Ids[kind]);
 
-    /// <summary>Claude's answer to a question that is sent as JSON, such as "search".</summary>
+    /// <summary>Claude's answer to one of the questions that are sent as JSON: "search", "activity" or "changes".</summary>
     public static async Task<JsonElement> AskAsync(HttpClient client, string address, object question) =>
         await ReadAsync(await client.PostAsync($"/api/assistant/look/{address}", Body(question)));
 
