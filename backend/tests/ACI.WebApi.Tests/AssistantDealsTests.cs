@@ -103,7 +103,7 @@ public class AssistantDealsTests
     [InlineData("stage", "stage", "all", "Enquiry Declined Signed Tour Proposal", "No stage")]
     [InlineData("pipeline", "pipeline", "all", "Memberships Events", null)]
     [InlineData("state", "state", null, "open lost won", null)]
-    [InlineData("owner", "owner", "open", "Olga René", "Nobody")]
+    [InlineData("owner", "owner", "open", "Olga René", null)]
     [InlineData("company", "company", "open", "Berner", "No company")]
     [InlineData("loss_reason", "lossReason", "lost", "Timing Far", "No reason given")]
     public async Task EveryGroupCanBeAskedForAlone(string groupBy, string filter, string? state, string known, string? without)
@@ -113,7 +113,7 @@ public class AssistantDealsTests
 
         var groups = (await LookAsync(team.Owner, "deals", new { groupBy, state })).GetProperty("groups").EnumerateArray().ToList();
 
-        groups.Select(g => g.GetProperty("key").GetString()!.Split(' ')[0]).Except(["No", "Nobody"]).Should().BeEquivalentTo(known.Split(' '));
+        groups.Select(g => g.GetProperty("key").GetString()!.Split(' ')[0]).Except(["No"]).Should().BeEquivalentTo(known.Split(' '));
         groups.Count(g => g.GetProperty("key").GetString() == without).Should().Be(without == null ? 0 : 1);
         groups.Select(g => g.GetProperty("count").GetInt32()).Should().BeInDescendingOrder();
         foreach (var group in groups)
@@ -202,13 +202,14 @@ public class AssistantDealsTests
         await Leaves(new { words = "koniz" }, "Company year");
         await Leaves(new { words = "party tour" });
         await Leaves(new { owner = "me" }, "Company year", "Birthday");
-        await Leaves(new { owner = team.RepId }, "Company year");
-        await Leaves(new { owner = team.OwnerId }, "Alpine wedding");
+        await Leaves(new { owner = team.RepId }, "Company year", "Birthday");
+        await Leaves(new { owner = team.OwnerId }, "Alpine wedding", "From before ids", "From another tool", "Summer party");
         await Leaves(new { owner = "Nobody", state = "won" }, "Family membership", "Won by its stage");
         await Leaves(new { stage = "TOUR " }, "Birthday");
         await Leaves(new { stage = "enquiry" }, "Alpine wedding", "Company year", "From before ids");
         await Leaves(new { company = "berner kantonalbank" }, "Company year");
         await Leaves(new { amountFrom = 999, amountTo = 1000 }, "Alpine wedding", "Summer party");
+        await Leaves(new { currency = "eur" }, "Company year");
         await Leaves(new { closesFrom = WorkspaceToday.ToString("yyyy-MM-dd") }, "Alpine wedding");
         await Leaves(new { closesTo = WorkspaceToday.AddDays(-1).ToString("yyyy-MM-dd") }, "Company year");
         await Leaves(new { closedFrom = Day(-2) }, "Family membership", "Winter ball");
@@ -224,6 +225,91 @@ public class AssistantDealsTests
         one.GetProperty("lastContact").GetString().Should().Be(Day(-4), "a note is not a talk");
         one.GetProperty("quietSince").GetString().Should().Be(Day(-1), "but something happened");
         one.GetProperty("stage").GetString().Should().Be("Proposal");
+    }
+
+    /// <summary>On both hosts: whose a deal is that nobody was given, and when somebody last spoke with the person it is for.</summary>
+    private static async Task PeopleAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            Guid Named(string name) => db.Deals.Single(d => d.Name == name).Id;
+            var lead = new Lead { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = "Asked for a party", Email = "party@example.com", Status = "Signed", IsConverted = true, ConvertedToDealId = Named("Summer party"), CreatedAtUtc = Now };
+            db.Leads.Add(lead);
+            Talk("call", 9, a => a.ContactId = db.Contacts.Single().Id);
+            Talk("meeting", 6, a => a.LeadId = lead.Id);
+            Talk("note", 1, a => a.DealId = Named("Birthday"));
+            Talk("email", 3, a => { a.ContactId = db.Contacts.Single().Id; a.DealId = Named("The founder's secret"); });
+
+            void Talk(string type, int daysAgo, Action<Activity> on)
+            {
+                var talk = new Activity { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Type = type, OccurredAtUtc = Now.AddDays(-daysAgo), CreatedAtUtc = Now };
+                on(talk);
+                db.Activities.Add(talk);
+            }
+        });
+
+        var all = (await LookAsync(team.Rep, "deals", new { groupBy = "owner", take = 50 }));
+        all.GetProperty("givenToNobody").GetInt32().Should().Be(4);
+        all.GetProperty("groups").EnumerateArray().Select(g => $"{g.GetProperty("key")} {g.GetProperty("count")}, {g.GetProperty("givenToNobody")} of nobody").Should().Equal("Olga Owner 4, 3 of nobody", "René Rep 2, 1 of nobody");
+        var deals = all.GetProperty("items").EnumerateArray().ToDictionary(d => d.GetProperty("name").GetString()!);
+        (deals["Birthday"].GetProperty("owner").GetString(), deals["Birthday"].GetProperty("madeBy").GetString()).Should().Be((null, "René Rep"));
+        (deals["Company year"].GetProperty("owner").GetString(), deals["Company year"].GetProperty("madeBy").GetString()).Should().Be(("René Rep", null));
+        deals["Birthday"].GetProperty("lastContact").GetString().Should().Be(Day(-9), "with the contact; the e-mail is on somebody else's private deal");
+        deals["Summer party"].GetProperty("lastContact").GetString().Should().Be(Day(-6), "with the lead it came from");
+        deals["Alpine wedding"].GetProperty("lastContact").ValueKind.Should().Be(JsonValueKind.Null);
+        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be(Day(-3));
+    }
+
+    [Fact]
+    public async Task ADealSaysWhoseItIs_AndWhenSomebodyLastSpokeWithTheirCustomer()
+    {
+        await using var team = await OpenAsync();
+        await PeopleAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task ADealSaysWhoseItIs_AndWhenSomebodyLastSpokeWithTheirCustomer_OnSqlServer() => OnSqlServerAsync(PeopleAsync);
+
+    [Fact]
+    public async Task ADealIsQuietWhenTheBoardSaysSo()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            (db.Pipelines.Single(p => p.Name == "Memberships").StaleDealDays, db.Pipelines.Single(p => p.Name == "Events").StaleDealDays) = (45, 30);
+            foreach (var deal in db.Deals) deal.CreatedAtUtc = Now.AddDays(deal.Name is "Birthday" or "Alpine wedding" ? -50 : -40);
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, DealId = db.Deals.Single(d => d.Name == "Alpine wedding").Id, Type = "note", OccurredAtUtc = Now.AddDays(-2), CreatedAtUtc = Now });
+        });
+
+        var quiet = await LookAsync(team.Rep, "deals", new { quiet = true });
+        Names(quiet).Should().Equal(["Birthday", "Summer party"], "the longest first");
+        quiet.GetProperty("state").GetString().Should().Be("open");
+        quiet.GetProperty("quietAfter").ToString().Should().Be("""{"Memberships":"45 days","Events":"30 days"}""");
+        Names(await LookAsync(team.Rep, "deals", new { quiet = false })).Should().BeEquivalentTo("Alpine wedding", "Company year", "From before ids", "From another tool");
+        foreach (var pipeline in (await LookAsync(team.Rep, "deals", new { groupBy = "pipeline" })).GetProperty("groups").EnumerateArray())
+        {
+            using var board = await ClaudeDoor.JsonAsync(await team.Rep.GetAsync($"/api/deals/board?pipelineId={pipeline.GetProperty("id").GetString()}"));
+            (await LookAsync(team.Rep, "deals", new { quiet = true, pipeline = pipeline.GetProperty("id").GetString() })).GetProperty("total").GetInt32()
+                .Should().Be(board.RootElement.GetProperty("summary").GetProperty("stale").GetInt32());
+        }
+        (await RefusedAsync(team.Rep, "deals", new { quiet = true, state = "lost" }, "invalid")).Should().Be("Only an open deal goes quiet. Leave the state out.");
+
+        await team.App.ChangeAsync(db => db.Pipelines.Single(p => p.Name == "Events").StaleDealDays = 0);
+        var never = await LookAsync(team.Rep, "deals", new { quiet = true });
+        Names(never).Should().Equal("Birthday");
+        never.GetProperty("quietAfter").GetProperty("Events").GetString().Should().Be("never");
+    }
+
+    [Fact]
+    public async Task ABiggerNumberOfEurosIsNotTakenForMoreMoney()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        Names(await LookAsync(team.Owner, "deals", new { sort = "amount" })).Should().Equal(
+            "The founder's secret", "Alpine wedding", "Summer party", "Birthday", "From before ids", "Company year", "From another tool");
     }
 
     private static string Day(int days) => ACI.Application.Common.RegionalSettings.TodayIn(
@@ -257,6 +343,33 @@ public class AssistantDealsTests
         }
         Names(await LookAsync(team.Rep, "deals", new { take = 1000 })).Should().HaveCount(45, "a hundred at most");
         Names(await LookAsync(team.Rep, "deals", new { })).Should().HaveCount(20);
+    }
+
+    [Fact]
+    public async Task TheGroupsHavePagesToo()
+    {
+        await using var team = await OpenAsync();
+        await team.App.ChangeAsync(db => db.Companies.AddRange(Enumerable.Range(1, 120).Select(n =>
+        {
+            var firm = new Company { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = $"Firm {n:000}", CreatedAtUtc = Now };
+            db.Deals.Add(new Deal { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = $"Deal {n}", Value = "", CompanyId = firm.Id, CreatedAtUtc = Now, ExpectedCloseDateUtc = WorkspaceToday.AddMonths(-n) });
+            return firm;
+        })));
+
+        var seen = new List<string?>();
+        foreach (var (page, more) in new[] { (1, (int?)70), (2, 20), (3, null) })
+        {
+            var answer = await LookAsync(team.Rep, "deals", new { groupBy = "company", page });
+            answer.GetProperty("total").GetInt32().Should().Be(120);
+            (answer.GetProperty("moreGroups").ValueKind == JsonValueKind.Null ? (int?)null : answer.GetProperty("moreGroups").GetInt32()).Should().Be(more, $"page {page}");
+            seen.AddRange(Keys(answer));
+        }
+        seen.Should().HaveCount(120).And.BeInAscendingOrder().And.OnlyHaveUniqueItems();
+        Keys(await LookAsync(team.Rep, "deals", new { groupBy = "company", page = 2, take = 20 })).Should().Equal(seen.Take(50), "with a list, the page is the list's");
+
+        var newest = Keys(await LookAsync(team.Rep, "deals", new { groupBy = "month" })).ToList();
+        var before = Keys(await LookAsync(team.Rep, "deals", new { groupBy = "month", page = 2 })).ToList();
+        before.Concat(newest).Should().BeInAscendingOrder().And.HaveCount(100, "the newest months come on the first page");
     }
 
     [Fact]

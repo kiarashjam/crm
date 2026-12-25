@@ -42,7 +42,7 @@ internal static class AssistantTimeline
         }
     }
 
-    /// <summary>One page of entries, newest first, each with what it is on.</summary>
+    /// <summary>One page of entries, newest first, each with what it is on: first the record it was put on.</summary>
     /// <param name="sales">Whether that may be a lead or a deal (the Sales module).</param>
     /// <param name="page">The record whose page this is, which goes without saying.</param>
     public static async Task<List<LookHistoryDto>> ReadAsync(
@@ -53,6 +53,7 @@ internal static class AssistantTimeline
             {
                 a.Id, a.Type, a.Subject, a.Body, a.Outcome, a.DurationMinutes, a.Direction, a.OccurredAtUtc, Who = a.User.Name,
                 a.LeadId, Lead = a.Lead!.Name, a.ContactId, Contact = a.Contact!.Name, a.DealId, Deal = a.Deal!.Name,
+                DealWithId = a.Deal!.ContactId, DealWith = a.Deal!.Contact!.Name,
             }).ToListAsync(ct);
         // A meeting booked on the website is on the timeline under its own id, with the words typed there.
         var ids = rows.Select(a => a.Id).ToList();
@@ -67,10 +68,12 @@ internal static class AssistantTimeline
             if (sales && a.LeadId is Guid lead && lead != page) on.Add(new(LookKinds.Lead, lead, a.Lead));
             if (a.ContactId is Guid contact && contact != page) on.Add(new(LookKinds.Contact, contact, a.Contact));
             if (sales && a.DealId is Guid deal && deal != page) on.Add(new(LookKinds.Deal, deal, a.Deal));
+            // A deal's name does not always say whom it is with.
+            if (a.DealId != null && a.DealId != page && a.ContactId == null && a.DealWithId is Guid with && with != page) on.Add(new(LookKinds.Contact, with, a.DealWith));
             return new LookHistoryDto(
                 LookText.Utc(a.OccurredAtUtc), kind == null ? "update" : LookText.Words(a.Type)!.ToLowerInvariant(), fromOutside ? null : a.Who,
                 LookText.Clip(LookText.Join(". ", a.Subject, LookText.Join(", ", LookText.Words(a.Outcome), a.DurationMinutes is int minutes ? $"{minutes} minutes" : null), body)),
-                fromOutside, kind, kind == null ? null : a.Id, on.Count == 0 ? null : on);
+                fromOutside, kind, kind == null ? null : a.Id, on.Count == 0 ? null : on, ActivityFacts.HasDirection(a.Type) ? a.Direction ?? LookHistoryDto.NotKnown : null);
         }).ToList();
     }
 

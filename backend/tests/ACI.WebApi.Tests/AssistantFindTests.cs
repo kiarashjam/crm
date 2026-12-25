@@ -82,9 +82,31 @@ public class AssistantFindTests
 
         var company = await world.RecordAsync(world.Anna.Client, "company");
 
-        company.GetProperty("history").EnumerateArray().Select(h => h.GetProperty("on")[0].GetProperty("name").GetString())
-            .Should().Equal("Käthi Keller", "Käthi Keller", "Company membership", "Käthi Keller");
+        company.GetProperty("history").EnumerateArray().Select(h => string.Join(" + ", h.GetProperty("on").EnumerateArray().Select(o => o.GetProperty("name").GetString())))
+            .Should().Equal("Käthi Keller", "Käthi Keller", "Company membership + Käthi Keller", "Käthi Keller");
         History(await world.RecordAsync(world.Anna.Client, "deal"), "on").Should().Equal("");
+    }
+
+    [Fact]
+    public async Task WhenSomebodyWasLastSpokenWithIsTheSameOnAllTheirRecords_AndInTheSearch()
+    {
+        // Ben wrote to her yesterday about his private deal, which only he and who sees every deal may know. The meeting is still to come.
+        await using var world = await OpenAsync((w, db) =>
+        {
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Ben.Id, OrganizationId = w.Club, Type = "email", Direction = "outbound", ContactId = w.Ids["contact"], DealId = w.Hidden["deal"], OccurredAtUtc = Now.AddDays(-1), CreatedAtUtc = Now });
+            db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "Contacted", CreatedAtUtc = Now });
+        });
+
+        foreach (var (client, day) in new[] { (world.Ben.Client, Day(Now.AddDays(-1))), (world.Anna.Client, Day(Now.AddDays(-3))) })
+        {
+            foreach (var kind in new[] { "lead", "contact", "company", "deal" })
+                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(day, kind);
+            var found = (await AskAsync(client, "search", new { words = new[] { "Käthi Keller", "Company membership", "Zara Dupont" }, kinds = new[] { "lead", "contact", "deal" } })).GetProperty("found")
+                .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
+            found["Käthi Keller"].Should().EndWith($", last contact {day}");
+            found["Company membership"].Should().EndWith($", last contact {day}");
+            found["Zara Dupont"].Should().Be("Contacted, last contact never", "that is what the status alone hides");
+        }
     }
 
     [Fact]
@@ -190,6 +212,23 @@ public class AssistantFindTests
         Fact(concert, "free").Should().Be("36").And.Be(page.RootElement.GetProperty("seatsLeft").ToString());
         Fact(concert, "waiting").Should().Be("1").And.Be(page.RootElement.GetProperty("waitlistCount").ToString());
         Fact(concert, "came").Should().BeNull("it has not begun, and nobody stayed away");
+    }
+
+    [Fact]
+    public async Task WhatNobodyWasGivenSaysWhoMadeIt()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            (db.Deals.Single(d => d.Id == w.Ids["deal"]).AssigneeId, db.TaskItems.Single(t => t.Id == w.Ids["task"]).AssigneeId) = (null, null);
+        });
+
+        foreach (var kind in new[] { "deal", "task" })
+        {
+            var record = await world.RecordAsync(world.Ben.Client, kind);
+            (Fact(record, "owner"), Fact(record, "madeBy")).Should().Be((null, "Anna Meier"), kind);
+        }
+        (await world.RecordAsync(world.Ben.Client, "lead")).GetProperty("related").EnumerateArray().Single(r => r.GetProperty("kind").GetString() == "task")
+            .GetProperty("detail").GetString().Should().Be("late, given to nobody, made by Anna Meier");
     }
 
     [Fact]

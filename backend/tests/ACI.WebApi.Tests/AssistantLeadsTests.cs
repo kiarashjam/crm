@@ -25,13 +25,13 @@ public class AssistantLeadsTests
         db.AddRange(bank, vip, golf);
 
         // Nobody has answered these two.
-        Lead("Waits longest", "New", 9, l => { l.FirstResponseDueAtUtc = Now.AddDays(-8); l.Source = "Website"; l.City = "Genève"; l.LeadScore = 10; });
+        Lead("Waits longest", "New", 9, l => { l.FirstResponseDueAtUtc = Now.AddDays(-8); l.Source = "Website"; l.City = "Genève"; l.LeadScore = 10; l.Phone = "+41 22 555 01 01"; });
         Lead("Waits too", "New", 2, l => { l.FirstResponseDueAtUtc = Now.AddDays(1); l.Source = "Website"; l.AssignedToUserId = team.RepId; l.City = "Zürich"; Wears(l, vip); });
         // An imported one has no clock, so nobody is waiting for an answer.
         Lead("Imported", "New", 30, l => l.City = " ");
         Lead("Called twice", "Contacted", 20, l => { l.FirstResponseAtUtc = Now.AddDays(-19); l.FirstResponseDueAtUtc = Now.AddDays(-19); l.LastContactedAt = Now.AddDays(-5); l.CompanyId = bank.Id;
             l.AssignedToUserId = team.RepId; l.PipelineState = """{"outreachStatus":"contacted","contactOutcome":"follow_up"}"""; l.LeadScore = 80; Wears(l, vip); Wears(l, golf); });
-        Lead("Said yes", "Contract Pending", 40, l => { l.LastContactedAt = Now.AddDays(-1); l.Source = "Referral"; l.ContactPersonName = "Ueli Örtli";
+        Lead("Said yes", "Contract Pending", 40, l => { l.LastContactedAt = Now.AddDays(-1); l.Source = "Referral"; l.ContactPersonName = "Ueli Örtli"; l.Phone = "+41 31 555 02 02"; l.ContactPersonPhone = "+41 79 555 03 03"; l.ContactPersonEmail = "ueli@example.com";
             l.PipelineState = """{"outreachStatus":"contacted","contactOutcome":"meeting_scheduled","meetingDate":"2026-01-10","meetingAttended":true,"stillInterested":true}"""; });
         Lead("Too expensive", "Contacted", 50, l => l.PipelineState = """{"stillInterested":false,"dropoutReason":"not_within_budget"}""");
         Lead("Turned down", "Lost / Not Interested", 60, l => l.PipelineState = """{"contractStatus":"profile_rejected","rejectionReason":"other","rejectionReasonOther":"Two members were against it"}""");
@@ -67,6 +67,8 @@ public class AssistantLeadsTests
         await Leaves(new { state = "lost" }, "Too expensive", "Turned down", "Lost by a click");
         await Leaves(new { state = "converted" }, "Is a member now");
         await Leaves(new { waitingOnly = true }, "Waits longest", "Waits too");
+        await Leaves(new { notCalled = true }, "Waits longest", "Waits too", "Imported");
+        await Leaves(new { from = Day(-90), notCalled = true }, "Waits longest", "Waits too", "Imported");
         await Leaves(new { words = "credit twice" }, "Called twice");
         await Leaves(new { words = "ortli" }, "Said yes");
         await Leaves(new { words = "geneve" }, "Waits longest");
@@ -87,6 +89,7 @@ public class AssistantLeadsTests
         Names(await LookAsync(team.Rep, "leads", new { owner = "me" })).Should().BeEquivalentTo("Waits too", "Called twice");
 
         Names(await LookAsync(team.Rep, "leads", new { waitingOnly = true })).Should().Equal(["Waits longest", "Waits too"], "who waits longest comes first");
+        Names(await LookAsync(team.Rep, "leads", new { quietSince = Day(-4) })).Should().Equal(["Imported", "Waits longest", "Called twice"], "and whom nobody has spoken to for longest");
         Names(await LookAsync(team.Rep, "leads", new { sort = "last_contact" })).Should().Equal("Imported", "Waits longest", "Waits too", "Called twice", "Said yes");
         Names(await LookAsync(team.Rep, "leads", new { sort = "score", take = 2 })).Should().Equal("Called twice", "Waits longest");
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "tag" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["VIP"] = 2, ["Golf"] = 1, ["No tag"] = 3 });
@@ -95,7 +98,7 @@ public class AssistantLeadsTests
             new Dictionary<string, int> { ["Membership Fee Considered Too High"] = 1, ["Two members were against it"] = 1, ["No reason given"] = 1 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "step" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Outreach"] = 4, ["Contract"] = 1 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "town" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Genève"] = 1, ["Zürich"] = 1, ["No town"] = 3 });
-        Groups(await LookAsync(team.Rep, "leads", new { groupBy = "month" })).Values.Sum().Should().Be(9, "all who came, whatever became of them");
+        Groups(await LookAsync(team.Rep, "leads", new { groupBy = "month", state = "all" })).Values.Sum().Should().Be(9, "all who came, whatever became of them");
     }
 
     [Fact]
@@ -107,6 +110,100 @@ public class AssistantLeadsTests
 
     [SqlServerFact]
     public Task EachFilterLeavesWhatItSays_OnSqlServer() => OnSqlServerAsync(FiltersAsync);
+
+    [Fact]
+    public async Task TheSameQuestionHasTheSameNumber_WithGroupsAndWithout()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        foreach (var question in new object[] { new { }, new { owner = team.RepId }, new { quietSince = Day(-4) }, new { statuses = new[] { "Contacted" } }, new { from = Day(-60) }, new { lossReason = "fee" }, new { words = "e" } })
+        {
+            var asked = JsonSerializer.SerializeToElement(question, Json).EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value);
+            var total = (await LookAsync(team.Rep, "leads", asked)).GetProperty("total").GetInt32();
+            foreach (var groupBy in new[] { "status", "source", "owner", "month", "step", "town" })
+            {
+                asked["groupBy"] = groupBy;
+                var grouped = await LookAsync(team.Rep, "leads", asked);
+                grouped.GetProperty("total").GetInt32().Should().Be(total, JsonSerializer.Serialize(asked, Json));
+                Groups(grouped).Values.Sum().Should().Be(total);
+            }
+        }
+
+        // What else there is stands beside the open ones.
+        (await LookAsync(team.Rep, "leads", new { })).GetProperty("otherStates").ToString().Should().Be("""{"lost":3,"converted":1}""");
+        (await LookAsync(team.Rep, "leads", new { sources = new[] { "website" } })).GetProperty("otherStates").ToString().Should().Be("""{"converted":1}""");
+        (await LookAsync(team.Rep, "leads", new { from = Day(-90), notCalled = true })).GetProperty("otherStates").ValueKind.Should().Be(JsonValueKind.Object, "whom to call is asked of the open ones, also of a period");
+        (await LookAsync(team.Rep, "leads", new { from = Day(-90), state = "open" })).GetProperty("otherStates").EnumerateObject().Select(s => s.Name).Should().BeEquivalentTo("lost", "converted");
+        foreach (var asked in new object[] { new { from = Day(-60) }, new { statuses = new[] { "New" } }, new { state = "lost" } })
+            (await LookAsync(team.Rep, "leads", asked)).GetProperty("otherStates").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    /// <summary>On both hosts: whom nobody has phoned yet, and what became of the leads of each source.</summary>
+    private static async Task SourcesAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            Guid Named(string name) => db.Leads.Single(l => l.Name == name).Id;
+            Call("Waits longest", "inbound", "no_answer");
+            Call("Waits too", "outbound", "left_message");
+            Call("Imported", "inbound", "connected");
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, LeadId = Named("Waits longest"), Type = "email", Direction = "outbound", OccurredAtUtc = Now, CreatedAtUtc = Now });
+
+            var deal = new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "A year at the club", Value = "", Amount = 4000.50m, Currency = "CHF", IsWon = true, ClosedAtUtc = Now, CreatedAtUtc = Now };
+            db.Deals.Add(deal);
+            db.Leads.Single(l => l.Name == "Is a member now").ConvertedToDealId = deal.Id;
+
+            void Call(string lead, string direction, string outcome) => db.Activities.Add(new Activity
+            {
+                Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, LeadId = Named(lead), Type = "call", Direction = direction, Outcome = outcome, OccurredAtUtc = Now, CreatedAtUtc = Now,
+            });
+        });
+
+        Names(await LookAsync(team.Rep, "leads", new { notCalled = true })).Should().Equal(["Waits longest"], "they rang, nobody took it, and an e-mail is no call");
+
+        var sources = (await LookAsync(team.Rep, "leads", new { groupBy = "source", state = "all" })).GetProperty("groups").EnumerateArray().ToDictionary(g => g.GetProperty("key").GetString()!, g => g.GetProperty("outcome").ToString());
+        sources["Website"].Should().Be("""{"qualified":1,"converted":1,"won":1,"wonSum":{"CHF":4000.50}}""");
+        sources["Referral"].Should().Be("""{"qualified":1,"converted":0,"won":0,"wonSum":{}}""");
+        (await LookAsync(team.Rep, "leads", new { groupBy = "source" })).GetProperty("groups")[0].GetProperty("outcome").ValueKind.Should().Be(JsonValueKind.Null, "those who became customers are not in it");
+    }
+
+    [Fact]
+    public async Task WhomNobodyPhonedYet_AndWhatBecameOfTheLeadsOfASource()
+    {
+        await using var team = await OpenAsync();
+        await SourcesAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task WhomNobodyPhonedYet_AndWhatBecameOfTheLeadsOfASource_OnSqlServer() => OnSqlServerAsync(SourcesAsync);
+
+    [Fact]
+    public async Task WhereNobodyWroteATownDown_ItSaysSo()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db => { foreach (var lead in db.Leads) lead.City = null; });
+
+        var answer = await LookAsync(team.Rep, "leads", new { town = "Lausanne", sources = new[] { "Website" } });
+        answer.GetProperty("total").GetInt32().Should().Be(0);
+        answer.GetProperty("note").GetString().Should().Be("No lead has a town written down, so nobody can say who comes from there. Without \"town\", 2 fit.");
+        (await LookAsync(team.Rep, "leads", new { town = "No town" })).GetProperty("total").GetInt32().Should().Be(5);
+    }
+
+    [Fact]
+    public async Task WhatIsSpeltNearlyLikeTheWords_IsToldAndNotCounted()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        var near = await LookAsync(team.Rep, "leads", new { words = "kredit" });
+        near.GetProperty("total").GetInt32().Should().Be(0);
+        near.GetProperty("note").GetString().Should().StartWith("Not in this list, because they are only spelt nearly like it: \"crédit\" (1).");
+        (await LookAsync(team.Rep, "leads", new { words = "kredit", state = "lost" })).GetProperty("note").ValueKind.Should().Be(JsonValueKind.Null, "the one with that name is open");
+        (await LookAsync(team.Rep, "leads", new { words = "credit longest" })).GetProperty("note").GetString().Should().Be("Nothing has all of these words. Alone: \"credit\" 1, \"longest\" 1.");
+    }
 
     [Fact]
     public async Task ALeadSaysWhereItIs_AndWhatToDoNext()
@@ -125,6 +222,10 @@ public class AssistantLeadsTests
         var waits = (await LookAsync(claude, "leads", new { words = "waits longest" })).GetProperty("items")[0];
         waits.GetProperty("waitingDays").GetInt32().Should().Be(9);
         waits.GetProperty("nextStep").GetString().Should().StartWith("Make the first call");
+        waits.GetProperty("lastContact").ValueKind.Should().Be(JsonValueKind.Null);
+        waits.GetProperty("phone").GetString().Should().Be("+41 22 555 01 01");
+        var place = (await LookAsync(claude, "leads", new { words = "said yes" })).GetProperty("items")[0];
+        (place.GetProperty("phone").GetString(), place.GetProperty("email").GetString()).Should().Be(("+41 79 555 03 03", "ueli@example.com"), "a place is reached through its contact person");
 
         var refused = (await LookAsync(claude, "leads", new { state = "lost", words = "turned down" })).GetProperty("items")[0];
         refused.GetProperty("step").GetString().Should().Be("Contract", "where it was lost");

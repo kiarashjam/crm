@@ -223,7 +223,7 @@ public class HubFieldsTests
         }
 
         await Reads("record", anna.GetAsync($"/api/assistant/look/record/lead/{world.Ids["lead"]}"), "kind id title state version emails phones facts.step facts.nextStep facts.owner strangers.message "
-            + "related.kind related.id related.title related.detail related.date moreRelated history.when history.what history.who history.text history.fromOutside history.kind history.id moreHistory");
+            + "related.kind related.id related.title related.detail related.date moreRelated history.when history.what history.who history.text history.fromOutside history.kind history.id history.direction moreHistory facts.lastContact");
         await Reads("people", anna.GetAsync("/api/assistant/look/people"), "items.id items.name items.team items.mayGetWork");
         await Reads("choices", anna.GetAsync("/api/assistant/look/choices"), "leadStatuses leadSources leadLossReasons.id leadLossReasons.name leadLossReasons.whose dealLossReasons.id dealLossReasons.name "
             + "trackerSteps.name trackerSteps.questions.field trackerSteps.questions.dayField trackerSteps.questions.choices.id trackerSteps.questions.choices.name pipelines.id pipelines.name "
@@ -231,7 +231,7 @@ public class HubFieldsTests
         await Reads("search", anna.PostAsync("/api/assistant/look/search", Body(new { words = new[] { "boat dock" } })),
             "found.kind found.id found.title found.detail found.date found.fit found.score found.matched found.quote counts.note words looked");
         await Reads("activity", anna.PostAsync("/api/assistant/look/activity", Body(new { })),
-            "total page items.when items.what items.who items.text items.fromOutside items.kind items.id items.on.kind items.on.id items.on.name");
+            "total page directionNotKnown items.when items.what items.who items.text items.fromOutside items.kind items.id items.on.kind items.on.id items.on.name items.direction");
         await Reads("changes", anna.PostAsync("/api/assistant/look/changes", Body(new { })),
             "total page items.when items.who items.action items.kind items.id items.title items.text items.fields.field items.fields.from items.fields.to");
         missing.Should().BeEmpty();
@@ -261,16 +261,16 @@ public class HubFieldsTests
             missing.AddRange(fields.Split(' ').Where(field => !Has(answer, field)).Select(field => $"{what}: {field}"));
         }
 
-        const string list = "total page state groups.key groups.count groups.id moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
-        await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} groups.sum sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
+        const string list = "total page state otherStates note groups.key groups.count groups.id groups.givenToNobody moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
+        await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} givenToNobody quietAfter groups.sum items.madeBy sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
             + "items.created items.daysInStage items.quietSince");
-        await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} items.town items.status items.step items.nextStep items.source items.came items.waitingDays items.score items.doNotContact");
-        await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.late items.assignee items.about.kind items.about.id "
+        await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} groups.outcome items.town items.phone items.email items.status items.step items.nextStep items.source items.came items.waitingDays items.score items.doNotContact");
+        await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.late items.assignee items.madeBy items.phone items.lastContact items.about.kind items.about.id "
             + "items.about.name items.repeats items.created items.finished");
-        await Reads("work", new { what = "next_steps" }, "total page who givenToNobody groups.key groups.count items.id items.name items.company items.status items.step items.action items.because items.owner "
+        await Reads("work", new { what = "next_steps" }, "total page who givenToNobody groups.key groups.count items.id items.name items.company items.phone items.status items.step items.action items.because items.owner items.waitingDays "
             + "items.lastContact items.doNotContact");
         await Reads("work", new { what = "meeting_requests" }, "total page who items.id items.leadId items.name items.startsAt items.minutes items.how items.place items.past items.asked items.waitingDays items.owner");
-        await Reads("work", new { what = "contracts_out" }, "total page who items.id items.title items.person items.waitsFor items.waitingDays items.sent items.sentBy items.leadId items.dealId");
+        await Reads("work", new { what = "contracts_out" }, "total page who items.id items.title items.person items.waitsFor items.since items.waitingDays items.sent items.sentBy items.amount items.currency items.leadId items.dealId");
         await Reads("work", new { what = "sequences" }, "total page who items.id items.name items.about.kind items.about.id items.about.name items.status items.step items.steps items.next items.startedBy");
         var welcome = new { type = "send_email", config = new { subject = "Welcome", body = "Good to meet you" } };
         (await team.Owner.PostAsync("/api/automations", Body(new { name = "Welcome", trigger = "lead.created", actions = new[] { welcome } }))).EnsureSuccessStatusCode();

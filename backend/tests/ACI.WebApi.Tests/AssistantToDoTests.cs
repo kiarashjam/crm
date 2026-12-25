@@ -42,15 +42,16 @@ public class AssistantToDoTests
         await team.App.ChangeAsync(db =>
         {
             db.Companies.Add(new Company { Id = company, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Müller & Söhne", CreatedAtUtc = Now });
-            db.Contacts.Add(new Contact { Id = contact, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Zoë Müller", Email = "zoe@example.com", CompanyId = company, CreatedAtUtc = Now });
-            db.Leads.Add(new Lead { Id = lead, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ueli Örtli", Email = "ueli@example.com", Status = "New", CreatedAtUtc = Now });
+            db.Contacts.Add(new Contact { Id = contact, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Zoë Müller", Email = "zoe@example.com", Phone = "+41 44 555 01 01", CompanyId = company, CreatedAtUtc = Now });
+            db.Leads.Add(new Lead { Id = lead, UserId = team.OwnerId, OrganizationId = team.Org, Name = "Ueli Örtli", Email = "ueli@example.com", Phone = "+41 44 555 02 02", LastContactedAt = Start(-3), Status = "New", CreatedAtUtc = Now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, ContactId = contact, Type = "meeting", OccurredAtUtc = Start(-4), CreatedAtUtc = Now });
             db.Deals.Add(new Deal { Id = secret, UserId = team.OwnerId, OrganizationId = team.Org, Name = "The founder's secret", Value = "", IsPrivate = true, CreatedAtUtc = Now });
 
             Task("Call the bank", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddMinutes(-1); t.Priority = TaskPriority.Low; });
             Task("Send the flowers", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(15); t.ContactId = contact; t.Status = TaskStatus.InProgress; });
             Task("Order chairs", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(0).AddHours(15); t.Priority = TaskPriority.High; });
             Task("No day yet", t => { t.UserId = team.RepId; t.LeadId = lead; t.Description = "Owes CHF 4,000"; });
-            Task("Made for nobody", t => t.DueDateUtc = Start(-8));
+            Task("Made for nobody", t => t.DueDateUtc = Start(-8).AddHours(9).AddSeconds(7));
             Task("About the secret", t => { t.AssigneeId = team.OwnerId; t.DealId = secret; t.DueDateUtc = Start(3); });
             Task("Finished last week", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(-20); t.Status = TaskStatus.Completed; t.Completed = true; t.CompletedAtUtc = Start(-6); });
             Task("Finished long ago", t => { t.AssigneeId = team.RepId; t.DueDateUtc = Start(-6); t.Status = TaskStatus.Completed; t.Completed = true; t.CompletedAtUtc = Start(-40); });
@@ -87,6 +88,12 @@ public class AssistantToDoTests
         await Leaves(team.Rep, new { from = Day(0), to = Day(0) }, "Order chairs", "Send the flowers");
         await Leaves(team.Rep, new { words = "zoe FLOWERS" }, "Send the flowers");
         await Leaves(team.Rep, new { words = "ortli" }, "No day yet");
+        // Looked for by its words or by its record, a task can be anybody's.
+        (await Leaves(team.Rep, new { words = "for nobody" }, "Made for nobody")).GetProperty("who").GetString().Should().Be("team");
+        await Leaves(team.Owner, new { record = new { kind = "lead", id = lead } }, "No day yet");
+        await Leaves(team.Rep, new { words = "for nobody", who = "me" });
+        await Leaves(team.Rep, new { calls = true }, "Call the bank");
+        await Leaves(team.Rep, new { calls = false, late = true });
         await Leaves(team.Rep, new { record = new { kind = "company", id = company } }, "Send the flowers");
         await Leaves(team.Rep, new { record = new { kind = "lead", id = lead }, who = "team" }, "No day yet");
         await Leaves(team.Owner, new { record = new { kind = "deal", id = secret } }, "About the secret");
@@ -96,6 +103,10 @@ public class AssistantToDoTests
         flowers.GetProperty("late").GetBoolean().Should().BeFalse("the day is not over");
         flowers.GetProperty("assignee").GetString().Should().Be("René Rep");
         flowers.GetProperty("about")[0].GetProperty("name").GetString().Should().Be("Zoë Müller");
+        (flowers.GetProperty("phone").GetString(), flowers.GetProperty("lastContact").GetString(), flowers.GetProperty("madeBy").GetString()).Should().Be(("+41 44 555 01 01", Day(-4), null));
+        var nobodys = (await LookAsync(team.Owner, "work", new { what = "tasks", words = "no day yet" })).GetProperty("items")[0];
+        (nobodys.GetProperty("phone").GetString(), nobodys.GetProperty("lastContact").GetString(), nobodys.GetProperty("madeBy").GetString()).Should().Be(("+41 44 555 02 02", Day(-3), "René Rep"));
+        (await LookAsync(team.Rep, "work", new { what = "tasks", words = "for nobody" })).GetProperty("items")[0].GetProperty("due").GetString().Should().Be(Day(-8), "nobody chooses the second: a rule made it, so many days later");
         var late = (await LookAsync(team.Rep, "work", new { what = "tasks", late = true })).GetProperty("items")[0];
         late.GetProperty("due").GetString().Should().Be(Day(-1), "the last minute of a day stands for all of it");
         late.GetProperty("late").GetBoolean().Should().BeTrue();
@@ -137,6 +148,9 @@ public class AssistantToDoTests
             Meeting(signs, 5, MeetingBookingStatuses.Booked);
             Meeting(signs, 6, MeetingBookingStatuses.Declined);
 
+            var year = new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "A year of gold", Value = "", Amount = 12000, Currency = "eur", CreatedAtUtc = Now };
+            db.Deals.Add(year);
+            signs.ConvertedToDealId = year.Id;
             Contract("Gold for Carl", "Carl Chevrolet", ContractStatuses.Sent, c => { c.SentAtUtc = Start(-9); c.SentByUserId = team.RepId; c.LeadId = signs.Id; c.DepositAmount = 5000; });
             Contract("Gold for Zoë", "Zoë Müller", ContractStatuses.SignedByClient, c => { c.SentAtUtc = Start(-20); c.ClientSignedAtUtc = Start(-2); });
             Contract("Secret dinner", "The founder", ContractStatuses.Sent, c => { c.SentAtUtc = Start(-1); c.DealId = secret; });
@@ -203,6 +217,9 @@ public class AssistantToDoTests
         await Steps(team.Owner, new { who = team.RepId }, "Dora Dürr", "Carl Chevrolet", "Anna Alt");
         await Steps(team.Rep, new { who = "team", words = "koniz" }, "Berta Bär");
         await Steps(team.Rep, new { words = "signature" }, "Carl Chevrolet");
+        await Steps(team.Rep, new { calls = true }, "Anna Alt");
+        await Steps(team.Rep, new { calls = false }, "Dora Dürr", "Carl Chevrolet");
+        (await Steps(team.Rep, new { words = "koniz" }, "Berta Bär")).GetProperty("who").GetString().Should().Be("team");
         await Steps(team.Rep, new { who = "team", record = new { kind = "lead", id = webLead } }, "Berta Bär");
 
         var request = (await Requests(team.Rep, new { }, "Carl Chevrolet", "Berta Bär")).GetProperty("items");
@@ -214,13 +231,15 @@ public class AssistantToDoTests
         await Requests(team.Rep, new { from = Day(3), to = Day(3) }, "Berta Bär");
         await Requests(team.Rep, new { words = "gluck" }, "Berta Bär");
 
-        await Contracts(team.Owner, new { }, "Gold for Carl", "Gold for Zoë", "Secret dinner");
-        var contracts = (await Contracts(team.Rep, new { }, "Gold for Carl", "Gold for Zoë")).GetProperty("items");
-        contracts[0].GetProperty("waitsFor").GetString().Should().Be("them");
-        contracts[0].GetProperty("waitingDays").GetInt32().Should().BeInRange(9, 10);
-        contracts[0].GetProperty("sentBy").GetString().Should().Be("René Rep");
-        contracts[1].GetProperty("waitsFor").GetString().Should().Be("us");
-        contracts[1].GetProperty("waitingDays").GetInt32().Should().BeInRange(2, 3, "since they signed");
+        await Contracts(team.Owner, new { }, "Gold for Zoë", "Gold for Carl", "Secret dinner");
+        var contracts = (await Contracts(team.Rep, new { }, "Gold for Zoë", "Gold for Carl")).GetProperty("items");
+        contracts[0].GetProperty("waitsFor").GetString().Should().Be("us", "what we have to do comes first");
+        (contracts[0].GetProperty("since").GetString(), contracts[0].GetProperty("currency").GetString()).Should().Be((Day(-2), null), "it is for no deal");
+        contracts[0].GetProperty("waitingDays").GetInt32().Should().BeInRange(2, 3, "since they signed");
+        contracts[1].GetProperty("waitsFor").GetString().Should().Be("them");
+        contracts[1].GetProperty("waitingDays").GetInt32().Should().BeInRange(9, 10);
+        contracts[1].GetProperty("sentBy").GetString().Should().Be("René Rep");
+        (contracts[1].GetProperty("since").GetString(), contracts[1].GetProperty("amount").GetDecimal(), contracts[1].GetProperty("currency").GetString()).Should().Be((Day(-9), 12000, "EUR"), "of the deal its lead became");
         await Contracts(team.Rep, new { who = "me" }, "Gold for Carl");
         await Contracts(team.Rep, new { to = Day(-10) }, "Gold for Zoë");
         await Contracts(team.Owner, new { record = new { kind = "deal", id = secret } }, "Secret dinner");
@@ -236,6 +255,26 @@ public class AssistantToDoTests
         Total(await LookAsync(team.Rep, "work", new { what = "sequences", who = "me" })).Should().Be(1);
         Total(await LookAsync(team.Rep, "work", new { what = "sequences", words = "bar" })).Should().Be(1);
         Total(await LookAsync(team.Rep, "work", new { what = "sequences", record = new { kind = "lead", id = webLead } })).Should().Be(0, "it is another Berta's");
+    }
+
+    [Fact]
+    public async Task OfStepsThatWeighTheSame_WhoStillWaitsForAnAnswerGoesFirst()
+    {
+        await using var team = await OpenAsync();
+        await team.App.ChangeAsync(db =>
+        {
+            void Lead(string name, int day, bool waits = false, int? score = null) => db.Leads.Add(new Lead
+            {
+                Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = name, Email = $"{name}@example.com", Status = "New", LeadScore = score, CreatedAtUtc = Now.AddDays(day), FirstResponseDueAtUtc = waits ? Now : null,
+            });
+            Lead("Adam", -20);
+            Lead("Berta", -20, score: 40);
+            Lead("Carl", -2, waits: true);
+            Lead("Dora", -5, waits: true);
+        });
+
+        var steps = (await LeavesAsync(team.Rep, "next_steps", new { calls = true }, "name", "Dora", "Carl", "Berta", "Adam")).GetProperty("items");
+        steps.EnumerateArray().Select(s => s.GetProperty("waitingDays").ToString()).Should().Equal("5", "2", "", "");
     }
 
     [Fact]
@@ -268,12 +307,31 @@ public class AssistantToDoTests
     [InlineData("""{"what":"tasks","status":"completed","late":true}""", "invalid", "Only open tasks can be late.")]
     [InlineData("""{"what":"next_steps","from":"2026-01-01"}""", "invalid", "\"from\" is only for tasks, meeting_requests, contracts_out.")]
     [InlineData("""{"what":"contracts_out","status":"open"}""", "invalid", "\"status\" is only for tasks.")]
+    [InlineData("""{"what":"contracts_out","calls":true}""", "invalid", "\"calls\" is only for tasks, next_steps.")]
     [InlineData("""{"what":"tasks","from":"2026-02-01","to":"2026-01-01"}""", "invalid", "\"from\" and \"to\" are the wrong way round.")]
     public async Task WhatAListCannotBeAskedIsRefused_NotLeftOut(string question, string errorType, string words)
     {
         await using var team = await OpenAsync();
         (await RefusedAsync(team.Rep, "work", JsonDocument.Parse(question).RootElement, errorType)).Should().StartWith(words);
     }
+
+    [Theory]
+    [InlineData("Call back Ursula", true)]
+    [InlineData("Phone the florist", true)]
+    [InlineData("Rappeler Catherine Bianchi", true)]
+    [InlineData("Rappel téléphonique : M. Favre", true)]
+    [InlineData("Appeler l’hôtel", true)]
+    [InlineData("Coup de fil à Zoë", true)]
+    [InlineData("Frau Meier zurückrufen", true)]
+    [InlineData("Herrn Gerber anrufen", true)]
+    [InlineData("Rückruf Bank", true)]
+    [InlineData("Rappel de paiement", false)]
+    [InlineData("Recalled wine: tell the cellar", false)]
+    [InlineData("Appellation contrôlée : choisir le vin", false)]
+    [InlineData("Berufung einreichen", false)]
+    [InlineData("Send the offer", false)]
+    public void ATaskToPhoneSomebodyIsKnownByItsTitle(string title, bool phone) =>
+        ACI.Infrastructure.Services.Assistant.AssistantWorkReads.SaysToPhone(title).Should().Be(phone);
 
     [Fact]
     public async Task ThePagesHoldEveryTaskAndStepOnce()

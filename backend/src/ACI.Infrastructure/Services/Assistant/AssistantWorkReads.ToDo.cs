@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Common;
@@ -34,12 +35,13 @@ public sealed partial class AssistantWorkReads
         OnlyOf("status", query.Status, Tasks);
         OnlyOf("priority", query.Priority, Tasks);
         OnlyOf("late", query.Late, Tasks);
+        OnlyOf("calls", query.Calls, Tasks, NextSteps);
         OnlyOf("from", query.From, Tasks, MeetingRequests, ContractsOut);
         OnlyOf("to", query.To, Tasks, MeetingRequests, ContractsOut);
         asked.InOrder("from", query.From, "to", query.To);
 
         var who = MatchKeys.Fold(query.Who);
-        if (who == "") who = what is Tasks or NextSteps ? "me" : "team";
+        if (who == "") who = what is Tasks or NextSteps && !asked.Words.Any && query.Record == null ? "me" : "team";
         var whose = who switch { "team" => null, "me" => userId, _ => await ColleagueAsync(asked, who, organizationId, ct) };
         if (query.Record is { } record)
         {
@@ -61,7 +63,7 @@ public sealed partial class AssistantWorkReads
         return what switch
         {
             Tasks => await TasksAsync(asked, here, scope, query, ct),
-            NextSteps => await NextStepsAsync(asked, here, scope, ct),
+            NextSteps => await NextStepsAsync(asked, here, scope, query.Calls, ct),
             MeetingRequests => await MeetingRequestsAsync(asked, here, scope, ct),
             Sequences => await SequencesAsync(asked, here, scope, ct),
             _ => await ContractsOutAsync(asked, here, scope, ct),
@@ -70,7 +72,7 @@ public sealed partial class AssistantWorkReads
 
     /// <summary>The page that was asked for, of rows in their order.</summary>
     private static AssistantWorkList<TRow> PageOf<T, TRow>(Asked asked, Scope scope, IReadOnlyCollection<T> found, IEnumerable<T> inOrder, Func<T, TRow> row) =>
-        new(found.Count, asked.Page, PageOf(asked, inOrder).Select(row).ToList()) { Who = scope.Who };
+        new(found.Count, asked.Page, PageOf(asked, inOrder).Select(row).ToList()) { Who = scope.Who, Note = asked.Words.Left(found.Count) };
 
     private static List<T> PageOf<T>(Asked asked, IEnumerable<T> inOrder) => inOrder.Skip((asked.Page - 1) * asked.Take).Take(asked.Take).ToList();
 
@@ -114,39 +116,61 @@ public sealed partial class AssistantWorkReads
         var rows = await tasks.Select(t => new
         {
             t.Id, t.Title, t.Status, t.Completed, t.Priority, t.DueDateUtc, t.Recurrence, t.CreatedAtUtc, t.CompletedAtUtc,
-            Assignee = t.Assignee != null ? t.Assignee.Name : null,
-            t.LeadId, Lead = t.Lead != null ? t.Lead.Name : null,
+            Assignee = t.Assignee != null ? t.Assignee.Name : null, Maker = t.User.Name,
+            t.LeadId, Lead = t.Lead != null ? t.Lead.Name : null, LeadPhone = t.Lead != null ? t.Lead.ContactPersonPhone ?? t.Lead.Phone : null, LeadSpoken = t.Lead != null ? t.Lead.LastContactedAt : null,
             t.DealId, Deal = t.Deal != null ? t.Deal.Name : null,
-            t.ContactId, Contact = t.Contact != null ? t.Contact.Name : null,
+            // Whom a task on a deal is about is the deal's contact.
+            ContactId = t.ContactId ?? (t.Deal != null ? t.Deal.ContactId : null),
+            Contact = t.Contact != null ? t.Contact.Name : t.Deal != null && t.Deal.Contact != null ? t.Deal.Contact.Name : null,
+            ContactPhone = t.Contact != null ? t.Contact.Phone : t.Deal != null && t.Deal.Contact != null ? t.Deal.Contact.Phone : null,
         }).ToListAsync(ct);
-        var found = rows.Where(t => asked.WordsAreIn(t.Title, t.Lead, t.Deal, t.Contact, t.Assignee)).ToList();
-        var inOrder = status == completed
+        var found = rows.Where(t => (query.Calls == null || SaysToPhone(t.Title) == query.Calls) && asked.Words.AreIn(t.Title, t.Lead, t.Deal, t.Contact, t.Assignee)).ToList();
+        var inOrder = (status == completed
             ? found.OrderByDescending(t => t.CompletedAtUtc)
-            : found.OrderBy(t => t.DueDateUtc ?? DateTime.MaxValue).ThenByDescending(t => t.Priority);
-        return PageOf(asked, scope, found, inOrder.ThenBy(t => t.Id), t =>
+            : found.OrderBy(t => t.DueDateUtc ?? DateTime.MaxValue).ThenByDescending(t => t.Priority)).ThenBy(t => t.Id);
+        var page = PageOf(asked, inOrder);
+        var onDeals = await LastTalks.OfDealsAsync(_db, page.Where(t => t.DealId != null).Select(t => t.DealId!.Value).Distinct().ToList(), scope.UserId, scope.OrganizationId, ct);
+        var withContacts = await LastTalks.OfContactsAsync(_db, page.Where(t => t.ContactId != null).Select(t => t.ContactId!.Value).Distinct().ToList(), scope.UserId, scope.OrganizationId, ct);
+        return PageOf(asked, scope, found, inOrder, t =>
         {
             var due = t.DueDateUtc is DateTime at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : (DateTime?)null;
             var about = new (string Kind, Guid? Id, string? Name)[] { (RecordTypes.Lead, t.LeadId, t.Lead), (RecordTypes.Deal, t.DealId, t.Deal), (RecordTypes.Contact, t.ContactId, t.Contact) };
+            var spoken = new[] { t.LeadSpoken, Spoken(onDeals, t.DealId), Spoken(withContacts, t.ContactId) }.Max();
             return new AssistantTaskRow(
                 t.Id, t.Title, t.Status switch { TaskStatus.InProgress => inProgress, TaskStatus.Completed => completed, TaskStatus.Cancelled => cancelled, _ => todo },
                 t.Priority.ToString().ToLowerInvariant(), DueOf(due, here),
-                due < today && !t.Completed && t.Status is TaskStatus.Todo or TaskStatus.InProgress, t.Assignee,
+                due < today && !t.Completed && t.Status is TaskStatus.Todo or TaskStatus.InProgress, t.Assignee, t.Assignee == null ? t.Maker : null,
                 about.Where(a => a.Name != null).Select(a => new AssistantRecordName(a.Kind, a.Id!.Value, a.Name!)).ToList(),
-                t.Recurrence, here.DayOf(t.CreatedAtUtc), t.CompletedAtUtc is DateTime done ? here.DayOf(done) : null);
+                new[] { t.LeadPhone, t.ContactPhone }.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)), spoken is DateTime last ? here.DayOf(last) : null, t.Recurrence, here.DayOf(t.CreatedAtUtc), t.CompletedAtUtc is DateTime done ? here.DayOf(done) : null);
         }) with { State = status };
+
+        static DateTime? Spoken(IReadOnlyDictionary<Guid, DateTime> last, Guid? id) => id is Guid of && last.TryGetValue(of, out var at) ? at : null;
     }
 
-    /// <summary>The day, or the moment when it is due at a time. A day alone is kept as its midnight, here or in UTC, or as its last minute.</summary>
+    /// <summary>Whether a title says to phone somebody, in the three languages of the app. "Rappel" alone is a reminder, and an "appellation" is a wine.</summary>
+    public static bool SaysToPhone(string title) => ToPhone().IsMatch(MatchKeys.Fold(title));
+
+    [GeneratedRegex(@"\b(call(s|ing)?|phone|phoning|ring|tel|appel(s|er|ez|le)?|rappel(er|ez|le)|coup de fil|(an|ruck|zuruck)(zu)?ruf(e|en)?)\b|telephon|telefon")]
+    private static partial Regex ToPhone();
+
+    /// <summary>
+    /// The day, or the moment when somebody gave it a time. A day alone is kept as its midnight, here or in UTC, or as its last
+    /// minute; and a task that a rule made is due so many days later to the second, which is no time to be anywhere.
+    /// </summary>
     private static string? DueOf(DateTime? due, Place here)
     {
         if (due is not DateTime at) return null;
         var time = TimeZoneInfo.ConvertTimeFromUtc(at, here.Zone);
-        return time is { Hour: < 3 } or { Hour: 23, Minute: 59 } ? $"{time:yyyy-MM-dd}" : at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        return time is { Hour: < 3 } or { Hour: 23, Minute: 59 } || at.Ticks % TimeSpan.TicksPerMinute != 0
+            ? $"{time:yyyy-MM-dd}" : at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
     }
 
     // ── What to do next for each lead ────────────────────────────────────────
 
-    private async Task<Result<object>> NextStepsAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
+    /// <summary>The steps that are a call, as the tracker names them.</summary>
+    private static readonly string[] CallSteps = ["start_outreach", "try_again"];
+
+    private async Task<Result<object>> NextStepsAsync(Asked asked, Place here, Scope scope, bool? calls, CancellationToken ct)
     {
         // As My Work takes them: a lead given to nobody is the work of whoever made it.
         var leads = _db.Leads.AsNoTracking().Where(l => l.OrganizationId == scope.OrganizationId && !l.IsConverted);
@@ -155,14 +179,17 @@ public sealed partial class AssistantWorkReads
 
         static string Kind(LeadFacts lead) => lead.Next!.Kind.Replace('_', ' ');
         var found = (await JudgedAsync(leads, here, ct))
-            .Where(l => l.Next != null && asked.WordsAreIn(l.Name, l.Company, l.Town, l.ContactPerson, l.Owner, Kind(l), l.Next.Action)).ToList();
-        var inOrder = found.OrderByDescending(l => l.Next!.Priority).ThenBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal).ThenBy(l => l.Id);
+            .Where(l => l.Next != null && (calls == null || CallSteps.Contains(l.Next.Kind) == calls) && asked.Words.AreIn(l.Name, l.Company, l.Town, l.ContactPerson, l.Owner, Kind(l), l.Next.Action)).ToList();
+        // Most of them often weigh the same. Then whoever still waits for an answer goes first, and after them the most promising.
+        var inOrder = found.OrderByDescending(l => l.Next!.Priority).ThenBy(l => l.Waits ? l.CreatedAtUtc : DateTime.MaxValue).ThenByDescending(l => l.Score ?? int.MinValue)
+            .ThenBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal).ThenBy(l => l.Id);
         var stopped = await StoppedAsync(PageOf(asked, inOrder), scope.OrganizationId, ct);
         return PageOf(asked, scope, found, inOrder, l => new AssistantNextStepRow(
-            l.Id, l.Name, l.Company, l.Status, Kind(l), l.Next!.Action, l.Next.Because, l.Owner, l.LastContactedAt is DateTime at ? here.DayOf(at) : null, stopped.Contains(l.Id))) with
+            l.Id, l.Name, l.Company, l.Phone, l.Status, Kind(l), l.Next!.Action, l.Next.Because, l.Owner, l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
+            l.LastContactedAt is DateTime at ? here.DayOf(at) : null, stopped.Contains(l.Id))) with
         {
             GivenToNobody = found.Count(l => l.OwnerId == null),
-            Groups = Grouped(found, l => (null, Kind(l)), months: false).Groups,
+            Groups = Grouped(asked, found, l => (null, Kind(l))).Groups,
         };
     }
 
@@ -181,7 +208,7 @@ public sealed partial class AssistantWorkReads
         {
             b.Id, b.LeadId, l.Name, b.StartsAtUtc, b.DurationMinutes, b.MeetingType, b.Place, b.CreatedAtUtc, Owner = l.AssignedToUser != null ? l.AssignedToUser.Name : null,
         }).ToListAsync(ct);
-        var found = rows.Where(b => asked.WordsAreIn(b.Name, b.Place, b.Owner)).ToList();
+        var found = rows.Where(b => asked.Words.AreIn(b.Name, b.Place, b.Owner)).ToList();
         return PageOf(asked, scope, found, found.OrderBy(b => b.StartsAtUtc).ThenBy(b => b.Id), b => new AssistantMeetingRequestRow(
             b.Id, b.LeadId, b.Name, DateTime.SpecifyKind(b.StartsAtUtc, DateTimeKind.Utc), b.DurationMinutes, b.MeetingType?.Replace('_', ' '), b.Place, b.StartsAtUtc < here.Now,
             here.DayOf(b.CreatedAtUtc), here.DaysSince(b.CreatedAtUtc), b.Owner));
@@ -207,11 +234,14 @@ public sealed partial class AssistantWorkReads
             c.Id, c.Title, c.CounterpartyName, c.Status, c.SentAtUtc, c.ClientSignedAtUtc, c.LeadId, c.DealId,
             SentBy = _db.Users.Where(u => u.Id == (c.SentByUserId ?? c.CreatedByUserId)).Select(u => u.Name).FirstOrDefault(),
             Since = (c.Status == ContractStatuses.SignedByClient ? c.ClientSignedAtUtc : c.SentAtUtc) ?? c.UpdatedAtUtc,
+            For = deals.Where(d => d.Id == (c.DealId ?? _db.Leads.Where(l => l.Id == c.LeadId).Select(l => l.ConvertedToDealId).FirstOrDefault())).Select(d => new { d.Amount, d.Currency }).FirstOrDefault(),
         }).ToListAsync(ct);
-        var found = rows.Where(c => asked.WordsAreIn(c.Title, c.CounterpartyName, c.SentBy)).ToList();
-        return PageOf(asked, scope, found, found.OrderBy(c => c.Since).ThenBy(c => c.Id), c => new AssistantContractRow(
-            c.Id, c.Title, c.CounterpartyName, c.Status == ContractStatuses.Sent ? "them" : "us", here.DaysSince(c.Since),
-            c.SentAtUtc is DateTime sent ? here.DayOf(sent) : null, c.SentBy, c.LeadId, c.DealId));
+        var found = rows.Where(c => asked.Words.AreIn(c.Title, c.CounterpartyName, c.SentBy)).ToList();
+        string CurrencyOf(string? currency) => string.IsNullOrWhiteSpace(currency) ? here.Currency : currency.Trim().ToUpperInvariant();
+        // First those that wait for us.
+        return PageOf(asked, scope, found, found.OrderBy(c => c.Status == ContractStatuses.Sent).ThenBy(c => c.Since).ThenBy(c => c.Id), c => new AssistantContractRow(
+            c.Id, c.Title, c.CounterpartyName, c.Status == ContractStatuses.Sent ? "them" : "us", here.DayOf(c.Since), here.DaysSince(c.Since),
+            c.SentAtUtc is DateTime sent ? here.DayOf(sent) : null, c.SentBy, c.For?.Amount, c.For?.Amount == null ? null : CurrencyOf(c.For.Currency), c.LeadId, c.DealId));
     }
 
     // ── Whom a sequence of prepared emails still writes to ───────────────────
@@ -228,7 +258,7 @@ public sealed partial class AssistantWorkReads
             e.Id, e.TargetType, e.TargetId, e.TargetName, e.Status, e.CurrentStep, e.NextActionAtUtc, s.Name, Steps = s.Steps.Count, GoesOut = e.Status == active && s.Status == active,
             StartedBy = _db.Users.Where(u => u.Id == e.EnrolledByUserId).Select(u => u.Name).FirstOrDefault(),
         }).ToListAsync(ct);
-        var found = rows.Where(e => asked.WordsAreIn(e.TargetName, e.Name, e.StartedBy)).ToList();
+        var found = rows.Where(e => asked.Words.AreIn(e.TargetName, e.Name, e.StartedBy)).ToList();
         return PageOf(asked, scope, found, found.OrderByDescending(e => e.GoesOut).ThenBy(e => e.NextActionAtUtc).ThenBy(e => e.Id), e => new AssistantSequenceRow(
             e.Id, e.Name, new AssistantRecordName(e.TargetType, e.TargetId, e.TargetName), e.Status, Math.Min(e.CurrentStep + 1, e.Steps), e.Steps,
             e.GoesOut && e.NextActionAtUtc is DateTime next ? here.DayOf(next) : null, e.StartedBy));
