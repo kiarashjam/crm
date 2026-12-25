@@ -97,8 +97,9 @@ internal sealed class Sound
     {
         Key = key;
         _code = key.Select(c => (byte)Math.Max(0, Signs.IndexOf(c))).ToArray();
-        // A sound left out: vowels, and the last consonant that French often does not speak, cost less.
-        _drop = key.Select((c, i) => i == key.Length - 1 && c is 't' or 's' or 'd' or 'r' ? 0.3 : IsVowel(c) ? 0.5 : 1).ToArray();
+        // A sound left out: vowels, and the last consonant that French often does not speak, cost less. The first vowel is heard: "Claire" is not "Kohler".
+        var first = Enumerable.Range(0, key.Length).FirstOrDefault(i => IsVowel(key[i]), -1);
+        _drop = key.Select((c, i) => i == key.Length - 1 && c is 't' or 's' or 'd' or 'r' ? 0.3 : i == first ? 0.8 : IsVowel(c) ? 0.5 : 1).ToArray();
         foreach (var c in _code) _signs |= 1u << c;
     }
 
@@ -283,6 +284,8 @@ internal sealed partial class Question
     }
 
     public readonly List<Part> Parts = [];
+    /// <summary>The e-mail addresses in it. The words of one say little alone: "claire.morel" stands in several people's.</summary>
+    public readonly IReadOnlyList<string> Addresses;
 
     // Words that say nothing alone. They count a little when they fit ("von Arx"), and nothing has to match them. Compared as they are written: "schon" is one, Mrs Schön is not.
     private static readonly HashSet<string> Light = new("""
@@ -291,7 +294,7 @@ internal sealed partial class Question
         l d j s c n m t y qu quelqu le la les un une des du de au aux en et ou où mais si comme ne pas plus très tres tout tous toute toutes a à ai as avons ont avait est sont était sera être etre avoir fait faire dans sur pour par avec sans chez ce cet cette ces qui que quoi dont quand comment combien pourquoi quel quelle quels quelles celui celle ceux son sa ses leur leurs mon ma mes notre nos il elle ils elles je tu nous vous lui eux moi toi aussi encore déjà deja seulement
         peut peux doit dois veut voulait demande cherche appelle appelé appelée nommé nommée travaille habite vient dit merci bonjour monsieur madame gens phone telephone number mobile numéro numero téléphone nummer telefon telefonnummer handy handynummer
         der die das den dem ein eine einen einem einer eines und oder aber wenn als wie was wo wann warum nicht kein keine ist sind war hat haben hatte habe wird werden wurde kann können muss soll im am auf aus bei beim mit nach von vom vor zu zum zur für fur über uber um wer wen wem welche welcher welches dieser diese dieses diejenige derjenige er sie es wir ihr ich du ihm ihn ihnen uns mich dich sich mein meine sein seine ihre unser alle alles auch nur noch schon viel viele
-        jemand leute heisst heißt arbeitet wohnt lebt kommt kam sagt gesagt will wollte möchte mochte sucht bitte danke hallo frau herr herrn st ste saint sainte sankt sa ag gmbh sarl sàrl ltd inc llc cie co fils söhne chf eur usd fr franken francs euro euros
+        jemand leute heisst heißt arbeitet wohnt lebt kommt kam sagt gesagt will wollte möchte mochte sucht bitte danke hallo frau herr herrn st ste saint sainte sankt sa ag gmbh sarl sàrl ltd inc llc cie co fils söhne soehne chf eur usd fr franken francs euro euros
         """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
     // Closed lists in which French, German and English have their own words. Open ones (wedding, mariage, Hochzeit) are Claude's work: it asks with several wordings.
     // Words that name a kind of record: "newsletter about the garden" looks for a newsletter, and "facture" also finds "Rechnung".
@@ -326,13 +329,15 @@ internal sealed partial class Question
     public static bool IsLight(string raw) => Light.Contains(raw);
 
     [GeneratedRegex(@"(?:\+|\b)[0-9][0-9\s./()\-]{5,}[0-9]")] internal static partial Regex Phone();
-    [GeneratedRegex(@"\b(?:([0-9]{1,2})[./]([0-9]{1,2})[./]([0-9]{4}|[0-9]{2})|([0-9]{4})-([0-9]{2})-([0-9]{2}))\b")] private static partial Regex Date();
+    // Not in a longer row of numbers: "06.12.34.56.78" is a phone. "1.3.2026/8.3.2026" are two dates.
+    [GeneratedRegex(@"(?<![0-9]|(?<![0-9]{3})[0-9][./])(?:([0-9]{1,2})[./]([0-9]{1,2})[./]([0-9]{4}|[0-9]{2}(?![./][0-9]))|([0-9]{4})-([0-9]{2})-([0-9]{2}))(?![0-9])")] private static partial Regex Date();
     [GeneratedRegex(@"[0-9]{1,3}(?:['’\u00a0\u202f ][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]+[.,][0-9]{1,2}(?![0-9])")] private static partial Regex Amount();
     [GeneratedRegex(@"([\p{L}\p{N}._+-]+)@([\p{L}\p{N}.-]+)")] private static partial Regex Email();
     [GeneratedRegex(@"§([0-9]+)§|[\p{L}\p{N}]+")] private static partial Regex Pieces();
     [GeneratedRegex(@"^[0-9]{3,}$")] private static partial Regex Whole();
     [GeneratedRegex(@"^([0-9]{1,2})(st|nd|rd|th|er|e)?$")] private static partial Regex DayOfMonth();
 
+    public static IEnumerable<string> AddressesIn(string text) => Email().Matches(text).Select(m => m.Value.TrimEnd('.', '-'));
     public static string Digits(string s) => new(s.Replace("(0)", "").Where(char.IsAsciiDigit).ToArray());
     private static int Int(Group g) => int.Parse(g.ValueSpan, CultureInfo.InvariantCulture);
 
@@ -349,6 +354,7 @@ internal sealed partial class Question
         }
         var rest = Texts.Tidy(text).ToLowerInvariant();
         if (rest.Length > 200) rest = rest[..200];
+        Addresses = AddressesIn(rest).ToList();
         rest = Email().Replace(rest.Replace('§', ' '), m => { domains.UnionWith(Texts.Words(m.Groups[2].Value)); return $"{m.Groups[1].Value} {m.Groups[2].Value}"; });
         rest = Date().Replace(rest, m =>
         {
@@ -393,6 +399,7 @@ internal sealed partial class Question
                 if (!kind) p.Day = p.Month = p.Year = 0;
             }
         }
+        for (int i; Parts.Count > 10 && (i = Parts.FindIndex(p => p.Weight <= 0.1)) >= 0;) Parts.RemoveAt(i); // of a long question the little words go first: the name often stands at the end
         if (Parts.Count > 10) Parts.RemoveRange(10, Parts.Count - 10);
     }
 }
@@ -612,7 +619,7 @@ public sealed class SearchIndex
         var records = new HashSet<int>();
         for (var i = 0; i < parts.Count; i++) { if (parts[i].Main) records.UnionWith(single[i].Keys); if (pair[i] is { } two) records.UnionWith(two.Keys); if (parts[i] is { Main: true, Kinds.Length: > 0 }) for (var r = 0; r < _records.Count; r++) if (parts[i].Kinds.Contains(_records[r].Kind)) records.Add(r); }
         if (open is not null) records.RemoveWhere(r => !open[r]);
-        for (var i = 0; i < parts.Count; i++) if (parts[i] is { Main: true, Kinds.Length: 0 } p) alone[p.Word?.Raw ?? p.Digits!] = single[i].Count(x => x.Value.Like >= Sure && (open is null || open[x.Key]));
+        for (var i = 0; i < parts.Count; i++) if (parts[i] is { Main: true, Kinds.Length: 0 } p && (p.Word?.Raw ?? p.Digits) is { } said) alone[said] = single[i].Count(x => x.Value.Like >= Sure && (open is null || open[x.Key]));
         int need = parts.Count(p => p.Main);
         var weight = parts.Sum(p => p.Weight < 0.4 ? 0 : p.Weight); // the little words can only add
         var states = new State[parts.Count + 1];
@@ -646,7 +653,7 @@ public sealed class SearchIndex
                 states[i + 1] = best;
             }
             var s = states[parts.Count];
-            var sure = s.Hit == need && s.Least >= Sure;
+            var sure = s.Hit == need && s.Least >= Sure && question.Addresses.All(a => r.Fields.Any(f => f.Text is { } text && Question.AddressesIn(text).Contains(a, StringComparer.OrdinalIgnoreCase)));
             // Weak ones: every word fits a little; or half of the words fit well and stand in a name or a title ("Xaver Jaquet": the Jaquets); or two words and half of a longer sentence.
             if (s.Hit == 0 || (!sure && !(s.Hit == need && s.Like / need >= Perhaps) && !(s.Anchors >= need * 0.5) && !(s.Hit >= 2 && s.Hit >= need * 0.5))) continue;
             var title = Texts.Words(r.Title).Where(w => !Question.IsLight(w)).Select(w => _words.TryGetValue(w, out var e) ? e.Word : new Word(w)).ToList();

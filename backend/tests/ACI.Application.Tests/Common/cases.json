@@ -31,7 +31,8 @@
   {"kind":"meeting","id":"g1","title":"Simon Huber","detail":"2026-12-30, confirmed","fields":[["guest","Simon Huber",1],["message","Je voudrais visiter le club avec ma femme.",0.6]],"date":"2026-12-30"},
   {"kind":"task","id":"s1","title":"Call back Rochat","fields":[["title","Call back Rochat",0.85]],"date":"2026-12-28"},
   {"kind":"space","id":"b1","title":"Salle Panorama","detail":"12 people","fields":[["name","Salle Panorama",1],["type","meeting room",0.75]]},
-  {"kind":"request","id":"q1","title":"Patrick O’Brien: vacation","detail":"3 to 7 August, waiting","fields":[["person","Patrick O’Brien",0.9],["type","vacation",0.75]],"date":"2026-08-03"}
+  {"kind":"request","id":"q1","title":"Patrick O’Brien: vacation","detail":"3 to 7 August, waiting","fields":[["person","Patrick O’Brien",0.9],["type","vacation",0.75]],"date":"2026-08-03"},
+  {"kind":"member","id":"m3","title":"Claire Blanc","detail":"Gold, active","fields":[["name","Claire Blanc",1],["email","claire.blanc@example.com",0.9],["city","Annecy",0.75]],"phones":["+33 6 12 34 56 78"]}
  ],
  "cases": [
   {"say":"A name as it is written","words":["Céline Jaquet"],"find":[["l1","exact",1.08,"celine jaquet",null]],"counts":{"lead":1}},
@@ -73,7 +74,7 @@
   {"say":"Names are not looked for in running text by sound: \"offer\" is no Hofer","words":["Hofer"],"find":[["k1","exact",1.05,"hofer",null],["v1","exact",1.043,"hofer",null],["c3","exact",1.005,"hofer","company: Weinhandlung Hofer & Söhne"]],"counts":{"company":1,"private_event":1,"contact":1}},
   {"say":"In several languages","words":["Hochzeit","mariage","wedding"],"find":[["d1","exact",1.02,"mariage",null],["n1","exact",0.975,"mariage","about: Mariage Jaquet"],["l1","exact",0.93,"wedding","note: Wants to have her wedding in September, about eighty guests. Asked for a brochure."]],"counts":{"deal":1,"note":1,"lead":1}},
   {"say":"The kind in another language","words":["Raum Panorama"],"find":[["b1","exact",1.057,"panorama",null]],"counts":{"space":1}},
-  {"say":"A kind and a name","words":["Ferien Patrick"],"find":[["q1","exact",1.016,"patrick",null],["p2","exact",0.968,"patrick",null]],"counts":{"request":1,"colleague":1}},
+  {"say":"A kind and a name","words":["Ferien Patrick"],"find":[["q1","exact",1.016,"patrick",null],["p2","exact",0.754,"patrick",null]],"counts":{"request":1,"colleague":1}},
   {"say":"A kind that is two words, in the middle of a sentence","words":["the private event of Mr Hofer"],"find":[["v1","exact",0.996,"hofer",null],["k1","exact",0.764,"hofer",null],["c3","exact",0.724,"hofer","company: Weinhandlung Hofer & Söhne"]],"counts":{"private_event":1,"company":1,"contact":1}},
   {"say":"Only a kind of record","words":["newsletter"],"find":[["w1","exact",1.02,null,null]],"counts":{"newsletter":1}},
   {"say":"A day","words":["meeting on December 30"],"find":[["g1","close",0.953,null,null]],"counts":{"meeting":1}},
@@ -85,6 +86,14 @@
   {"say":"nor counted, nor hinted at","words":["Mariage Quispel"],"hide":["d1"],"find":[],"counts":{},"alone":{"mariage":0,"quispel":0}},
   {"say":"Those who may see it find it","words":["string quartet"],"find":[["n1","exact",0.96,"string quartet","text: They want a vegetarian menu and a string quartet in the orangery."]],"counts":{"note":1}},
   {"say":"Only this kind","words":["Jaquet"],"kinds":["deal"],"find":[["d1","exact",1.05,"jaquet",null]],"counts":{"deal":1}},
-  {"say":"Only this kind: the contact is there when its lead is not asked for","words":["Jaquet"],"kinds":["contact"],"find":[["c1","exact",1.05,"jaquet",null]],"counts":{"contact":1}}
+  {"say":"Only this kind: the contact is there when its lead is not asked for","words":["Jaquet"],"kinds":["contact"],"find":[["c1","exact",1.05,"jaquet",null]],"counts":{"contact":1}},
+  {"say":"The first vowel of a name is heard: Kohler is nearly no Claire","words":["Kohler"],"find":[["m3","weak",0.826,"claire",null]],"counts":{"member":1},"alone":{"kohler":0}},
+  {"say":"An address that nobody has is not surely somebody's","words":["celine.jaquet@example.org"],"find":[["l1","weak",1.109,"celine jaquet",null],["d1","weak",0.583,"jaquet",null],["n1","weak",0.543,"jaquet","about: Mariage Jaquet"]],"counts":{"lead":1,"deal":1,"note":1},"alone":{"celine":2,"jaquet":4}},
+  {"say":"An address in a sentence","words":["who is claire.blanc@example.com."],"find":[["m3","exact",1.159,"claire blanc",null]],"counts":{"member":1}},
+  {"say":"A French phone number with dots is no date","words":["06.12.34.56.78"],"find":[["m3","exact",1.02,null,null]],"counts":{"member":1}},
+  {"say":"The same with its country","words":["+33.6.12.34.56.78"],"find":[["m3","exact",1.02,null,null]],"counts":{"member":1}},
+  {"say":"A day in numbers","words":["meeting 30.12.2026"],"find":[["g1","close",0.945,null,null]],"counts":{"meeting":1}},
+  {"say":"Of a long question the name at the end is not cut off","words":["can you please tell me what the phone number of this man Philippe de Weck is"],"find":[["c2","exact",1.13,"philippe weck",null]],"counts":{"contact":1}},
+  {"say":"oe for ö, in a legal form","words":["Hofer & Soehne"],"find":[["k1","exact",1.05,"hofer",null],["v1","exact",1.043,"hofer",null],["c3","exact",1.005,"hofer","company: Weinhandlung Hofer & Söhne"]],"counts":{"company":1,"private_event":1,"contact":1}}
  ]
 }
