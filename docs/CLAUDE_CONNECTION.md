@@ -1,9 +1,10 @@
 # Claude, with one's own account
 
-The team can use CadenceE from Claude: look things up and, where that is allowed, make a few changes.
-Each person connects their own account, for one workspace, and Claude can do no more there than that
-person. **It is closed until `ASSISTANT_HUB_URL` is set**, and then in each workspace until somebody who
-runs the platform opens it there: **Settings → Claude → Claude for the team**, off by default.
+The team can use CadenceE from Claude: look things up and, where that is allowed, make changes, each
+after a yes ([the whole list](#what-claude-can-do-for-somebody)). Each person connects their own account,
+for one workspace, and Claude can do no more there than that person. **It is closed until
+`ASSISTANT_HUB_URL` is set**, and then in each workspace until somebody who runs the platform opens it
+there: **Settings → Claude → Claude for the team**, off by default.
 
 This is not the CRM's own assistant (`/api/agent`), and not the workspace's MCP key, which reads as
 the workspace's owner whoever holds it. Both work as before.
@@ -39,12 +40,50 @@ systems have the same addresses, so the hub treats them all alike.
 After that come the usual rules, unchanged: the person's role, the modules, private deals, and the
 workspace's single sign-on rule, by how the person had signed in when they pressed Allow.
 
-Three answers are shorter than the person's own (`AssistantAnswers`). The club's day and the morning
-brief say how many members owe something, not who or how much. Tasks come without their description:
-in the task that the club's rules make for a member at risk, it says what they owe.
+Some answers are shorter than the person's own. `AssistantAnswers` takes out who owes what: the club's day
+and the morning brief say how many members owe something, not who or how much, and tasks come without
+their description, because in the task that the club's rules make for a member at risk it says what they
+owe. The addresses under `/api/assistant/look/` never read such things in the first place.
+
+**Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
+members, applications and private events, and whether there are any; a member's own address, phone and
+email (the linked contact shows them, where the person may see that contact); passwords, keys and the
+text of a contract.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
-call and meeting that came this way, by "Anna Muster (Claude)".
+call, meeting and change that came this way, by "Anna Muster (Claude)".
+
+## What Claude can do for somebody
+
+**Look up**, with the addresses made for it (`POST /api/assistant/look/…`) and a few of the app's own:
+
+| Question | Address |
+|---|---|
+| Find somebody or something, also when a name is spelt as it was heard | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
+| One record with everything that belongs to it | `GET record/{kind}/{id}` |
+| Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
+| What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out | `work` |
+| The club: members in numbers, events and who comes, spaces and when they are free, bookings, renewals, applications, visits | `club` |
+| What is new, the figures of the recap email, why leads and deals were lost | `news`, `recap`, `reasons` |
+| Calls, notes and emails; who changed what | `activity`, `changes` |
+| The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
+
+**Change**, each time after the person said yes in Claude to the exact change:
+
+- tasks: make, change, finish, hand over, write a comment; notes, calls and meetings: write down, correct one's own
+- leads: make, correct, move a step, hand over; deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
+- answer a meeting request; stop or continue the emails of a sequence
+- book, move or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
+
+**What a change sets off.** A lead that moves can wake the workspace's rules, and a rule can write to a
+customer. So the hub first asks `effects`, which works out a change without saving it and names every
+rule, email, task, charge and message that would follow. The person reads that in the question.
+
+**What stays in the app**, although the person may do it there: deleting, merging, archiving and
+converting; contracts, signatures and deposits; sending an email; charges and payments; check-ins and
+no-shows; renewing or ending a membership; publishing an event; imports, exports, settings, users and
+rules. `AssistantWorkChanges` and `AssistantClubChanges` say which fields of an open address Claude may
+not touch.
 
 ## Opening and closing it
 
@@ -66,7 +105,8 @@ the page names the workspace and the address of its owner: two workspaces can ha
 1. Read its whole answer, for an owner of a busy workspace. Whoever steals a session can read all of
    it. Never add one that returns passwords, keys, bank details, salaries, health information or who owes
    what, or that pays, deletes, exports, manages accounts or writes to many people.
-2. Put it in `AssistantAddresses.cs`, written as in the controller, and in the hub's `test/crm.test.ts`.
+2. Put it in `AssistantAddresses.cs`, written as in the controller. When the hub uses it, add the fields it
+   reads to `HubFieldsTests`, so that nobody takes one away without noticing.
 3. Run `AssistantDoorTests`. They try every address of the API with a session of Claude's.
 
 ## Refusals
