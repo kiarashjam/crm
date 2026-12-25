@@ -334,6 +334,40 @@ public class AssistantLeadsTests
             answer.GetProperty("items").EnumerateArray().Where(l => l.GetProperty("doNotContact").GetBoolean()).Select(l => l.GetProperty("name").GetString()!);
     }
 
+    /// <summary>A long list is read in another way than a short one.</summary>
+    [Fact]
+    public async Task TheSameIsSaidOfManyLeads_AsOfAFew()
+    {
+        await using var team = await OpenAsync();
+        await team.App.ChangeAsync(db =>
+        {
+            foreach (var n in Enumerable.Range(1, 130))
+            {
+                var contact = new Contact { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = $"Person {n}", Email = $"person{n}@example.com", DoNotContact = n % 40 == 0, CreatedAtUtc = Now };
+                var deal = new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = $"Deal {n}", ContactId = contact.Id, CreatedAtUtc = Now };
+                var lead = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = contact.Name, Email = contact.Email, Status = "New", ConvertedToContactId = contact.Id, CreatedAtUtc = Now.AddDays(-200) };
+                db.AddRange(contact, deal, lead);
+                db.Activities.Add(new Activity
+                {
+                    Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Type = "call", LeadId = n % 3 == 0 ? lead.Id : null, ContactId = n % 3 == 1 ? contact.Id : null, DealId = n % 3 == 2 ? deal.Id : null,
+                    OccurredAtUtc = Now.AddDays(-n), CreatedAtUtc = Now,
+                });
+            }
+        });
+
+        var many = Rows(await LookAsync(team.Rep, "leads", new { sort = "last_contact", take = 100 }));
+        many.Select(l => l.GetProperty("name").GetString()).Should().Equal(Enumerable.Range(31, 100).Reverse().Select(n => $"Person {n}"), "each was called a day after the one before");
+        var few = Rows(await LookAsync(team.Rep, "leads", new { take = 30, ids = many.Take(30).Select(l => l.GetProperty("id").GetString()) })).ToDictionary(l => l.GetProperty("name").GetString()!);
+        foreach (var lead in many.Take(30))
+            lead.GetProperty("lastContact").GetString().Should().Be(few[lead.GetProperty("name").GetString()!].GetProperty("lastContact").GetString()).And.Contain("call");
+
+        var calls = await LookAsync(team.Rep, "work", new { what = "next_steps", calls = true, who = "team", take = 3 });
+        Names(calls).Should().Equal("Person 130", "Person 129", "Person 128");
+        (calls.GetProperty("total").GetInt32(), calls.GetProperty("notListed").GetString()).Should().Be((127, "asked not to be contacted: Person 120, Person 40, Person 80"));
+
+        static List<JsonElement> Rows(JsonElement answer) => answer.GetProperty("items").EnumerateArray().ToList();
+    }
+
     [Theory]
     [InlineData("""{"statuses":["New","Hot"]}""", "There is no status \"Hot\". Choose one of: New, Contacted, Contract Pending, Lost / Not Interested, Signed.")]
     [InlineData("""{"sources":["Radio"]}""", "There is no source \"Radio\". Choose one of: Fair, ")]

@@ -42,13 +42,14 @@ public sealed partial class AssistantWorkReads
 
         var talks = await LastTalks.OfLeadsAsync(_db, ids, scope.UserId, scope.OrganizationId, here.Zone, ct);
         var stopped = await DoNotContactRules.LeadsAsync(_db, scope.OrganizationId, ids, ct);
-        var contracts = (await ContractsIn(scope).Where(c => c.LeadId != null && ids.Contains(c.LeadId.Value) && c.Status != ContractStatuses.Draft)
+        // Of all leads and not only of these: a list of so many ids costs SQL Server more than the few rows that are too many.
+        var contracts = (await ContractsIn(scope).Where(c => c.LeadId != null && c.Status != ContractStatuses.Draft)
             .Select(c => new { LeadId = c.LeadId!.Value, c.Status, c.SentAtUtc, c.FirstViewedAtUtc, c.CreatedAtUtc }).ToListAsync(ct)).ToLookup(c => c.LeadId);
-        var meetings = (await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == scope.OrganizationId && ids.Contains(m.LeadId) && m.StartsAtUtc > here.Now
+        var meetings = (await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == scope.OrganizationId && m.StartsAtUtc > here.Now
                 && (m.Status == MeetingBookingStatuses.Requested || m.Status == MeetingBookingStatuses.Booked))
             .Select(m => new { m.LeadId, m.Status, m.StartsAtUtc, m.CreatedAtUtc }).ToListAsync(ct)).ToLookup(m => m.LeadId);
         var tasks = (await _db.TaskItems.AsNoTracking().VisibleTo(_db, scope.UserId, scope.OrganizationId)
-            .Where(t => t.LeadId != null && ids.Contains(t.LeadId.Value) && !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled)
+            .Where(t => t.LeadId != null && !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled)
             .Select(t => new { LeadId = t.LeadId!.Value, t.Title }).ToListAsync(ct)).Where(t => SaysToPhone(t.Title)).Select(t => t.LeadId).ToHashSet();
         var today = here.DayOf(here.Now);
 

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
@@ -44,7 +45,7 @@ internal sealed record LastTalk(DateTime? At, string? What = null, (DateTime At,
 /// </remarks>
 internal static class LastTalks
 {
-    private const int FirstWords = 240;
+    private const int FirstWords = 240, Few = 100;
 
     private static readonly string[] Types = ["call", "meeting", "video", "demo", "email", "note"], CameToNothing = ["no_show", "cancelled", "rescheduled"];
 
@@ -63,13 +64,19 @@ internal static class LastTalks
     public static async Task<IReadOnlyDictionary<Guid, LastTalk>> OfContactsAsync(AppDbContext db, IReadOnlyCollection<Guid> contacts, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
         if (contacts.Count == 0) return new Dictionary<Guid, LastTalk>();
-        var deals = await db.Deals.AsNoTracking().Where(d => d.OrganizationId == organizationId && d.ContactId != null && contacts.Contains(d.ContactId.Value)).Select(d => new Part(d.ContactId!.Value, d.Id)).ToListAsync(ct);
+        var deals = await These(db.Deals.AsNoTracking().Where(d => d.OrganizationId == organizationId && d.ContactId != null), contacts, d => contacts.Contains(d.ContactId!.Value)).Select(d => new Part(d.ContactId!.Value, d.Id)).ToListAsync(ct);
         return await TogetherAsync(db, contacts, [.. await PartsAsync(db, contacts, organizationId, ct), .. deals], userId, organizationId, zone, ct);
     }
 
     private static async Task<List<Part>> PartsAsync(AppDbContext db, IReadOnlyCollection<Guid> contacts, Guid organizationId, CancellationToken ct) =>
-        [.. contacts.Select(c => new Part(c, c)), .. await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && l.ConvertedToContactId != null && contacts.Contains(l.ConvertedToContactId.Value))
+        [.. contacts.Select(c => new Part(c, c)), .. await These(db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && l.ConvertedToContactId != null), contacts, l => contacts.Contains(l.ConvertedToContactId!.Value))
             .Select(l => new Part(l.ConvertedToContactId!.Value, l.Id)).ToListAsync(ct)];
+
+    /// <summary>
+    /// The rows of these ids, or every row when there are many of them: SQL Server goes through the whole list again for each
+    /// row, so that it is quicker to read them all. What is too much is of nobody who was asked for.
+    /// </summary>
+    private static IQueryable<T> These<T>(IQueryable<T> rows, IReadOnlyCollection<Guid> ids, Expression<Func<T, bool>> areOf) => ids.Count > Few ? rows : rows.Where(areOf);
 
     /// <summary>On each of these deals, with its contact, or with the lead it came from; not what was said about another deal of theirs.</summary>
     public static async Task<IReadOnlyDictionary<Guid, LastTalk>> OfDealsAsync(AppDbContext db, IReadOnlyCollection<Guid> deals, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
@@ -130,14 +137,22 @@ internal static class LastTalks
         return asked.Distinct().ToDictionary(id => id, id => of[id].Aggregate(LastTalk.None, (last, part) => last.And(part)));
     }
 
+    private sealed record Entry(Guid Id, Guid? LeadId, Guid? ContactId, Guid? DealId, string Type, string? Direction, string? Outcome, DateTime OccurredAtUtc, string Who, bool HasWords);
+
     /// <summary>What stands on each of these records itself, whatever kind it is.</summary>
     private static async Task<Dictionary<Guid, LastTalk>> OnAsync(AppDbContext db, IReadOnlyCollection<Guid> records, Guid userId, Guid organizationId, TimeZoneInfo zone, CancellationToken ct)
     {
-        var entries = await WrittenDown(db, userId, organizationId)
-            .Where(a => Types.Contains(a.Type)
-                && ((a.LeadId != null && records.Contains(a.LeadId.Value)) || (a.ContactId != null && records.Contains(a.ContactId.Value)) || (a.DealId != null && records.Contains(a.DealId.Value))))
-            .Select(a => new { a.Id, a.LeadId, a.ContactId, a.DealId, a.Type, a.Direction, a.Outcome, a.OccurredAtUtc, Who = a.User.Name, HasWords = (a.Body != null && a.Body != "") || (a.Subject != null && a.Subject != "") }).ToListAsync(ct);
-        var on = entries.SelectMany(e =>
+        var written = WrittenDown(db, userId, organizationId).Where(a => Types.Contains(a.Type));
+        Task<List<Entry>> ReadAsync(Expression<Func<Activity, bool>> which) => written.Where(which)
+            .Select(a => new Entry(a.Id, a.LeadId, a.ContactId, a.DealId, a.Type, a.Direction, a.Outcome, a.OccurredAtUtc, a.User.Name, (a.Body != null && a.Body != "") || (a.Subject != null && a.Subject != ""))).ToListAsync(ct);
+        // One kind of record after the other, for the same reason.
+        List<Entry> entries = records.Count > Few ? await ReadAsync(a => true) :
+        [
+            .. await ReadAsync(a => a.LeadId != null && records.Contains(a.LeadId.Value)),
+            .. await ReadAsync(a => a.ContactId != null && records.Contains(a.ContactId.Value)),
+            .. await ReadAsync(a => a.DealId != null && records.Contains(a.DealId.Value)),
+        ];
+        var on = entries.DistinctBy(e => e.Id).SelectMany(e =>
         {
             var talk = Of(e.Type, e.Direction, e.Outcome, e.OccurredAtUtc, e.Who) with { Written = e.HasWords ? (e.OccurredAtUtc, e.Id) : null };
             return new[] { e.LeadId, e.ContactId, e.DealId }.OfType<Guid>().Distinct().Select(id => (Id: id, e.Type, At: e.OccurredAtUtc, Talk: talk));

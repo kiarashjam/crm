@@ -107,8 +107,16 @@ public sealed class AssistantHistory : IAssistantHistory
         {
             var fitting = new HashSet<Guid>();
             foreach (var words in wordings)
-                fitting.UnionWith(await words.Aggregate(lines, (those, word) => those.Where(e => (e.EntityId != null && word.In.Contains(e.EntityId.Value)) || e.EntityLabel!.Contains(word.Word) || e.Summary.Contains(word.Word) || e.ActorName!.Contains(word.Word)))
-                    .Select(e => e.Id).ToListAsync(ct));
+            {
+                var each = new List<HashSet<Guid>>();
+                foreach (var word in words)
+                {
+                    // One after the other: with both in one condition SQL Server goes through the whole list of records again for every line.
+                    var (ofThem, told) = (lines.Where(e => e.EntityId != null && word.In.Contains(e.EntityId.Value)), lines.Where(e => e.EntityLabel!.Contains(word.Word) || e.Summary.Contains(word.Word) || e.ActorName!.Contains(word.Word)));
+                    each.Add([.. await ofThem.Select(e => e.Id).ToListAsync(ct), .. await told.Select(e => e.Id).ToListAsync(ct)]);
+                }
+                fitting.UnionWith(each.Aggregate<IEnumerable<Guid>>((all, one) => all.Intersect(one)));
+            }
             var ids = fitting.ToList();
             lines = lines.Where(e => ids.Contains(e.Id));
         }
