@@ -56,6 +56,15 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
     /// <summary>Who is not in the list although somebody could expect them there, and how many.</summary>
     public string? NotListed { get; init; }
 
+    /// <summary>
+    /// Of contracts: who has ours, or did not sign it, by the tracker of their lead alone. None went out to them from here, so
+    /// they are not among <see cref="Items"/> and not in the total. The ten who wait longest; null when there is nobody.
+    /// </summary>
+    public IReadOnlyList<AssistantTrackerRow>? ByTracker { get; init; }
+
+    /// <summary>How many there are beyond those in <see cref="ByTracker"/>.</summary>
+    public int? MoreByTracker { get; init; }
+
     /// <summary>Of requests for a meeting: false when nobody can answer them here, because the app is not connected to the website, which writes to the person.</summary>
     public bool? AnsweredHere { get; init; }
 
@@ -346,6 +355,15 @@ public sealed record AssistantMeetingRequestRow(
 public sealed record AssistantContractRow(
     Guid Id, string Title, string Person, string? Phone, string? WaitsFor, DateOnly? Since, int? WaitingDays, DateOnly? DeclinedOn, bool ReasonWritten, DateOnly? Sent, DateOnly? Opened, string? SentBy,
     string? LastContact, string? LastEntry, AssistantTheirWords? Strangers, bool DoNotContact, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId, string? Owner);
+
+/// <summary>Somebody who has our contract, or did not sign it, by the tracker of their lead alone.</summary>
+/// <param name="Id">The lead.</param>
+/// <param name="Phone">As of an <see cref="AssistantContractRow"/>, and so is <paramref name="Owner"/>.</param>
+/// <param name="Since">The day it went to them; null when the tracker names none, and of somebody who did not sign.</param>
+/// <param name="Days">How many days they have had it; null without that day, and while it is still to come.</param>
+/// <param name="DraftHere">A contract with them is here as a draft: it may never have gone out.</param>
+/// <param name="Said">All that the tracker says of it, in words.</param>
+public sealed record AssistantTrackerRow(Guid Id, string Name, string? Phone, string? Owner, DateOnly? Since, int? Days, bool DoNotContact, bool DraftHere, string Said);
 
 /// <summary>Somebody to whom a sequence writes.</summary>
 /// <param name="Status">active or paused.</param>

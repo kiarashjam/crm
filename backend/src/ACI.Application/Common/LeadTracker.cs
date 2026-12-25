@@ -153,6 +153,14 @@ public static class LeadTracker
         Read(json) is var fields && fields.GetValueOrDefault("contractStatus") == "yes" && fields.GetValueOrDefault("contractSigned") != "no"
             ? new(DayIn(fields, "contractSentDate"), fields.GetValueOrDefault("contractSigned") == "yes", DayIn(fields, "signatureDate")) : null;
 
+    /// <summary>Whether the tracker says that they did not sign our contract, which its page calls declined, and the day it had gone to them, where that was written down.</summary>
+    public static bool NotSigned(string? json, out DateOnly? sent)
+    {
+        var fields = Read(json);
+        sent = DayIn(fields, "contractSentDate");
+        return fields.GetValueOrDefault("contractSigned") == "no";
+    }
+
     /// <summary>The day to get in touch again, which the tracker keeps in the field of the meeting.</summary>
     public static DateOnly? FollowUpDay(string? json) => Read(json) is var fields && IsFollowUp(fields) ? DayIn(fields, "meetingDate") : null;
 
