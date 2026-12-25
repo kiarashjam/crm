@@ -116,6 +116,8 @@ public class AssistantDoorTests
     {
         await using var world = await OpenWorldAsync();
         var closed = await CreateAsync(world.App, world.AnnaId, "Anna's bakery");
+        // Marc has connected his: that is not on her page, and not hers to end.
+        var marcs = await world.App.ClaudeAsync(world.Marc, world.Hill);
 
         using (var before = await JsonAsync(await world.Anna.GetAsync("/api/assistant")))
         {
@@ -161,6 +163,7 @@ public class AssistantDoorTests
         await (await claude.GetAsync("/api/tasks")).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
         using (var after = await JsonAsync(await world.Anna.GetAsync("/api/assistant")))
             after.RootElement.GetProperty("connections").GetArrayLength().Should().Be(0);
+        await ShouldWorkAsync(marcs);
     }
 
     [Fact]

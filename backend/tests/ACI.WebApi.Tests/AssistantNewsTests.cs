@@ -142,6 +142,8 @@ public class AssistantNewsTests
 
         await app.ChangeAsync(db => db.Organizations.Single(o => o.Id == club).SalesModuleOff = true);
         Told(await NewsAsync(owner)).Should().Equal("customer_wrote carla@example.com: Re: Welcome");
+        await app.ChangeAsync(db => db.Activities.Single(a => a.Subject == "Re: Welcome").LeadId = db.Leads.First().Id);
+        Told(await NewsAsync(owner)).Should().BeEmpty("it is on a lead now, and nobody sees those while Sales is off");
     }
 
     [Fact]
@@ -157,6 +159,10 @@ public class AssistantNewsTests
         await BookedAsync(director, anna);
         await CancelAsync(director, await BookedAsync(owner, beat));
         await CancelAsync(owner, await BookedAsync(owner, beat));
+        // A private event's hold on a room is no booking, neither while it stands nor once it is given back.
+        var companyId = await IdAsync(owner.PostAsync("/api/companies", Body(new { name = "Acme" })));
+        var party = await IdAsync(director.PostAsync("/api/private-events", Body(new { title = "Party", companyId, startAtUtc = Day(9, 18), endAtUtc = Day(9, 23), guestCount = 8, resourceIds = new[] { room } })));
+        await AnswerAsync(await director.PostAsync($"/api/private-events/{party}/cancel", Body(new { reason = "It rains" })));
         var concert = await IdAsync(owner.PostAsync("/api/events", Body(new { name = "Concert", startAtUtc = Day(5, 18), endAtUtc = Day(5, 21), capacity = 1, status = "Published" })));
         foreach (var (person, member) in new[] { (director, anna), (director, beat) })
             await AnswerAsync(await person.PostAsync($"/api/events/{concert}/attendees", Body(new { memberId = member })));
@@ -178,6 +184,22 @@ public class AssistantNewsTests
 
         await app.ChangeAsync(db => db.Organizations.Single(o => o.Id == club).ClubModuleOff = true);
         Counts(await NewsAsync(owner)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhatIDidThroughClaudeIsMineToo()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var (room, anna) = (await SpaceAsync(team.Owner, "Boardroom", 10), await MemberAsync(team.Owner, "Anna"));
+        var claude = await team.App.ClaudeAsync(team.Owner, team.Org, "change");
+        var booking = await AnswerAsync(await BookAsync(claude, room, Day(1, 10), Day(1, 11), 2, anna));
+        await AnswerAsync(await claude.PutAsync($"/api/reservations/{booking.GetProperty("id")}", Body(new { status = "Cancelled", version = booking.GetProperty("version") })));
+
+        var news = await NewsAsync(claude);
+
+        Told(news).Should().BeEmpty();
+        Counts(news, "mine").Should().Be("bookings_cancelled 1, new_bookings 1");
+        Told(await NewsAsync(team.Rep)).Should().ContainSingle().Which.Should().StartWith("booking_cancelled Anna Keller").And.EndWith("(Olga Owner (Claude))");
     }
 
     private static async Task<string?> EndAsync(HttpClient person, Guid member) =>

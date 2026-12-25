@@ -233,6 +233,20 @@ public class AssistantFindTests
     }
 
     [Fact]
+    [Fact]
+    public async Task AFieldThatLinksToAPrivateDealNamesItToItsPeopleOnly()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            var field = new CustomFieldDefinition { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, EntityType = "company", Key = "main_deal", Label = "Main deal", Type = "link", LinkEntityType = "deal" };
+            db.CustomFieldDefinitions.Add(field);
+            db.CustomFieldEntries.Add(new CustomFieldEntry { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, EntityType = "company", RecordId = w.Ids["company"], FieldId = field.Id, LinkId = w.Hidden["deal"] });
+        });
+
+        Fact(await world.RecordAsync(world.Ben.Client, "company"), "ownFields").Should().Contain("Regatta of the year");
+        (await world.RecordAsync(world.Anna.Client, "company")).GetRawText().Should().NotContain("Main deal").And.NotContain($"{world.Hidden["deal"]}", "its id alone would say that there is one");
+    }
+
     public async Task AMemberSaysNothingOfMoneyNotesOrHowToReachThem_ButThatTheAppKnows_AndWhenTheyWereAndWillBeHere()
     {
         await using var world = await OpenAsync();

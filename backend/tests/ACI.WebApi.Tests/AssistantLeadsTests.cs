@@ -28,7 +28,7 @@ public class AssistantLeadsTests
         Lead("Waits longest", "New", 9, l => { l.FirstResponseDueAtUtc = Now.AddDays(-8); l.Source = "Website"; l.City = "Genève"; l.LeadScore = 10; l.Phone = "+41 22 555 01 01"; });
         Lead("Waits too", "New", 2, l => { l.FirstResponseDueAtUtc = Now.AddDays(1); l.Source = "Website"; l.AssignedToUserId = team.RepId; l.City = "Zürich"; Wears(l, vip); });
         // An imported one has no clock, so nobody is waiting for an answer.
-        Lead("Imported", "New", 30, l => l.City = " ");
+        Lead("Imported", "New", 30, l => { l.City = " "; l.UserId = team.RepId; });
         Lead("Called twice", "Contacted", 20, l => { l.FirstResponseAtUtc = Now.AddDays(-19); l.FirstResponseDueAtUtc = Now.AddDays(-19); l.LastContactedAt = Now.AddDays(-5); l.CompanyId = bank.Id;
             l.AssignedToUserId = team.RepId; l.PipelineState = """{"outreachStatus":"contacted","contactOutcome":"follow_up"}"""; l.LeadScore = 80; Wears(l, vip); Wears(l, golf); });
         Lead("Said yes", "Contract Pending", 40, l => { l.LastContactedAt = Now.AddDays(-1); l.Source = "Referral"; l.ContactPersonName = "Ueli Örtli"; l.Phone = "+41 31 555 02 02"; l.ContactPersonPhone = "+41 79 555 03 03"; l.ContactPersonEmail = "ueli@example.com";
@@ -86,7 +86,7 @@ public class AssistantLeadsTests
         await Leaves(new { lossReason = "No reason given" }, "Lost by a click");
         await Leaves(new { town = "geneve" }, "Waits longest");
         await Leaves(new { tag = "vip" }, "Waits too", "Called twice");
-        Names(await LookAsync(team.Rep, "leads", new { owner = "me" })).Should().BeEquivalentTo("Waits too", "Called twice");
+        Names(await LookAsync(team.Rep, "leads", new { owner = "me" })).Should().BeEquivalentTo(["Waits too", "Called twice"], "what he imported was given to nobody");
 
         Names(await LookAsync(team.Rep, "leads", new { waitingOnly = true })).Should().Equal(["Waits longest", "Waits too"], "who waits longest comes first");
         Names(await LookAsync(team.Rep, "leads", new { quietSince = Day(-4) })).Should().Equal(["Imported", "Waits longest", "Called twice"], "and whom nobody has spoken to for longest");
@@ -167,6 +167,10 @@ public class AssistantLeadsTests
         sources["Website"].Should().Be("""{"qualified":1,"converted":1,"won":1,"wonSum":{"CHF":4000.50}}""");
         sources["Referral"].Should().Be("""{"qualified":1,"converted":0,"won":0,"wonSum":{}}""");
         (await LookAsync(team.Rep, "leads", new { groupBy = "source" })).GetProperty("groups")[0].GetProperty("outcome").ValueKind.Should().Be(JsonValueKind.Null, "those who became customers are not in it");
+
+        await team.App.ChangeAsync(db => db.Deals.Single().IsPrivate = true);
+        foreach (var (who, outcome) in new[] { (team.Rep, """{"qualified":1,"converted":1,"won":0,"wonSum":{}}"""), (team.Owner, """{"qualified":1,"converted":1,"won":1,"wonSum":{"CHF":4000.50}}""") })
+            (await LookAsync(who, "leads", new { groupBy = "source", state = "all", sources = new[] { "website" } })).GetProperty("groups")[0].GetProperty("outcome").ToString().Should().Be(outcome, "a private deal is for its own people to know");
     }
 
     [Fact]
