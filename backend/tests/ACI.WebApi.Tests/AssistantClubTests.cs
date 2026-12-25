@@ -366,6 +366,12 @@ public class AssistantClubTests
     {
         await using var app = new CustomWebApplicationFactory();
         var (owner, club) = await ClubAsync(app);
+        async Task<JsonElement> MemberPageAsync(string first)
+        {
+            var id = Guid.Empty;
+            await app.ChangeAsync(db => id = db.ClubMembers.Single(m => m.FirstName == first).Id);
+            return (await AnswerAsync(await owner.GetAsync($"/api/assistant/look/record/member/{id}"))).GetProperty("facts");
+        }
         await app.ChangeAsync(db =>
         {
             var ownerId = db.Organizations.Single(o => o.Id == club).OwnerUserId;
@@ -415,6 +421,18 @@ public class AssistantClubTests
         var second = await LookAsync(owner, new { what = "not_seen", since = Named(-19), take = 1, page = 2 });
         (second.GetProperty("total").GetInt32(), Names(second).Single()).Should().Be((4, "Dora Keller"));
         second.GetProperty("groups")[0].GetProperty("count").GetInt32().Should().Be(2, "it counts all of them, not the page");
+
+        // What was decided on the renewals board counts more than the day: Carla does not go on, and Ines went on after a "no" of last year.
+        await app.ChangeAsync(db =>
+        {
+            ClubRenewal NotRenewing(string first, int day) => new() { Id = Guid.NewGuid(), OrganizationId = club, MemberId = db.ClubMembers.Single(m => m.FirstName == first).Id, EndsAtUtc = Day(day, 12), Stage = RenewalStages.Lapsed, CreatedAtUtc = Now };
+            db.ClubRenewals.AddRange(NotRenewing("Carla", 10), NotRenewing("Ines", -305));
+        });
+        Items(await LookAsync(owner, new { what = "not_seen" })).Select(m => m.GetProperty("renews").GetString()).Should().Equal($"no, it ends on {Named(10)}", Named(60), Named(90));
+        (await MemberPageAsync("Carla")).GetProperty("renews").GetString().Should().Be($"no, it ends on {Named(10)}");
+        (await MemberPageAsync("Ines")).GetProperty("renews").GetString().Should().Be(Named(60));
+        await app.ChangeAsync(db => db.ClubMembers.Single(m => m.FirstName == "Ines").Status = "Cancelled");
+        (await MemberPageAsync("Ines")).TryGetProperty("renews", out _).Should().BeFalse("what is over is not renewed");
     }
 
     [Fact]
@@ -590,6 +608,15 @@ public class AssistantClubTests
         answer.GetRawText().Should().NotContainAny("Quarrel", "Pays late", "accounts@");
         Names(await LookAsync(owner, new { what = "company_memberships", state = "ended" })).Should().Equal("Over");
         Names(await LookAsync(owner, new { what = "company_memberships", from = Named(0), to = Named(366) })).Should().Equal("Seats");
+
+        // The company's own page says the same, of the one that runs, and never "renews" of one that does not.
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}$");
+        await app.ChangeAsync(db => db.ClubCorporateMemberships.Single(m => m.Id == seats).NotRenewing = true);
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}$");
+        await app.ChangeAsync(db => db.ClubCorporateMemberships.Remove(db.ClubCorporateMemberships.Single(m => m.Id == seats)));
+        (await OnThePageAsync()).Should().Be($"Over, Ended on {Named(0)}");
+
+        async Task<string?> OnThePageAsync() => (await AnswerAsync(await owner.GetAsync($"/api/assistant/look/record/company/{company}"))).GetProperty("facts").GetProperty("clubMembership").GetString();
     }
 
     [Fact]

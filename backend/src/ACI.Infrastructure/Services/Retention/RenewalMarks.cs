@@ -19,4 +19,7 @@ internal static class RenewalMarks
         members.Where(m => !db.ClubRenewals.Any(r => r.OrganizationId == m.OrganizationId && r.MemberId == m.Id
             && r.Source == RenewalSources.Membership && r.SubscriptionId == null
             && r.EndsAtUtc == m.RenewsAtUtc && r.Stage == RenewalStages.Lapsed));
+
+    /// <summary>The day a membership renews, or that it does not: the date alone would say the opposite of what was decided.</summary>
+    public static string Renews(string day, bool renews) => renews ? day : $"no, it ends on {day}";
 }

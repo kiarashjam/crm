@@ -20,8 +20,10 @@ public sealed partial class AssistantClub
         var ids = page.Items.Select(m => m.MemberId).ToList();
         var seen = await Members(organizationId).Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
         var came = await CameToo.SinceAsync(_db, organizationId, seen.ToDictionary(m => m.Key, m => m.Value.LastVisit), zone, ct);
+        var renewing = await RenewingAsync(ids, ct);
         return new LookPage<ClubAtRiskLook>(page.Total, page.Page, page.Items.Where(m => seen.ContainsKey(m.MemberId)).Select(m => new ClubAtRiskLook(
-            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, came.GetValueOrDefault(m.MemberId), RegionalSettings.TodayIn(zone, seen[m.MemberId].RenewsAtUtc))).ToList());
+            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, came.GetValueOrDefault(m.MemberId),
+            RenewalMarks.Renews(LookText.Day(seen[m.MemberId].RenewsAtUtc, zone), renewing.Contains(m.MemberId)))).ToList());
     }
 
     /// <summary>
@@ -39,17 +41,23 @@ public sealed partial class AssistantClub
         var (skip, take, page) = LookInput.Paging(question.Take, question.Page);
         var items = await missing.OrderBy(m => m.RenewsAtUtc).ThenBy(m => m.LastName).ThenBy(m => m.FirstName).ThenBy(m => m.Id).Skip(skip).Take(take).ToListAsync(ct);
         var came = await CameToo.SinceAsync(_db, organizationId, items.ToDictionary(m => m.Id, m => m.LastVisit), zone, ct);
+        var renewing = await RenewingAsync(items.Select(m => m.Id).ToList(), ct);
         var total = await missing.CountAsync(ct);
         var here = await missing.CountAsync(m =>
             _db.ClubReservations.Any(b => b.OrganizationId == organizationId && b.MemberId == m.Id && CameToo.Kept.Contains(b.Status) && b.StartAtUtc >= since && b.StartAtUtc <= now)
             || _db.ClubEventRegistrations.Any(r => r.OrganizationId == organizationId && r.MemberId == m.Id && r.Status == RegistrationStatuses.CheckedIn && _db.ClubEvents.Any(e => e.Id == r.EventId && e.StartAtUtc >= since)), ct);
         return new LookPage<ClubNotSeenLook>(total, page, items.Select(m => new ClubNotSeenLook(
-            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, came.GetValueOrDefault(m.Id), RegionalSettings.TodayIn(zone, m.RenewsAtUtc))).ToList())
+            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, came.GetValueOrDefault(m.Id),
+            RenewalMarks.Renews(LookText.Day(m.RenewsAtUtc, zone), renewing.Contains(m.Id)))).ToList())
         {
             Groups = new[] { new LookGroup("No event and no booking either", total - here), new LookGroup("Came to an event or a booking", here) }.Where(g => g.Count > 0).ToList(),
             From = since,
         };
     }
+
+    /// <summary>Those of them whose membership nobody marked as not renewing.</summary>
+    private async Task<HashSet<Guid>> RenewingAsync(List<Guid> members, CancellationToken ct) =>
+        (await _db.ClubMembers.AsNoTracking().Where(m => members.Contains(m.Id)).NotMarkedNotRenewing(_db).Select(m => m.Id).ToListAsync(ct)).ToHashSet();
 
     private sealed class Seen
     {

@@ -137,11 +137,12 @@ public sealed record ClubRenewalLook(
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
 /// <param name="LastVisit">None for somebody who never came.</param>
 /// <param name="CameSince">The last event or booking they came to on a later day, which is not a visit: "event: Concert, 2026-12-19".</param>
-public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, string? CameSince, DateOnly Renews);
+/// <param name="Renews">The day, or "no, it ends on …" when it was marked as not renewing.</param>
+public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, string? CameSince, string Renews);
 
 /// <param name="LastVisit">None for somebody who never came.</param>
-/// <param name="CameSince">As in <see cref="ClubAtRiskLook"/>.</param>
-public sealed record ClubNotSeenLook(Guid MemberId, string Name, string Tier, DateOnly Joined, DateTime? LastVisit, string? CameSince, DateOnly Renews);
+/// <param name="CameSince">As in <see cref="ClubAtRiskLook"/>, and so is <paramref name="Renews"/>.</param>
+public sealed record ClubNotSeenLook(Guid MemberId, string Name, string Tier, DateOnly Joined, DateTime? LastVisit, string? CameSince, string Renews);
 
 public sealed record ClubAnniversaryLook(Guid MemberId, string Name, string Tier, DateOnly On, int Years);
 

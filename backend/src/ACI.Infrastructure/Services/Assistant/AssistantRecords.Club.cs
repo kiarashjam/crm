@@ -3,6 +3,7 @@ using ACI.Application.Common;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
+using ACI.Infrastructure.Services.Retention;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACI.Infrastructure.Services.Assistant;
@@ -21,7 +22,9 @@ public sealed partial class AssistantRecords
         page.Fact("tier", m.Tier);
         page.Fact("joined", who.Day(m.JoinedAtUtc));
         page.Fact("starts", m.StartUndetermined ? "still to be decided" : who.Day(m.StartsOnUtc));
-        page.Fact("renews", who.Day(m.RenewsAtUtc));
+        // Of a membership that is over, the day it would have been renewed says nothing.
+        if (m.Status is not ("Lapsed" or "Cancelled"))
+            page.Fact("renews", RenewalMarks.Renews(who.Day(m.RenewsAtUtc), await MembersIn(who).Where(x => x.Id == id).NotMarkedNotRenewing(_db).AnyAsync(ct)));
         page.Fact("language", m.PreferredLanguage);
         page.Fact("circles", await CirclesAsync(id, who, ct));
         page.KeepInTheApp(m.Email, m.Phone);
@@ -231,12 +234,15 @@ public sealed partial class AssistantRecords
     {
         if (!who.Club) return;
         var membership = await _db.ClubCorporateMemberships.AsNoTracking().Where(c => c.OrganizationId == who.Org && c.CompanyId == companyId)
-            .OrderByDescending(c => c.StartsAtUtc).Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc }).FirstOrDefaultAsync(ct);
+            .OrderByDescending(c => c.Status == CorporateMembershipStatuses.Active).ThenByDescending(c => c.StartsAtUtc)
+            .Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc, c.NotRenewing, c.EndedAtUtc }).FirstOrDefaultAsync(ct);
         if (membership == null) return;
         var people = await _db.ClubCorporateNominees.AsNoTracking()
             .Where(n => n.OrganizationId == who.Org && n.CorporateMembershipId == membership.Id && n.RemovedAtUtc == null)
             .Select(n => new { n.MemberId, n.MemberName, n.AddedAtUtc }).ToListAsync(ct);
-        page.Fact("clubMembership", LookText.Join(", ", membership.Name, membership.Status, $"{people.Count} of {membership.Seats} seats taken", $"renews {who.Day(membership.RenewsAtUtc)}"));
+        page.Fact("clubMembership", membership.Status == CorporateMembershipStatuses.Active
+            ? LookText.Join(", ", membership.Name, membership.Status, $"{people.Count} of {membership.Seats} seats taken", $"renews: {RenewalMarks.Renews(who.Day(membership.RenewsAtUtc), !membership.NotRenewing)}")
+            : LookText.Join(" ", $"{membership.Name}, {membership.Status}", membership.EndedAtUtc is DateTime ended ? $"on {who.Day(ended)}" : null));
         foreach (var p in people) page.Relate(LookKinds.Member, p.MemberId, p.MemberName, "member through the company", p.AddedAtUtc);
     }
 }
