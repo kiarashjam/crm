@@ -42,7 +42,7 @@ public sealed class AssistantFigures : IAssistantFigures
         }
 
         var figures = await _recaps.FiguresAsync(organizationId, userId, period, now, ct);
-        return new RecapLook(every.ToLowerInvariant(), period.FirstDay, period.LastDay, figures.Previous.FirstDay, figures.Previous.LastDay, period.ToUtc > now,
+        return new RecapLook(every!.ToLowerInvariant(), period.FirstDay, period.LastDay, figures.Previous.FirstDay, figures.Previous.LastDay, period.ToUtc > now,
             figures.Sales, figures.Sales?.PipelineNow.Select((count, step) => new LookGroup(LeadTracker.Steps[step].Name, count)).ToList(), figures.NewMembers, figures.Club);
     }
 
@@ -77,7 +77,7 @@ public sealed class AssistantFigures : IAssistantFigures
         }
 
         var priced = of == "Deals" ? lost.Where(l => l.Amount != null).ToList() : null;
-        return new LossReasons(of.ToLowerInvariant(), from, to, lost.Count, lost.Count(l => l.Reason == null), Reasons(lost),
+        return new LossReasons(of!.ToLowerInvariant(), from, to, lost.Count, lost.Count(l => l.Reason == null), Reasons(lost),
             priced?.GroupBy(l => l.Currency!).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => Math.Round(g.Sum(l => l.Amount!.Value), 2)),
             priced == null ? null : lost.Count - priced.Count,
             groups?.Take(LookInput.MostGroups).ToList(), Math.Max(0, (groups?.Count ?? 0) - LookInput.MostGroups));

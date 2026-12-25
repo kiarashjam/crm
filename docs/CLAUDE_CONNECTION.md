@@ -47,8 +47,8 @@ owe. The addresses under `/api/assistant/look/` never read such things in the fi
 
 **Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
 members, applications and private events, and whether there are any; a member's own address, phone and
-email (the linked contact shows them, where the person may see that contact); passwords, keys and the
-text of a contract.
+email (the linked contact shows them, where the person may see that contact) and their tags; passwords,
+keys and the text of a contract.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".
@@ -77,7 +77,9 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 
 **What a change sets off.** A lead that moves can wake the workspace's rules, and a rule can write to a
 customer. So the hub first asks `effects`, which works out a change without saving it and names every
-rule, email, task, charge and message that would follow. The person reads that in the question.
+rule, email, task, charge and message that would follow. The person reads that in the question. A change
+that starts no rule (a booking moved, somebody signed off, a renewal marked, a tag on a member) is asked
+about there too: what the person's role or Claude may not do is refused before anybody is asked.
 
 **What stays in the app**, although the person may do it there: deleting, merging, archiving and
 converting; contracts, signatures and deposits; sending an email; charges and payments; check-ins and
