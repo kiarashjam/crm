@@ -87,22 +87,23 @@ The same words mean the same in all of them, and what is not known is said to be
 - **Last contact** is the last thing that the team really did (`LastTalks`): a call, also one that nobody answered, a
   meeting that took place, an email that somebody wrote, on the person or on a deal of theirs, or an answer in the
   tracker with a day. It says what it was and who did it. What they wrote themselves and the last note stand beside
-  it, told apart, the note with its title: many a call is only written down in one. No contact is a status without a
-  day, an email that the workspace sent by itself, and a meeting that they missed, that was cancelled or that is still
-  to come.
+  it, told apart. No contact is a status without a day, an email that the workspace sent by itself, and a meeting
+  that they missed, that was cancelled or that is still to come.
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
 - **Left alone since** is the day of the last contact, or else the day a lead came.
 - **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, then who asked for
-  something, then who was tried and not reached, the new ones, and the ones that were left alone. A reason that the
-  tracker gives, such as a day on which they were to hear from us, is over once they were reached, and how many of those
-  days have passed is counted. Not on it is who has signed, whose contract was declined or voided, who asked not to be
-  contacted, and who has a meeting or a call planned: the answer says how many and why.
+  something, then who was tried and not reached, the new ones, and the ones that were left alone. Not on it is who has
+  signed, whose contract was declined or voided, who asked not to be contacted, and who has a meeting or a call
+  planned: the answer says how many and why.
+- An email of which nobody noted who sent it is in the list for both directions, and says so.
+- **A reason to call** that the tracker gives, such as a day on which they were to hear from us, is over once they were
+  reached. How many of those days have passed is counted beside the list. The last note is said with its title, for many a
+  call is only written down in one.
 - **A task about a member** has no member of its own. It is found by their contact, by their name in the title, or by the
   rule that made it.
 - **How many people come on a day** counts all bookings of that day, whatever state the list beside it was asked for.
   Where nobody was ticked off at an event, that is said in words: "0" would say that nobody came.
 - **A company's membership** that was ended by hand ends on that day, and not on the one on which it would have renewed.
-- An email of which nobody noted who sent it is in the list for both directions, and says so.
 
 **Change**, each time after the person said yes in Claude to the exact change:
 
