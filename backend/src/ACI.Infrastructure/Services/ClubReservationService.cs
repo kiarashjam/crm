@@ -267,14 +267,40 @@ public sealed class ClubReservationService : IClubReservations
         if (made.IsSuccess && _automations != null && organizationId is Guid org && _user.UserId is Guid actor)
         {
             var booking = made.Value;
-            await _automations.DispatchAsync(AutomationCatalog.ReservationCreated, new AutomationEvent(
-                org, actor, booking.Id.ToString(), $"{booking.MemberName}: {booking.ResourceName}",
-                Email: booking.MemberEmail, MemberId: booking.MemberId, RecordId: booking.Id), ct);
+            await _automations.DispatchAsync(AutomationCatalog.ReservationCreated,
+                Created(org, actor, booking.Id, booking.MemberId, booking.MemberName, booking.MemberEmail, booking.ResourceName), ct);
         }
         return made;
     }
 
-    private async Task<Result<ReservationDto>> MakeAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct)
+    private static AutomationEvent Created(Guid organizationId, Guid actor, Guid id, Guid? memberId, string name, string? email, string resource) => new(
+        organizationId, actor, id.ToString(), $"{name}: {resource}", Email: email, MemberId: memberId, RecordId: id);
+
+    public async Task<Result<Foreseen>> ForeseeCreateAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct = default)
+    {
+        var read = await ReadAsync(organizationId, request, ct);
+        if (!read.IsSuccess) return read.Error;
+        var asked = read.Value;
+        var resource = await _db.ClubResources.AsNoTracking().FirstOrDefaultAsync(r => r.Id == asked.ResourceId && r.OrganizationId == organizationId, ct);
+        var drafted = await DraftAsync(organizationId, resource, asked, mayHandleMoney, ct);
+        if (!drafted.IsSuccess) return drafted.Error;
+        var booking = drafted.Value;
+        return new Foreseen(booking, null, booking.Status)
+        {
+            Events = organizationId is Guid org && _user.UserId is Guid actor
+                ? [(AutomationCatalog.ReservationCreated, Created(org, actor, booking.Id, booking.MemberId, booking.MemberName, booking.MemberEmail, booking.ResourceName))]
+                : [],
+            Also = booking.DepositAmount > 0 && !booking.DepositWaived && asked.Deposit == "charge"
+                ? [new("charge", booking.MemberName, booking.DepositAmount, booking.Currency)]
+                : [],
+        };
+    }
+
+    /// <summary>A new booking as it is asked for, before anything is known of the resource.</summary>
+    private sealed record Asked(Guid Id, Guid ResourceId, Person Person, int Party, DateTime Start, DateTime End, string Status, string? Notes,
+        string Deposit, string Method, string Reference, string WaiveReason, TimeZoneInfo Zone);
+
+    private async Task<Result<Asked>> ReadAsync(Guid? organizationId, ReservationWriteRequest request, CancellationToken ct)
     {
         if (request.ResourceId is not Guid resourceId) return DomainErrors.Reservation.ResourceNotFound;
         var person = await PersonAsync(organizationId, request.MemberId, request.MemberName, request.MemberEmail, ct);
@@ -296,89 +322,103 @@ public sealed class ClubReservationService : IClubReservations
         var waiveReason = (request.DepositReason ?? "").Trim();
         if (reference.Length > 200) return DomainErrors.Reservation.TooLong("A reference", 200);
         if (waiveReason.Length > 500) return DomainErrors.Reservation.TooLong("A reason", 500);
-        var zone = await ZoneAsync(organizationId, ct);
-        var id = Guid.NewGuid();
+        return new Asked(Guid.NewGuid(), resourceId, person.Value, party, start, end, status, notes, option, method, reference, waiveReason, await ZoneAsync(organizationId, ct));
+    }
+
+    /// <summary>The booking as it is to be saved, held against the resource's others and with the deposit it asks; or why it cannot be.</summary>
+    private async Task<Result<ClubReservation>> DraftAsync(Guid? organizationId, ClubResource? resource, Asked asked, bool mayHandleMoney, CancellationToken ct)
+    {
+        if (resource == null) return DomainErrors.Reservation.ResourceNotFound;
+        if (!resource.Active) return DomainErrors.Reservation.ResourceInactive;
+        if (await ClashAsync(organizationId, resource, null, asked.Start, asked.End, asked.Party, asked.Zone, ct) is { } clash) return clash;
+
+        // A deposit holds a booking until the member comes, and is given back when they are
+        // checked in. A booking made already checked in (a table taken at the door) has
+        // nothing left to secure, and since only a later change of status gives a deposit
+        // back, one charged here stayed on the member's account.
+        var deposit = asked.Status == ReservationStatuses.CheckedIn ? 0m : resource.DepositAmount;
+        var waived = false;
+        if (deposit > 0)
+        {
+            if (asked.Deposit is "paid" or "waive" && !mayHandleMoney)
+                return DomainErrors.Permission.Missing(MemberPermissions.ManageMoney, "record a deposit as paid or waive one");
+            if (asked.Deposit == "waive")
+            {
+                if (asked.WaiveReason.Length == 0) return DomainErrors.Reservation.WaiveReasonRequired;
+                waived = true;
+            }
+            else if (asked.Person.MemberId == null) return DomainErrors.Reservation.DepositNeedsMember;
+            else if (asked.Deposit == "paid" && !DepositMethods.Contains(asked.Method)) return DomainErrors.Club.MethodInvalid;
+        }
+
+        var now = DateTime.UtcNow;
+        return new ClubReservation
+        {
+            Id = asked.Id,
+            OrganizationId = organizationId,
+            ResourceId = resource.Id,
+            ResourceName = resource.Name,
+            MemberId = asked.Person.MemberId,
+            MemberName = asked.Person.Name,
+            MemberEmail = asked.Person.Email,
+            PartySize = asked.Party,
+            StartAtUtc = asked.Start,
+            EndAtUtc = asked.End,
+            Status = asked.Status,
+            Notes = asked.Notes,
+            DepositAmount = deposit,
+            Currency = resource.Currency,
+            DepositWaived = waived,
+            DepositWaivedReason = waived ? asked.WaiveReason : null,
+            DepositWaivedByName = waived ? Who() : null,
+            CreatedAtUtc = now,
+            CreatedByUserId = _user.UserId,
+            CreatedByName = Who(),
+            UpdatedAtUtc = now,
+        };
+    }
+
+    private async Task<Result<ReservationDto>> MakeAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct)
+    {
+        var read = await ReadAsync(organizationId, request, ct);
+        if (!read.IsSuccess) return read.Error;
+        var asked = read.Value;
 
         for (var attempt = 1; ; attempt++)
         {
             var transaction = await BeginAsync(ct);
             try
             {
-                var resource = await _db.ClubResources.FirstOrDefaultAsync(r => r.Id == resourceId && r.OrganizationId == organizationId, ct);
-                if (resource == null) return DomainErrors.Reservation.ResourceNotFound;
-                if (!resource.Active) return DomainErrors.Reservation.ResourceInactive;
+                var resource = await _db.ClubResources.FirstOrDefaultAsync(r => r.Id == asked.ResourceId && r.OrganizationId == organizationId, ct);
+                var drafted = await DraftAsync(organizationId, resource, asked, mayHandleMoney, ct);
+                if (!drafted.IsSuccess) return Refuse(drafted.Error);
+                var booking = drafted.Value;
                 // The resource's row first: of two bookings of one slot, the second is refused on
                 // saving and checked again on what the first saved.
-                resource.BookingsChangedAtUtc = DateTime.UtcNow;
-                if (await ClashAsync(organizationId, resource, null, start, end, party, zone, ct) is { } clash) return Refuse(clash);
-
-                // A deposit holds a booking until the member comes, and is given back when they are
-                // checked in. A booking made already checked in (a table taken at the door) has
-                // nothing left to secure, and since only a later change of status gives a deposit
-                // back, one charged here stayed on the member's account.
-                var deposit = status == ReservationStatuses.CheckedIn ? 0m : resource.DepositAmount;
-                var waived = false;
-                if (deposit > 0)
-                {
-                    if (option is "paid" or "waive" && !mayHandleMoney)
-                        return Refuse(DomainErrors.Permission.Missing(MemberPermissions.ManageMoney, "record a deposit as paid or waive one"));
-                    if (option == "waive")
-                    {
-                        if (waiveReason.Length == 0) return Refuse(DomainErrors.Reservation.WaiveReasonRequired);
-                        waived = true;
-                    }
-                    else if (person.Value.MemberId == null) return Refuse(DomainErrors.Reservation.DepositNeedsMember);
-                    else if (option == "paid" && !DepositMethods.Contains(method)) return Refuse(DomainErrors.Club.MethodInvalid);
-                }
+                resource!.BookingsChangedAtUtc = DateTime.UtcNow;
                 await _reads.ReadAsync("reservations", ct);
                 await _db.SaveChangesAsync(ct);
-
-                var now = DateTime.UtcNow;
-                var booking = new ClubReservation
-                {
-                    Id = id,
-                    OrganizationId = organizationId,
-                    ResourceId = resource.Id,
-                    ResourceName = resource.Name,
-                    MemberId = person.Value.MemberId,
-                    MemberName = person.Value.Name,
-                    MemberEmail = person.Value.Email,
-                    PartySize = party,
-                    StartAtUtc = start,
-                    EndAtUtc = end,
-                    Status = status,
-                    Notes = notes,
-                    DepositAmount = deposit,
-                    Currency = resource.Currency,
-                    DepositWaived = waived,
-                    DepositWaivedReason = waived ? waiveReason : null,
-                    DepositWaivedByName = waived ? Who() : null,
-                    CreatedAtUtc = now,
-                    CreatedByUserId = _user.UserId,
-                    CreatedByName = Who(),
-                    UpdatedAtUtc = now,
-                };
                 _db.ClubReservations.Add(booking);
                 await _db.SaveChangesAsync(ct);
 
-                if (deposit > 0 && !waived)
+                if (booking.DepositAmount > 0 && !booking.DepositWaived)
                 {
                     var charged = await _ledger.PostChargeAsync(organizationId, new PostChargeRequest
                     {
                         MemberId = booking.MemberId,
                         Kind = "Booking",
-                        Description = Clip($"Deposit: {resource.Name}, {Span(start, end, zone)}", 500),
-                        Amount = deposit,
+                        Description = Clip($"Deposit: {resource.Name}, {Span(asked.Start, asked.End, asked.Zone)}", 500),
+                        Amount = booking.DepositAmount,
                     }, $"deposit:{booking.Id}", ct);
                     if (!charged.IsSuccess) return Refuse(charged.Error);
                     booking.DepositChargeId = charged.Value.Id;
-                    if (option == "paid")
+                    if (asked.Deposit == "paid")
                     {
                         var payment = await _ledger.RecordPaymentAsync(organizationId, new RecordPaymentRequest
                         {
-                            Amount = deposit,
-                            Method = method,
-                            Reference = reference.Length == 0 ? null : reference,
+                            Amount = booking.DepositAmount,
+                            Method = asked.Method,
+                            Reference = asked.Reference.Length == 0 ? null : asked.Reference,
                             Notes = "Deposit taken at the desk",
                             ChargeId = charged.Value.Id,
                         }, $"deposit-payment:{booking.Id}", ct);

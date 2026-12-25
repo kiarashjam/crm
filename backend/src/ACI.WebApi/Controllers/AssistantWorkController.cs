@@ -4,13 +4,14 @@ using ACI.WebApi.Extensions;
 using ACI.WebApi.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace ACI.WebApi.Controllers;
 
-/// <summary>What there is to do, for Claude to look through (AssistantWorkReads).</summary>
+/// <summary>What there is to do, and what a change would lead to, for Claude (AssistantWorkReads, AssistantEffects).</summary>
 /// <remarks>
-/// In no module: tasks belong to neither. The other lists are the Sales module's, and the service
-/// refuses them while it is off, as its pages do.
+/// In no module: tasks belong to neither. What belongs to Sales or to the club is refused by the
+/// services while that module is off, as its pages are.
 /// </remarks>
 [ApiController]
 [Route("api/assistant")]
@@ -20,11 +21,13 @@ namespace ACI.WebApi.Controllers;
 public class AssistantWorkController : ControllerBase
 {
     private readonly IAssistantWorkReads _work;
+    private readonly IAssistantEffects _effects;
     private readonly ICurrentUserService _currentUser;
 
-    public AssistantWorkController(IAssistantWorkReads work, ICurrentUserService currentUser)
+    public AssistantWorkController(IAssistantWorkReads work, IAssistantEffects effects, ICurrentUserService currentUser)
     {
         _work = work;
+        _effects = effects;
         _currentUser = currentUser;
     }
 
@@ -32,4 +35,9 @@ public class AssistantWorkController : ControllerBase
     [HttpPost("look/work")]
     public async Task<ActionResult<object>> Work([FromBody] AssistantToDoQuery query, CancellationToken ct) =>
         (await _work.ToDoAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, query, ct)).ToActionResult();
+
+    /// <summary>What a change would lead to, before it is made: the status it brings, the workspace's rules it starts, who is told. Nothing is saved.</summary>
+    [HttpPost("look/effects")]
+    public async Task<ActionResult<AssistantEffectsAnswer>> Effects([FromBody] AssistantEffectsQuery query, [FromServices] IOptions<JsonOptions> json, CancellationToken ct) =>
+        (await _effects.OfAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, query, json.Value.JsonSerializerOptions, ct)).ToActionResult();
 }

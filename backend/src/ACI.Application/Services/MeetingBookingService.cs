@@ -33,6 +33,9 @@ public interface IMeetingBookingService
     /// once it has taken the answer does the meeting change here.
     /// </summary>
     Task<Result<MeetingDecisionDto>> DecideAsync(Guid organizationId, Guid userId, Guid id, bool approve, CancellationToken ct = default);
+
+    /// <summary>What this answer would lead to, or why it could not be given; the website is not asked, and nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeDecisionAsync(Guid organizationId, Guid userId, Guid id, bool approve, CancellationToken ct = default);
 }
 
 /// <remarks>
@@ -248,15 +251,17 @@ public sealed class MeetingBookingService : IMeetingBookingService
         b.MeetingType, b.Place, b.Status, DateTime.SpecifyKind(b.CreatedAtUtc, DateTimeKind.Utc),
         b.DecidedAtUtc is DateTime decided ? DateTime.SpecifyKind(decided, DateTimeKind.Utc) : null);
 
-    public async Task<Result<MeetingDecisionDto>> DecideAsync(Guid organizationId, Guid userId, Guid id, bool approve, CancellationToken ct = default)
+    /// <summary>A request to answer: its lead, and the website that takes the answer; no website once this is its answer already.</summary>
+    private sealed record Request(MeetingBooking Booking, Lead Lead, Uri? Site, string Secret);
+
+    private async Task<Result<Request>> RequestAsync(Guid organizationId, Guid userId, Guid id, bool approve, CancellationToken ct)
     {
         var booking = await _bookings.GetAsync(organizationId, id, ct);
         // Whoever can open the lead answers for it; nobody else learns the meeting exists.
-        if (booking == null || await _leads.GetByIdAsync(booking.LeadId, userId, organizationId, ct) == null) return NoSuchMeeting;
+        if (booking == null || await _leads.GetByIdAsync(booking.LeadId, userId, organizationId, ct) is not { } lead) return NoSuchMeeting;
 
-        var wanted = approve ? MeetingBookingStatuses.Booked : MeetingBookingStatuses.Declined;
         // Pressed twice, or answered the same way a moment ago: that is the answer already.
-        if (booking.Status == wanted) return new MeetingDecisionDto(ToDto(booking), false);
+        if (booking.Status == Answer(approve)) return new Request(booking, lead, null, "");
         if (booking.Status != MeetingBookingStatuses.Requested)
             return new Error("Meeting.AlreadyProcessed", "This request has already been answered.");
         if (approve && booking.StartsAtUtc < DateTime.UtcNow)
@@ -266,6 +271,42 @@ public sealed class MeetingBookingService : IMeetingBookingService
         if (string.IsNullOrWhiteSpace(settings?.WebhookUrl) || string.IsNullOrWhiteSpace(settings.WebhookSecret)
             || !Uri.TryCreate(settings.WebhookUrl.Trim(), UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)
             return new Error("Meeting.NotSetUp", "Set up Welcome & portal in Settings first: the website's address and its signing secret. The answer is sent to the website, which writes to the person.");
+        return new Request(booking, lead, url, settings.WebhookSecret);
+    }
+
+    private static string Answer(bool approve) => approve ? MeetingBookingStatuses.Booked : MeetingBookingStatuses.Declined;
+
+    public async Task<Result<Foreseen>> ForeseeDecisionAsync(Guid organizationId, Guid userId, Guid id, bool approve, CancellationToken ct = default)
+    {
+        var asked = await RequestAsync(organizationId, userId, id, approve, ct);
+        if (asked.IsFailure) return asked.Error;
+        var (booking, lead, site, _) = asked.Value;
+        var before = lead.Status;
+        if (site == null) return new Foreseen(lead, before, before) { Also = [new("answered_already")] };
+        if (await _organizations.GetByIdAsync(organizationId, ct) is not { } workspace) return NoSuchMeeting;
+
+        var owner = await OwnerAsync(workspace, lead, ct);
+        AutomationEvent? moved = null;
+        if (approve && Pipeline(lead.PipelineState, Starts(booking), cancelled: false) is { } state && state != lead.PipelineState)
+        {
+            lead.PipelineState = state;
+            moved = await _statusSync.ForeseeAsync(lead, owner, ct);
+        }
+        return new Foreseen(lead, before, lead.Status)
+        {
+            Events = moved == null ? [] : [(AutomationCatalog.LeadStatusChanged, moved)],
+            Tells = owner,
+            Also = [new(approve ? "website_confirms" : "website_declines", LeadKindRules.PersonOf(lead).Name ?? lead.Name)],
+        };
+    }
+
+    public async Task<Result<MeetingDecisionDto>> DecideAsync(Guid organizationId, Guid userId, Guid id, bool approve, CancellationToken ct = default)
+    {
+        var asked = await RequestAsync(organizationId, userId, id, approve, ct);
+        if (asked.IsFailure) return asked.Error;
+        var (booking, _, site, secret) = asked.Value;
+        if (site == null) return new MeetingDecisionDto(ToDto(booking), false);
+        var wanted = Answer(approve);
 
         // The website first: it holds the slot and writes to the person. Nothing changes here
         // until it has taken the answer, so the two never say different things.
@@ -280,7 +321,7 @@ public sealed class MeetingBookingService : IMeetingBookingService
             organizationId,
             occurredAtUtc = now,
         });
-        var answer = await _transport.PostAsync(url, body, OnboardingService.Headers(DecisionEvent, eventId, settings.WebhookSecret!, body), ct);
+        var answer = await _transport.PostAsync(site, body, OnboardingService.Headers(DecisionEvent, eventId, secret, body), ct);
         if (!answer.Succeeded)
         {
             _logger.LogWarning("Meeting booking {BookingId}: the website did not take the answer ({Status} {Error})", booking.BookingId, answer.StatusCode, answer.Error);
@@ -514,12 +555,11 @@ public sealed class MeetingBookingService : IMeetingBookingService
     {
         try
         {
-            var starts = new DateTimeOffset(DateTime.SpecifyKind(booking.StartsAtUtc, DateTimeKind.Utc)).ToOffset(TimeSpan.FromMinutes(booking.OffsetMinutes));
             for (var attempt = 1; ; attempt++)
             {
                 var lead = await _leads.GetByIdAsync(leadId, actor, workspace.Id, ct);
                 if (lead == null) return;
-                var state = Pipeline(lead.PipelineState, starts, cancelled);
+                var state = Pipeline(lead.PipelineState, Starts(booking), cancelled);
                 if (state == null || state == lead.PipelineState) return;
                 lead.PipelineState = state;
                 try
@@ -539,6 +579,10 @@ public sealed class MeetingBookingService : IMeetingBookingService
             _logger.LogWarning(ex, "Meeting booking {BookingId}: lead {LeadId}'s pipeline could not be brought up to date", booking.BookingId, leadId);
         }
     }
+
+    /// <summary>When it is, on the clock it was booked by.</summary>
+    private static DateTimeOffset Starts(MeetingBooking booking) =>
+        new DateTimeOffset(DateTime.SpecifyKind(booking.StartsAtUtc, DateTimeKind.Utc)).ToOffset(TimeSpan.FromMinutes(booking.OffsetMinutes));
 
     /// <summary>
     /// The lead's pipeline with the meeting in it (contacted, meeting scheduled, on its day), or
@@ -673,8 +717,8 @@ public sealed class MeetingBookingService : IMeetingBookingService
     /// <summary>"Thursday 3 December 2026, 14:30–15:15 (UTC+01:00)": as the person booked it.</summary>
     private static string When(MeetingBooking b)
     {
-        var offset = TimeSpan.FromMinutes(b.OffsetMinutes);
-        var start = new DateTimeOffset(DateTime.SpecifyKind(b.StartsAtUtc, DateTimeKind.Utc)).ToOffset(offset);
+        var start = Starts(b);
+        var offset = start.Offset;
         var text = start.ToString("dddd d MMMM yyyy, HH:mm", CultureInfo.InvariantCulture);
         if (b.DurationMinutes is int minutes && minutes > 0) text += "–" + start.AddMinutes(minutes).ToString("HH:mm", CultureInfo.InvariantCulture);
         var sign = offset < TimeSpan.Zero ? "-" : "+";

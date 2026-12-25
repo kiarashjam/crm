@@ -175,9 +175,7 @@ public sealed partial class AutomationEngine
             // membership: marketing goes only to a member who agreed to it by email, and a
             // service message (a renewal reminder, a booking) goes whatever they chose. The
             // outbox applies the member's consent and adds the link that withdraws it.
-            var purpose = string.Equals(Value(config, "purpose"), ConsentPurposes.Service, StringComparison.OrdinalIgnoreCase)
-                ? ConsentPurposes.Service
-                : ConsentPurposes.Marketing;
+            var purpose = PurposeOf(config);
             var toMember = await _outbox.QueueEmailAsync(new OutboundEmailRequest
             {
                 OrganizationId = organizationId,
@@ -230,6 +228,9 @@ public sealed partial class AutomationEngine
         }
         return Outcome.Did($"Queued the email \"{queued.Value.Subject}\" to {target.Email}.", messageId: queued.Value.Id);
     }
+
+    private static string PurposeOf(IReadOnlyDictionary<string, string> config) =>
+        string.Equals(Value(config, "purpose"), ConsentPurposes.Service, StringComparison.OrdinalIgnoreCase) ? ConsentPurposes.Service : ConsentPurposes.Marketing;
 
     private async Task<Outcome> EnrollAsync(AutomationRun run, IReadOnlyDictionary<string, string> config, CancellationToken ct)
     {

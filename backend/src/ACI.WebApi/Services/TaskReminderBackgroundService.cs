@@ -197,15 +197,7 @@ public class TaskReminderBackgroundService : BackgroundService
             {
                 try
                 {
-                    await automations.DispatchAsync("task.overdue", new AutomationEvent(
-                        task.OrganizationId,
-                        recipientId ?? task.UserId,
-                        task.Id.ToString(),
-                        task.Title,
-                        LeadId: task.LeadId,
-                        DealId: task.DealId,
-                        TaskId: task.Id,
-                        AssigneeId: recipientId), ct);
+                    await automations.DispatchAsync(AutomationCatalog.TaskOverdue, TaskReminderPolicy.Overdue(task, recipientId), ct);
                 }
                 catch (Exception ex)
                 {

@@ -224,6 +224,11 @@ public class HubFieldsTests
             + "items.lastContact");
         await Reads("work", new { what = "meeting_requests" }, "total page who items.id items.leadId items.name items.startsAt items.minutes items.how items.place items.past items.asked items.waitingDays items.owner");
         await Reads("work", new { what = "contracts_out" }, "total page who items.id items.title items.person items.waitsFor items.waitingDays items.sent items.sentBy items.leadId items.dealId");
+        var welcome = new { type = "send_email", config = new { subject = "Welcome", body = "Good to meet you" } };
+        (await team.Owner.PostAsync("/api/automations", Body(new { name = "Welcome", trigger = "lead.created", actions = new[] { welcome } }))).EnsureSuccessStatusCode();
+        await team.App.ChangeAsync(db => db.Organizations.Single().OutboundWebhookUrl = "https://hooks.example.com");
+        await Reads("effects", new { change = "new_lead", values = new { name = "Otto Oberli", email = "otto@example.com", status = "New" } },
+            "statusBefore statusAfter rules.name rules.writesToPerson rules.steps.do rules.steps.what rules.steps.who rules.steps.at rules.steps.only tells also.what also.who also.amount also.currency also.at");
         missing.Should().BeEmpty();
     }
 

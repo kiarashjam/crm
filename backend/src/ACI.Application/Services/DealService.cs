@@ -176,6 +176,32 @@ public class DealService : IDealService
             "Creating deal '{Name}' for user {UserId}",
             request.Name, userId);
 
+        var drafted = await DraftAsync(userId, organizationId, request, ct);
+        if (drafted.IsFailure) return drafted.Error;
+        var entity = await _repository.AddAsync(drafted.Value, ct);
+        // A deal made for someone else tells them.
+        if (_notifier != null)
+            await _notifier.RecordAssignedAsync(RecordTypes.Deal, entity.Id, entity.Name, organizationId, entity.AssigneeId, userId, null, ct);
+
+        _logger.LogInformation(
+            "Deal {DealId} created successfully for user {UserId}",
+            entity.Id, userId);
+
+        return await MapSavedAsync(entity, userId, organizationId, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<Foreseen>> ForeseeCreateAsync(Guid userId, Guid? organizationId, CreateDealRequest request, CancellationToken ct = default)
+    {
+        var drafted = await DraftAsync(userId, organizationId, request, ct);
+        if (drafted.IsFailure) return drafted.Error;
+        var deal = drafted.Value;
+        return new Foreseen(deal, null, WhereItStands(deal.Stage, deal.IsWon)) { Tells = deal.AssigneeId };
+    }
+
+    /// <summary>The deal as it is to be saved, or why it may not be.</summary>
+    private async Task<Result<Deal>> DraftAsync(Guid userId, Guid? organizationId, CreateDealRequest request, CancellationToken ct)
+    {
         // Validate required fields
         if (string.IsNullOrWhiteSpace(request.Name))
         {
@@ -234,17 +260,7 @@ public class DealService : IDealService
         // entered its first stage, which is where its time in that stage starts.
         if (DealStageMoves.Entered(entity, stage?.Name, null, null, userId, now) is { } entered)
             entity.StageChanges.Add(entered);
-
-        entity = await _repository.AddAsync(entity, ct);
-        // A deal made for someone else tells them.
-        if (_notifier != null)
-            await _notifier.RecordAssignedAsync(RecordTypes.Deal, entity.Id, entity.Name, organizationId, entity.AssigneeId, userId, null, ct);
-
-        _logger.LogInformation(
-            "Deal {DealId} created successfully for user {UserId}",
-            entity.Id, userId);
-
-        return await MapSavedAsync(entity, userId, organizationId, ct);
+        return entity;
     }
 
     /// <inheritdoc />
@@ -269,6 +285,94 @@ public class DealService : IDealService
             return DomainErrors.Deal.NotFound;
         }
 
+        var edited = await EditAsync(existing, userId, organizationId, request, ct);
+        if (edited.IsFailure) return edited.Error;
+        var edit = edited.Value;
+
+        Deal? updated;
+        try
+        {
+            updated = await _repository.UpdateAsync(existing, userId, organizationId, ct);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            // Saved by someone else between this request reading the deal and writing it.
+            return DomainErrors.Deal.Changed;
+        }
+        
+        if (updated == null)
+        {
+            _logger.LogError(
+                "Deal update failed unexpectedly for deal {DealId}",
+                id);
+            return DomainErrors.General.ServerError;
+        }
+        if (_notifier != null && existing.AssigneeId != edit.AssigneeBefore)
+            await _notifier.RecordAssignedAsync(RecordTypes.Deal, existing.Id, existing.Name, organizationId, existing.AssigneeId, userId, null, ct);
+
+        if (edit.Moved)
+            _logger.LogInformation(
+                "Stage change recorded for deal {DealId}: {From} → {To}",
+                id, edit.StageBefore, existing.Stage);
+        if (_automations != null)
+            foreach (var (trigger, evt) in EventsOf(existing, edit, userId, organizationId))
+                await _automations.DispatchAsync(trigger, evt, ct);
+        if (_webhooks != null && edit.Moved)
+            await _webhooks.QueueAsync(organizationId, "deal.stage_changed", new { id, existing.Name, stageId = existing.DealStageId, stage = existing.Stage }, ct);
+        if (_webhooks != null && edit.Won)
+            await _webhooks.QueueAsync(organizationId, "deal.won", new { id, existing.Name }, ct);
+
+        _logger.LogInformation(
+            "Deal {DealId} updated successfully",
+            id);
+
+        return await MapSavedAsync(updated, userId, organizationId, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<Foreseen>> ForeseeUpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateDealRequest request, CancellationToken ct = default)
+    {
+        var deal = await _repository.GetByIdAsync(id, userId, organizationId, ct);
+        if (deal == null) return DomainErrors.Deal.NotFound;
+        var edited = await EditAsync(deal, userId, organizationId, request, ct);
+        if (edited.IsFailure) return edited.Error;
+        var edit = edited.Value;
+        return new Foreseen(deal, WhereItStands(edit.StageBefore, edit.WonBefore), WhereItStands(deal.Stage, deal.IsWon))
+        {
+            Events = EventsOf(deal, edit, userId, organizationId),
+            Tells = deal.AssigneeId == edit.AssigneeBefore ? null : deal.AssigneeId,
+            Posted = edit.Moved || edit.Won,
+        };
+    }
+
+    /// <summary>Its stage, and how it ended once it has.</summary>
+    private static string? WhereItStands(string? stage, bool? won)
+    {
+        var end = won == null ? null : won.Value ? "won" : "lost";
+        return string.IsNullOrWhiteSpace(stage) ? end : end == null || stage.Contains(end, StringComparison.OrdinalIgnoreCase) ? stage : $"{stage} ({end})";
+    }
+
+    /// <summary>What an edit has changed that others are told of.</summary>
+    private sealed record Edit(Guid? StageIdBefore, string? StageBefore, Guid? AssigneeBefore, bool? WonBefore, bool Moved, bool Won, bool Lost);
+
+    /// <summary>What the automations are told of an edit.</summary>
+    private static List<(string Trigger, AutomationEvent Event)> EventsOf(Deal deal, Edit edit, Guid userId, Guid? organizationId)
+    {
+        AutomationEvent Told(string what, Dictionary<string, string[]>? facts = null) =>
+            new(organizationId, userId, $"{deal.Id}:{what}", deal.Name, DealId: deal.Id, AssigneeId: deal.AssigneeId, Facts: facts);
+        var events = new List<(string, AutomationEvent)>();
+        // The stage it left, which the deal no longer holds, for rules that ask where it came from.
+        if (edit.Moved)
+            events.Add((AutomationCatalog.DealStageChanged, Told(deal.DealStageId?.ToString() ?? deal.Stage ?? "",
+                new() { ["fromStage"] = new[] { edit.StageIdBefore?.ToString(), edit.StageBefore }.OfType<string>().ToArray() })));
+        if (edit.Won) events.Add((AutomationCatalog.DealWon, Told("won")));
+        if (edit.Lost) events.Add((AutomationCatalog.DealLost, Told("lost")));
+        return events;
+    }
+
+    /// <summary>Makes the edit on the deal given, or says why it may not be made. The deal is not saved here.</summary>
+    private async Task<Result<Edit>> EditAsync(Deal existing, Guid userId, Guid? organizationId, UpdateDealRequest request, CancellationToken ct)
+    {
         // Made from an older read: someone has saved the deal since, and the edit dialog
         // sends back every field it showed, so saving would put their changes back the
         // way they were before. The edit is refused, and the person reloads.
@@ -400,56 +504,8 @@ public class DealService : IDealService
 
         existing.UpdatedAtUtc = now;
         existing.UpdatedByUserId = userId;
-
-        Deal? updated;
-        try
-        {
-            updated = await _repository.UpdateAsync(existing, userId, organizationId, ct);
-        }
-        catch (ConcurrencyConflictException)
-        {
-            // Saved by someone else between this request reading the deal and writing it.
-            return DomainErrors.Deal.Changed;
-        }
-        
-        if (updated == null)
-        {
-            _logger.LogError(
-                "Deal update failed unexpectedly for deal {DealId}",
-                id);
-            return DomainErrors.General.ServerError;
-        }
-        if (_notifier != null && existing.AssigneeId != assigneeBefore)
-            await _notifier.RecordAssignedAsync(RecordTypes.Deal, existing.Id, existing.Name, organizationId, existing.AssigneeId, userId, null, ct);
-
-        if (moved)
-        {
-            _logger.LogInformation(
-                "Stage change recorded for deal {DealId}: {From} → {To}",
-                id, oldStageName, existing.Stage);
-            if (_automations != null)
-            {
-                // The stage it left, which the deal no longer holds, for rules that ask where it came from.
-                await _automations.DispatchAsync("deal.stage_changed", new AutomationEvent(
-                    organizationId, userId, $"{id}:{existing.DealStageId?.ToString() ?? existing.Stage}", existing.Name, DealId: id, AssigneeId: existing.AssigneeId,
-                    Facts: new Dictionary<string, string[]> { ["fromStage"] = new[] { oldStageId?.ToString(), oldStageName }.OfType<string>().ToArray() }), ct);
-            }
-            if (_webhooks != null)
-                await _webhooks.QueueAsync(organizationId, "deal.stage_changed", new { id, existing.Name, stageId = existing.DealStageId, stage = existing.Stage }, ct);
-        }
-
-        if (_automations != null && existing.IsWon == true && previousWon != true)
-            await _automations.DispatchAsync("deal.won", new AutomationEvent(organizationId, userId, $"{id}:won", existing.Name, DealId: id, AssigneeId: existing.AssigneeId), ct);
-        if (_webhooks != null && existing.IsWon == true && previousWon != true)
-            await _webhooks.QueueAsync(organizationId, "deal.won", new { id, existing.Name }, ct);
-        if (_automations != null && existing.IsWon == false && previousWon != false)
-            await _automations.DispatchAsync("deal.lost", new AutomationEvent(organizationId, userId, $"{id}:lost", existing.Name, DealId: id, AssigneeId: existing.AssigneeId), ct);
-
-        _logger.LogInformation(
-            "Deal {DealId} updated successfully",
-            id);
-
-        return await MapSavedAsync(updated, userId, organizationId, ct);
+        return new Edit(oldStageId, oldStageName, assigneeBefore, previousWon, moved,
+            Won: existing.IsWon == true && previousWon != true, Lost: existing.IsWon == false && previousWon != false);
     }
 
     /// <inheritdoc />

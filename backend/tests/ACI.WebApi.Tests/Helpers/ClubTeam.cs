@@ -1,8 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
-using ACI.Domain.Enums;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using static ACI.WebApi.Tests.Helpers.Workspaces;
 
 namespace ACI.WebApi.Tests.Helpers;
@@ -23,8 +24,8 @@ public sealed record ClubTeam(WebApplicationFactory<Program> App, Guid Org, Http
         await app.ChangeAsync(db =>
         {
             db.Organizations.Add(new Organization { Id = org, Name = "Lake Club", OwnerUserId = ownerId, CreatedAtUtc = DateTime.UtcNow });
-            foreach (var (id, role) in new[] { (ownerId, OrgMemberRole.Owner), (repId, OrgMemberRole.Member), (readerId, OrgMemberRole.Viewer) })
-                db.OrganizationMembers.Add(new OrganizationMember { OrganizationId = org, UserId = id, Role = role, JoinedAtUtc = DateTime.UtcNow });
+            foreach (var (id, may) in new[] { (ownerId, MemberPermissions.Owner), (repId, MemberPermissions.SalesRep), (readerId, MemberPermissions.ReadOnlyAccountant) })
+                db.OrganizationMembers.Add(new OrganizationMember { OrganizationId = org, UserId = id, Role = may.Role, PermissionPreset = may.Key, JoinedAtUtc = DateTime.UtcNow });
             foreach (var (id, name) in new[] { (ownerId, "Olga Owner"), (repId, "René Rep"), (readerId, "Rita Reader") })
                 db.Users.Single(u => u.Id == id).Name = name;
         });
@@ -33,13 +34,14 @@ public sealed record ClubTeam(WebApplicationFactory<Program> App, Guid Org, Http
     }
 
     /// <summary>The same on a real SQL Server, which has to translate every question.</summary>
-    public static async Task OnSqlServerAsync(Func<ClubTeam, Task> test)
+    /// <param name="services">Services to put in place of the app's.</param>
+    public static async Task OnSqlServerAsync(Func<ClubTeam, Task> test, Action<IServiceCollection>? services = null)
     {
         await SqlServerApp.WaitForServerAsync();
         var database = await SqlServerApp.NewDatabaseAsync();
         try
         {
-            await using var team = await OpenAsync(SqlServerApp.Start(database));
+            await using var team = await OpenAsync(SqlServerApp.Start(database, services: services));
             await test(team);
         }
         finally
@@ -47,6 +49,10 @@ public sealed record ClubTeam(WebApplicationFactory<Program> App, Guid Org, Http
             await SqlServerApp.DropDatabaseAsync(database);
         }
     }
+
+    /// <summary>The lead statuses that a new workspace starts with.</summary>
+    public static Task StatusesAsync(ClubTeam team) => team.App.ChangeAsync(db => db.LeadStatuses.AddRange(
+        LeadStatusVocabulary.Default.Select((name, order) => new LeadStatus { Id = Guid.NewGuid(), OrganizationId = team.Org, Name = name, DisplayOrder = order })));
 
     /// <summary>What this person is told when they, or Claude for them, look something up.</summary>
     public static async Task<JsonElement> LookAsync(HttpClient who, string what, object question)

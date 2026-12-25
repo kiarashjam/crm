@@ -66,6 +66,7 @@ public class EndpointPermissionTests
         ["MemberPortalController.*"] = "a member's own club account in the member portal, by their own session",
         ["AssistantSalesController.*"] = "reads only: the deals and leads the caller can see, a POST because of all they can be asked",
         ["AssistantWorkController.Work"] = "reads only, as the lists of AssistantSalesController do",
+        ["AssistantWorkController.Effects"] = "changes nothing, and asks for the right that the change itself needs (AssistantEffects)",
     };
 
     private sealed record Endpoint(Type Controller, MethodInfo Action, string Verb)

@@ -40,6 +40,7 @@ public static class AssistantAddresses
         "POST /api/assistant/look/deals",
         "POST /api/assistant/look/leads",
         "POST /api/assistant/look/work",
+        "POST /api/assistant/look/effects",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

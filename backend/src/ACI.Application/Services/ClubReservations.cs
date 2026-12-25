@@ -54,6 +54,9 @@ public interface IClubReservations
     /// <param name="mayHandleMoney">Whether the caller may record the deposit as paid or waive it (money.manage).</param>
     Task<Result<ReservationDto>> CreateAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct = default);
 
+    /// <summary>What <see cref="CreateAsync"/> would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeCreateAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct = default);
+
     /// <summary>Changes the fields sent (one left out is kept, empty notes clear them), the status with what follows from it included.</summary>
     Task<Result<ReservationDto>> UpdateAsync(Guid? organizationId, Guid reservationId, ReservationWriteRequest request, Guid? expectedVersion, CancellationToken ct = default);
 

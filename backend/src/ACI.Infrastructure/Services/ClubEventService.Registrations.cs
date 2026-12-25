@@ -26,40 +26,9 @@ public sealed partial class ClubEventService
         ClubEventRegistration? added = null;
         var changed = await ChangeListAsync(organizationId, eventId, change =>
         {
-            var ev = change.Event;
-            if (ev.Status is ClubEventStatuses.Cancelled or ClubEventStatuses.Completed) return Task.FromResult<Error?>(DomainErrors.ClubEvent.NotOpen(ev.Status));
-            // The same member twice on one list was a duplicate seat and a second ticket.
-            if (p.MemberId != null && change.Registrations.Any(r => r.MemberId == p.MemberId
-                    && r.Status is RegistrationStatuses.Reserved or RegistrationStatuses.CheckedIn or RegistrationStatuses.Waitlisted))
-                return Task.FromResult<Error?>(DomainErrors.ClubEvent.AlreadyRegistered);
-            // Someone at the door is let in on a free seat; ahead of the day, a full event puts
-            // them on the waitlist. This is decided on the list as it stands now, and the save
-            // is refused if another change got in first, so the last seat goes to one person.
-            if (walkIn && !change.HasSeat) return Task.FromResult<Error?>(DomainErrors.ClubEvent.Full(ev.Capacity));
-            var now = DateTime.UtcNow;
-            added = new ClubEventRegistration
-            {
-                Id = Guid.NewGuid(),
-                OrganizationId = organizationId,
-                EventId = ev.Id,
-                MemberId = p.MemberId,
-                Name = p.Name,
-                Email = p.Email,
-                TicketTier = p.Tier,
-                HostMemberId = p.HostMemberId,
-                HostName = p.HostName,
-                Status = walkIn ? RegistrationStatuses.CheckedIn : change.HasSeat ? RegistrationStatuses.Reserved : RegistrationStatuses.Waitlisted,
-                Source = walkIn ? RegistrationSources.WalkIn : RegistrationSources.Registered,
-                RegisteredAtUtc = now,
-                TicketPrice = p.Tier == TicketTiers.Guest ? ev.GuestPrice : ev.MemberPrice,
-                Currency = ev.Currency,
-                CreatedAtUtc = now,
-                CreatedByUserId = _user.UserId,
-                CreatedByName = Who(),
-                UpdatedAtUtc = now,
-            };
-            change.Add(added);
-            if (RegistrationStatuses.HoldsSeat(added.Status)) change.TicketsToPost.Add(added);
+            var put = PutOnList(change, p, walkIn);
+            if (!put.IsSuccess) return Task.FromResult<Error?>(put.Error);
+            added = put.Value;
             if (walkIn) MarkCheckedIn(change, added, points);
             return Task.FromResult<Error?>(null);
         }, ct);
@@ -70,10 +39,71 @@ public sealed partial class ClubEventService
         // workspace's owner, as they do for a member's own booking in the portal.
         if (_automations != null && organizationId is Guid org
             && (_user.UserId ?? await _db.Organizations.AsNoTracking().Where(o => o.Id == org).Select(o => (Guid?)o.OwnerUserId).FirstOrDefaultAsync(ct)) is Guid actor)
-            await _automations.DispatchAsync(AutomationCatalog.EventRegistered, new AutomationEvent(
-                org, actor, added!.Id.ToString(), $"{added.Name}: {changed.Value.Event.Name}",
-                Email: added.Email, MemberId: added.MemberId, RecordId: added.Id), ct);
+            await _automations.DispatchAsync(AutomationCatalog.EventRegistered, Registered(org, actor, added!, changed.Value.Event), ct);
         return ToDto(changed.Value.Event, added!, changed.Value.Registrations);
+    }
+
+    private static AutomationEvent Registered(Guid organizationId, Guid actor, ClubEventRegistration added, ClubEvent ev) => new(
+        organizationId, actor, added.Id.ToString(), $"{added.Name}: {ev.Name}", Email: added.Email, MemberId: added.MemberId, RecordId: added.Id);
+
+    /// <summary>Puts somebody on the list as it stands, with a ticket to post when they get a seat; or why not.</summary>
+    private Result<ClubEventRegistration> PutOnList(ListChange change, Person p, bool walkIn)
+    {
+        var ev = change.Event;
+        if (ev.Status is ClubEventStatuses.Cancelled or ClubEventStatuses.Completed) return DomainErrors.ClubEvent.NotOpen(ev.Status);
+        // The same member twice on one list was a duplicate seat and a second ticket.
+        if (p.MemberId != null && change.Registrations.Any(r => r.MemberId == p.MemberId
+                && r.Status is RegistrationStatuses.Reserved or RegistrationStatuses.CheckedIn or RegistrationStatuses.Waitlisted))
+            return DomainErrors.ClubEvent.AlreadyRegistered;
+        // Someone at the door is let in on a free seat; ahead of the day, a full event puts
+        // them on the waitlist. This is decided on the list as it stands now, and the save
+        // is refused if another change got in first, so the last seat goes to one person.
+        if (walkIn && !change.HasSeat) return DomainErrors.ClubEvent.Full(ev.Capacity);
+        var now = DateTime.UtcNow;
+        var added = new ClubEventRegistration
+        {
+            Id = Guid.NewGuid(),
+            OrganizationId = ev.OrganizationId,
+            EventId = ev.Id,
+            MemberId = p.MemberId,
+            Name = p.Name,
+            Email = p.Email,
+            TicketTier = p.Tier,
+            HostMemberId = p.HostMemberId,
+            HostName = p.HostName,
+            Status = walkIn ? RegistrationStatuses.CheckedIn : change.HasSeat ? RegistrationStatuses.Reserved : RegistrationStatuses.Waitlisted,
+            Source = walkIn ? RegistrationSources.WalkIn : RegistrationSources.Registered,
+            RegisteredAtUtc = now,
+            TicketPrice = p.Tier == TicketTiers.Guest ? ev.GuestPrice : ev.MemberPrice,
+            Currency = ev.Currency,
+            CreatedAtUtc = now,
+            CreatedByUserId = _user.UserId,
+            CreatedByName = Who(),
+            UpdatedAtUtc = now,
+        };
+        change.Add(added);
+        if (RegistrationStatuses.HoldsSeat(added.Status)) change.TicketsToPost.Add(added);
+        return added;
+    }
+
+    public async Task<Result<Foreseen>> ForeseeRegistrationAsync(Guid? organizationId, Guid eventId, RegisterForEventRequest request, CancellationToken ct = default)
+    {
+        var person = await PersonAsync(organizationId, request, ct);
+        if (!person.IsSuccess) return person.Error;
+        var ev = await _db.ClubEvents.AsNoTracking().FirstOrDefaultAsync(e => e.Id == eventId && e.OrganizationId == organizationId, ct);
+        if (ev == null) return DomainErrors.ClubEvent.NotFound;
+        var list = await _db.ClubEventRegistrations.AsNoTracking().Where(r => r.EventId == eventId && r.OrganizationId == organizationId).ToListAsync(ct);
+        var put = PutOnList(new ListChange(ev, list), person.Value, walkIn: false);
+        if (!put.IsSuccess) return put.Error;
+        var place = put.Value;
+        return new Foreseen(place, null, place.Status)
+        {
+            Events = organizationId is Guid org && _user.UserId is Guid actor ? [(AutomationCatalog.EventRegistered, Registered(org, actor, place, ev))] : [],
+            Also = place.Status == RegistrationStatuses.Waitlisted ? [new("waiting_list", place.Name)]
+                : place.TicketPrice <= 0 ? []
+                : PayerOf(place) == null ? [new("collect", null, place.TicketPrice, place.Currency)]
+                : [new("charge", place.HostName ?? place.Name, place.TicketPrice, place.Currency)],
+        };
     }
 
     public async Task<Result<EventRegistrationDto>> SetStatusAsync(Guid? organizationId, Guid eventId, Guid registrationId, RegistrationStatusRequest request, CancellationToken ct = default)
