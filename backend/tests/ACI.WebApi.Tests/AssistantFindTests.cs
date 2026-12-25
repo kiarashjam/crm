@@ -113,18 +113,41 @@ public class AssistantFindTests
         async Task<List<string?>> MarkedAsync()
         {
             var marks = new List<string?>();
-            foreach (var kind in new[] { "contact", "lead", "applicant" }) marks.Add(Fact(await world.RecordAsync(world.Vera.Client, kind), "doNotContact"));
+            foreach (var kind in new[] { "contact", "lead", "applicant", "member" }) marks.Add(Fact(await world.RecordAsync(world.Vera.Client, kind), "doNotContact"));
             return marks;
         }
 
-        (await MarkedAsync()).Should().Equal(null, null, null);
+        (await MarkedAsync()).Should().Equal(null, null, null, null);
         await world.App.ChangeAsync(db =>
         {
             var kaethi = db.Contacts.Single(c => c.Id == world.Ids["contact"]);
             (kaethi.DoNotContact, kaethi.Email) = (true, "at-home@example.com"); // on her lead stands another address
-            db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = "T. Baumann", Email = "Theo@example.com", DoNotContact = true, CreatedAtUtc = Now });
+            foreach (var address in new[] { "Theo@example.com", db.ClubMembers.Single(m => m.Id == world.Ids["member"]).Email.ToUpperInvariant() })
+                db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = "T. Baumann", Email = address, DoNotContact = true, CreatedAtUtc = Now });
         });
-        (await MarkedAsync()).Should().Equal("True", "True", "True");
+        (await MarkedAsync()).Should().Equal(["True", "True", "True", "True"], "a member's by the address that is not shown");
+    }
+
+    [Fact]
+    public async Task ACompanyNamesEveryoneThere_AndHowToReachThem()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            Contact Person(string name, string email, string? phone = null, bool stopped = false, bool archived = false, bool here = true) => new()
+            {
+                Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = name, Email = email, Phone = phone, DoNotContact = stopped, IsArchived = archived, CompanyId = here ? w.Ids["company"] : null, CreatedAtUtc = Now,
+            };
+            db.Contacts.AddRange(Person("Aline Gone", "aline@example.com", archived: true), Person("Beat Moser", "beat@example.com"), Person("Beat elsewhere", "BEAT@example.com", stopped: true, here: false), Person("Zoé Blanc", "", "+41 44 000 00 00"));
+        });
+
+        var company = await world.RecordAsync(world.Vera.Client, "company");
+
+        var people = company.GetProperty("facts").GetProperty("people").EnumerateArray().ToList();
+        people.Select(p => $"{p.GetProperty("name")}, {p.GetProperty("jobTitle")}, {p.GetProperty("email")}, {p.GetProperty("phone")}, {p.GetProperty("doNotContact")}, {p.GetProperty("archived")}").Should().Equal(
+            "Beat Moser, , beat@example.com, , True, ", "Käthi Keller, Owner, kaethi@example.com, +41 79 302 78 63, , ", "Zoé Blanc, , , +41 44 000 00 00, , ", "Aline Gone, , aline@example.com, , , True");
+        people[1].GetProperty("contactId").GetGuid().Should().Be(world.Ids["contact"]);
+        Related(company).Where(r => r.Kind == "contact").Select(r => r.Title).Should().BeEquivalentTo(["Aline Gone", "Beat Moser", "Käthi Keller", "Zoé Blanc"], "they belong to it as its leads and deals do");
+        Fact(company, "morePeople").Should().BeNull();
     }
 
     [Fact]
@@ -164,7 +187,7 @@ public class AssistantFindTests
     }
 
     [Fact]
-    public async Task AMemberSaysNothingOfMoneyNotesOrHowToReachThem_ButWhenTheyComeNext()
+    public async Task AMemberSaysNothingOfMoneyNotesOrHowToReachThem_ButThatTheAppKnows_AndWhenTheyWereAndWillBeHere()
     {
         await using var world = await OpenAsync();
 
@@ -172,10 +195,63 @@ public class AssistantFindTests
 
         member.GetProperty("emails").GetArrayLength().Should().Be(0);
         member.GetProperty("phones").GetArrayLength().Should().Be(0);
-        member.GetProperty("facts").EnumerateObject().Select(f => f.Name).Should().Equal("tier", "joined", "renews", "circles");
+        member.GetProperty("facts").EnumerateObject().Select(f => f.Name).Should().Equal("tier", "joined", "renews", "circles", "onlyInTheApp", "nextBooking", "nextEvents", "lastVisit");
+        Fact(member, "onlyInTheApp").Should().Be("""["phone","email"]""");
+        member.GetProperty("facts").GetProperty("nextBooking").GetProperty("space").GetString().Should().Be("Salon Bleu");
+        member.GetProperty("facts").GetProperty("nextBooking").GetProperty("bookingId").GetGuid().Should().Be(world.Ids["booking"]);
+        member.GetProperty("facts").GetProperty("nextEvents").EnumerateArray().Select(e => $"{e.GetProperty("name")}, {e.GetProperty("state")}").Should().Equal("Summer concert, Reserved");
+        member.GetProperty("facts").GetProperty("lastVisit").GetDateTime().Should().BeCloseTo(Now.AddDays(-4), TimeSpan.FromSeconds(1));
         member.GetProperty("facts").GetProperty("circles").EnumerateArray().Select(c => c.GetString()).Should().Equal("Sailing", "Wine");
         Related(member).Should().Equal(("event", "Summer concert"), ("booking", "Salon Bleu, Bruno Aebi"), ("contact", "Käthi Keller"));
         History(member).Should().Equal("Bar, with 2 guests");
+    }
+
+    [Fact]
+    public async Task AnApplicantSaysHowLongTheyWait_UntilSomebodyDecided_AndHowToReachThem_UntilTheyAreAMember()
+    {
+        await using var world = await OpenAsync();
+        async Task<JsonElement> InAsync(string status, Guid? member = null)
+        {
+            await world.App.ChangeAsync(db =>
+            {
+                var application = db.ClubApplications.Single(a => a.Id == world.Ids["applicant"]);
+                (application.Status, application.MemberId, application.SubmittedAtUtc) = (status, member, Workspaces.WorkspaceToday.AddDays(-20).AddHours(12));
+            });
+            return await world.RecordAsync(world.Vera.Client, "applicant");
+        }
+
+        Fact(await InAsync(ApplicationStatuses.Submitted), "waitingDays").Should().Be("20");
+        Fact(await InAsync(ApplicationStatuses.UnderReview), "waitingDays").Should().Be("20");
+        var decided = await InAsync(ApplicationStatuses.Waitlisted);
+        (Fact(decided, "waitingDays"), Fact(decided, "onlyInTheApp"), decided.GetProperty("emails")[0].GetString()).Should().Be((null, null, "theo@example.com"));
+        var joined = await InAsync(ApplicationStatuses.Approved, world.Ids["member"]);
+        (Fact(joined, "onlyInTheApp"), joined.GetProperty("emails").GetArrayLength()).Should().Be(("""["email"]""", 0));
+    }
+
+    [Fact]
+    public async Task AMemberWhoCameToAnEventOrABookingHasItBesideTheLastVisit_TheLastOneOnly()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            foreach (var (name, days) in new[] { ("Carols by the fire", -3), ("Regatta", -9) })
+            {
+                var ev = new ClubEvent { Id = Guid.NewGuid(), OrganizationId = w.Club, Name = name, Status = ClubEventStatuses.Completed, StartAtUtc = Now.AddDays(days), EndAtUtc = Now.AddDays(days).AddHours(2), CreatedAtUtc = Now, UpdatedAtUtc = Now };
+                db.ClubEvents.Add(ev);
+                db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = w.Club, EventId = ev.Id, MemberId = w.Ids["member"], Name = "Bruno Aebi", Status = RegistrationStatuses.CheckedIn, RegisteredAtUtc = Now });
+            }
+        });
+        async Task<JsonElement> FactsAsync() => (await world.RecordAsync(world.Vera.Client, "member")).GetProperty("facts");
+
+        var facts = await FactsAsync();
+        facts.GetProperty("lastVisit").GetDateTime().Should().BeCloseTo(Now.AddDays(-4), TimeSpan.FromSeconds(1));
+        facts.GetProperty("cameSince").GetString().Should().Be($"event: Carols by the fire, {Workspaces.WorkspaceToday.AddDays(-3):yyyy-MM-dd}");
+
+        await world.App.ChangeAsync(db => db.ClubReservations.Add(new ClubReservation
+        {
+            Id = Guid.NewGuid(), OrganizationId = world.Club, MemberId = world.Ids["member"], MemberName = "Bruno Aebi", ResourceId = Guid.NewGuid(), ResourceName = "Salon Bleu", PartySize = 6,
+            StartAtUtc = Now.AddDays(-1), EndAtUtc = Now.AddDays(-1).AddHours(2), Status = ReservationStatuses.Completed, CreatedAtUtc = Now, UpdatedAtUtc = Now,
+        }));
+        (await FactsAsync()).GetProperty("cameSince").GetString().Should().Be($"booking: Salon Bleu, {Workspaces.WorkspaceToday.AddDays(-1):yyyy-MM-dd}");
     }
 
     [Fact]
@@ -236,6 +312,8 @@ public class AssistantFindTests
         company.GetProperty("moreHistory").GetInt32().Should().Be(21 + 3, "the other notes, the note, the call and the e-mail");
         Related(company).Should().HaveCount(30).And.Contain(("deal", "Company membership"), "a hundred contacts must not hide the deals");
         company.GetProperty("moreRelated").GetInt32().Should().Be(41 + 4 - 30, "the contacts, and a lead, a deal, a task and a private event");
+        company.GetProperty("facts").GetProperty("people").GetArrayLength().Should().Be(30);
+        Fact(company, "morePeople").Should().Be("11");
     }
 
     [Theory]

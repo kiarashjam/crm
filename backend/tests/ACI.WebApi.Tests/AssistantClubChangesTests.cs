@@ -9,7 +9,7 @@ using static ACI.WebApi.Tests.Helpers.Workspaces;
 namespace ACI.WebApi.Tests;
 
 /// <summary>
-/// What Claude changes at the club: a booking, a place at an event and a renewal's mark. All of it stands under
+/// What Claude changes at the club: a check-in, a booking, a place at an event and a renewal's mark. All of it stands under
 /// the person's name, its answers hold nothing that is closed to Claude, and what moves money stays in the app.
 /// </summary>
 public class AssistantClubChangesTests
@@ -32,6 +32,72 @@ public class AssistantClubChangesTests
     }
 
     private static string Fields(JsonElement answer) => string.Join(" ", answer.EnumerateObject().Select(p => p.Name));
+
+    // ── check-ins ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ACheckInIsWrittenDownWithItsPoints_AndTakenBackBothAreGone()
+    {
+        await using var world = await OpenAsync();
+        var anna = await MemberAsync(world.Owner, "Anna");
+        await AnswerAsync(await world.Owner.PostAsync("/api/visits", Body(new { memberId = anna, venue = "Bar", notes = "Lost her umbrella" })));
+        var (desk, manager) = (await world.ClaudeForAsync("front_desk"), await world.ClaudeForAsync("manager"));
+        Task<List<string>> VisitsAsync() => world.App.Services.Read(db => db.ClubVisits.OrderBy(v => v.VisitedAtUtc).Select(v => $"{v.Venue}, {v.GuestCount}, {v.PointsAwarded}").ToList());
+        Task<List<int>> PointsAsync() => world.App.Services.Read(db => db.LoyaltyLedger.OrderBy(e => e.CreatedAtUtc).Select(e => e.Points).ToList());
+
+        var visit = await AnswerAsync(await desk.PostAsync("/api/visits", Body(new { memberId = anna, venue = " spa", guestCount = 2 })));
+
+        Fields(visit).Should().Be("id memberId name venue when guests points");
+        $"{visit.GetProperty("name")}, {visit.GetProperty("venue")}, {visit.GetProperty("guests")}, {visit.GetProperty("points")}".Should().Be("Anna Keller, Spa, 2, 90", "the spa's 60, one and a half times for Gold");
+        (await VisitsAsync()).Should().Equal("Bar, 0, 60", "Spa, 2, 90");
+        (await PointsAsync()).Should().Equal(60, 90);
+
+        var back = $"/api/visits/{visit.GetProperty("id")}/take-back";
+        (await desk.PostAsync(back, null)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "the desk deletes no visit in the app either");
+        Fields(await AnswerAsync(await manager.PostAsync(back, null))).Should().Be("id memberId name venue when guests points");
+        (await manager.PostAsync(back, null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await VisitsAsync()).Should().Equal("Bar, 0, 60");
+        (await PointsAsync()).Should().Equal(60);
+        (await world.App.Services.Read(db => db.AuditEvents.Where(e => e.EntityId == anna && e.Action == "updated").OrderBy(e => e.CreatedAtUtc).Select(e => $"{e.ActorName}: {e.Summary}").ToList()))
+            .Should().Equal("front_desk@example.com (Claude): Checked in: Spa", "manager@example.com (Claude): Check-in taken back: Spa");
+    }
+
+    [Fact]
+    public async Task OnlyACheckInOfTheLastDay_AndOfThisClub_IsTakenBack()
+    {
+        await using var world = await OpenAsync();
+        var (old, elsewhere) = (Guid.NewGuid(), Guid.NewGuid());
+        await world.App.ChangeAsync(db => db.ClubVisits.AddRange(
+            new ClubVisit { Id = old, OrganizationId = world.Club, MemberId = Guid.NewGuid(), MemberName = "Anna", Venue = "Bar", VisitedAtUtc = Now.AddHours(-25) },
+            new ClubVisit { Id = elsewhere, OrganizationId = Guid.NewGuid(), MemberId = Guid.NewGuid(), MemberName = "Beat", Venue = "Bar", VisitedAtUtc = Now }));
+        var claude = await world.ClaudeForAsync("manager");
+
+        (await claude.PostAsync($"/api/visits/{old}/take-back", null)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await claude.PostAsync($"/api/visits/{elsewhere}/take-back", null)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        (await world.App.Services.Read(db => db.ClubVisits.Count())).Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("""{ "notes": "In a bad mood" }""", HttpStatusCode.Forbidden, "not_for_assistant", "in the app")]
+    [InlineData("""{ "awardPoints": false }""", HttpStatusCode.Forbidden, "not_for_assistant", "in the app")]
+    [InlineData("""{ "pointsAwarded": 9000 }""", HttpStatusCode.Forbidden, "not_for_assistant", "in the app")]
+    [InlineData("""{ "venue": "Restaurant" }""", HttpStatusCode.BadRequest, "unknown_choice", "Dining, Bar, Spa")]
+    [InlineData("""{ "guestCount": -1 }""", HttpStatusCode.BadRequest, "invalid", "0 to 50")]
+    [InlineData("""{ "guestCount": 51 }""", HttpStatusCode.BadRequest, "invalid", "0 to 50")]
+    public async Task ACheckInTakesAVenueOfTheClubAndANumberOfGuests_AndNothingElse(string also, HttpStatusCode status, string errorType, string why)
+    {
+        await using var world = await OpenAsync();
+        var anna = await MemberAsync(world.Owner, "Anna");
+        var claude = await world.ClaudeForAsync("manager");
+
+        var refused = await claude.PostAsync("/api/visits", new StringContent($$"""{ "memberId": "{{anna}}", {{also.TrimStart('{', ' ')}}""", System.Text.Encoding.UTF8, "application/json"));
+
+        await refused.ShouldBeRefusedAsync(status, errorType);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain(why);
+        (await (await world.ClaudeForAsync("sales_rep")).PostAsync("/api/visits", Body(new { memberId = anna }))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await world.App.Services.Read(db => db.ClubVisits.Count())).Should().Be(0);
+    }
 
     // ── bookings ─────────────────────────────────────────────────────────────
 

@@ -561,7 +561,7 @@ public class AssistantDoorTests
         (await desk.Content.ReadAsStringAsync()).Should().Contain("Not allowed for your role");
 
         await world.App.ChangeAsync(db => db.Organizations.Single(o => o.Id == world.Lake).ClubModuleOff = true);
-        var club = await claude.GetAsync("/api/club-reports/today");
+        var club = await claude.PostAsync("/api/assistant/look/club", Body(new { what = "spaces" }));
         club.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await club.Content.ReadAsStringAsync()).Should().Contain("Module.Off");
 
@@ -651,20 +651,13 @@ public class AssistantDoorTests
             {
                 Id = Guid.NewGuid(), OrganizationId = world.Lake, MemberId = nora, MemberName = "Nora Meier", Description = "Dues", Amount = 4321, PostedAtUtc = now.AddDays(-30), DueAtUtc = now.AddDays(-5), CreatedAtUtc = now,
             });
-            db.ClubTabs.Add(new ClubTab { Id = Guid.NewGuid(), OrganizationId = world.Lake, MemberId = nora, MemberName = "Nora Meier", Venue = "Bar", Total = 87, OpenedAtUtc = now });
         });
         await world.App.ChangeAsync(db => db.OrganizationMembers.Single(m => m.UserId == world.AnnaId && m.OrganizationId == world.Lake).Role = OrgMemberRole.Manager);
         world.Anna.In(world.Lake);
         var claude = await world.App.ClaudeAsync(world.Anna, world.Lake);
 
-        foreach (var address in new[] { "/api/club-reports/today", "/api/agent/brief" })
-        {
-            (await world.Anna.GetStringAsync(address)).Should().Contain("Nora Meier");
-            (await claude.GetStringAsync(address)).Should().NotContain("Nora").And.NotContain("321").And.NotContain("87");
-        }
-        using var day = await JsonAsync(await claude.GetAsync("/api/club-reports/today"));
-        day.RootElement.GetProperty("pastDue").GetProperty("charges").GetInt32().Should().Be(1);
-        day.RootElement.GetProperty("openTabs").GetProperty("count").GetInt32().Should().Be(1);
+        (await world.Anna.GetStringAsync("/api/agent/brief")).Should().Contain("Nora Meier");
+        (await claude.GetStringAsync("/api/agent/brief")).Should().NotContain("Nora").And.NotContain("321");
         using var brief = await JsonAsync(await claude.GetAsync("/api/agent/brief"));
         var owing = brief.RootElement.GetProperty("now").GetProperty("sections").EnumerateArray().Single(s => s.GetProperty("key").GetString() == "owing");
         (owing.GetProperty("count").GetInt32(), owing.GetProperty("lines").GetArrayLength()).Should().Be((1, 0));

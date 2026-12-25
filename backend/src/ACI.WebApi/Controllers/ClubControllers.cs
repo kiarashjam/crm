@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
 using ACI.WebApi.Extensions;
@@ -77,10 +78,23 @@ public class VisitsController : ControllerBase
 {
     private readonly IClubService _club;
     private readonly ICurrentUserService _currentUser;
-    public VisitsController(IClubService club, ICurrentUserService currentUser)
+    private readonly IAuditService _audit;
+    public VisitsController(IClubService club, ICurrentUserService currentUser, IAuditService audit)
     {
         _club = club;
         _currentUser = currentUser;
+        _audit = audit;
+    }
+
+    private bool IsClaude => AssistantSession.Of(User) != null;
+
+    /// <summary>Claude gets a visit without the notes, and what it did is a line in the member's history: a visit keeps nobody's name but the member's.</summary>
+    private async Task<ActionResult> AnswerAsync(Result<VisitDto> visit, string done)
+    {
+        if (visit.IsFailure) return visit.Error.ToProblemResult();
+        if (!IsClaude) return Ok(visit.Value);
+        await _audit.ClaudeChangedAsync(_currentUser, "member", visit.Value.MemberId, visit.Value.MemberName, $"{done}: {visit.Value.Venue}");
+        return Ok(ClubCheckInLook.Of(visit.Value));
     }
 
     [HttpGet]
@@ -91,10 +105,21 @@ public class VisitsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ActionResult<VisitDto>> Create([FromBody] VisitWriteRequest request, CancellationToken ct)
+    public async Task<ActionResult> Create([FromBody] VisitWriteRequest request, CancellationToken ct)
     {
         if (_currentUser.UserId == null) return Unauthorized();
-        return (await _club.CheckInAsync(_currentUser.CurrentOrganizationId, request, ct)).ToActionResult();
+        if (IsClaude && request.NotForClaude(await _club.VenuesAsync(_currentUser.CurrentOrganizationId, ct)) is { } refused) return refused.ToProblemResult();
+        return await AnswerAsync(await _club.CheckInAsync(_currentUser.CurrentOrganizationId, request, ct), "Checked in");
+    }
+
+    /// <summary>Takes a check-in of the last day back, with the points it earned: made for the undo of Claude's. The same rights as deleting a visit.</summary>
+    /// <response code="409">The visit is older than that.</response>
+    [Requires(MemberPermissions.DeleteRecords)]
+    [HttpPost("{id:guid}/take-back")]
+    public async Task<ActionResult> TakeBack(Guid id, CancellationToken ct)
+    {
+        if (_currentUser.UserId == null) return Unauthorized();
+        return await AnswerAsync(await _club.TakeBackCheckInAsync(id, _currentUser.CurrentOrganizationId, ct), "Check-in taken back");
     }
 
     [Requires(MemberPermissions.DeleteRecords)]

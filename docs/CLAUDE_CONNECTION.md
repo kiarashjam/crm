@@ -40,15 +40,16 @@ systems have the same addresses, so the hub treats them all alike.
 After that come the usual rules, unchanged: the person's role, the modules, private deals, and the
 workspace's single sign-on rule, by how the person had signed in when they pressed Allow.
 
-Some answers are shorter than the person's own. `AssistantAnswers` takes out who owes what: the club's day
-and the morning brief say how many members owe something, not who or how much, and tasks come without
-their description, because in the task that the club's rules make for a member at risk it says what they
-owe. The addresses under `/api/assistant/look/` never read such things in the first place.
+Some answers are shorter than the person's own. `AssistantAnswers` takes out who owes what: the morning
+brief says how many members owe something, not who or how much, and tasks come without their description,
+because in the task that the club's rules make for a member at risk it says what they owe. The addresses
+under `/api/assistant/look/` never read such things in the first place.
 
 **Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
 members, applications and private events, and whether there are any; a member's own address, phone and
 email (the linked contact shows them, where the person may see that contact) and their tags; passwords,
-keys and the text of a contract.
+keys and the text of a contract. A member's record does say which of phone and email are entered
+(`onlyInTheApp`), so that nobody takes a number that is not shown for one that is missing.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".
@@ -63,7 +64,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | One record with everything that belongs to it | `GET record/{kind}/{id}` |
 | Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
 | What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out | `work` |
-| The club: members in numbers, events and who comes, spaces and when they are free, bookings, renewals, applications, visits | `club` |
+| The club: members in numbers, who has not been here for a while, anniversaries, events and who comes, spaces, when they are free and what comes before and after, bookings, renewals, applications and how long they wait, visits | `club` |
 | What is new, the figures of the recap email, why leads and deals were lost | `news`, `recap`, `reasons` |
 | Calls, notes and emails; who changed what | `activity`, `changes` |
 | The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
@@ -74,6 +75,8 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 - leads: make, correct, move a step, hand over; deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
 - answer a meeting request; stop or continue the emails of a sequence
 - book, move or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
+- check a member in, with the number of guests. The loyalty points follow, as in the app. Whoever may delete
+  records can take a check-in back for a day (`POST /api/visits/{id}/take-back`), and the points go with it
 
 **What a change sets off.** A lead that moves can wake the workspace's rules, and a rule can write to a
 customer. So the hub first asks `effects`, which works out a change without saving it and names every
@@ -82,10 +85,10 @@ that starts no rule (a booking moved, somebody signed off, a renewal marked, a t
 about there too: what the person's role or Claude may not do is refused before anybody is asked.
 
 **What stays in the app**, although the person may do it there: deleting, merging, archiving and
-converting; contracts, signatures and deposits; sending an email; charges and payments; check-ins and
-no-shows; renewing or ending a membership; publishing an event; imports, exports, settings, users and
-rules. `AssistantWorkChanges` and `AssistantClubChanges` say which fields of an open address Claude may
-not touch.
+converting; contracts, signatures and deposits; sending an email; charges and payments; who came to a
+booking or an event, and no-shows; renewing or ending a membership; deciding on an application; publishing
+an event; imports, exports, settings, users and rules. `AssistantWorkChanges` and `AssistantClubChanges`
+say which fields of an open address Claude may not touch.
 
 ## Opening and closing it
 

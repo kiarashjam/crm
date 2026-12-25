@@ -24,10 +24,9 @@ public static class AssistantAddresses
         "GET /api/activities/deal/{dealId:guid}",
         "GET /api/activities/contact/{contactId:guid}",
         "GET /api/calendar",
-        // These three come without who owes what (AssistantAnswers).
+        // These two come without who owes what (AssistantAnswers).
         "GET /api/tasks",
         "GET /api/agent/brief",
-        "GET /api/club-reports/today",
         "GET /api/reporting/summary",
         "GET /api/reporting/forecast",
         // Made for Claude: the club's day, without money, notes and how to reach anybody (IAssistantClub).
@@ -65,7 +64,9 @@ public static class AssistantAddresses
     {
         "POST /api/activities",
         "POST /api/tasks",
-        // A booking, a place at an event and a renewal's mark: less than the person may (AssistantClubChanges).
+        // A check-in, a booking, a place at an event and a renewal's mark: less than the person may (AssistantClubChanges).
+        "POST /api/visits",
+        "POST /api/visits/{id:guid}/take-back",
         "POST /api/reservations",
         "PUT /api/reservations/{id:guid}",
         "POST /api/events/{eventId:guid}/attendees",

@@ -5,9 +5,9 @@ using ACI.Domain.Entities;
 namespace ACI.Application.Services;
 
 /// <summary>
-/// Where a session of Claude's may do less at the club than the person it works for. It books a space, signs
-/// somebody up, takes both back, and marks how a renewal stands. Who came, what is over, what a member is let off
-/// or paid at the desk, and a membership that is renewed or ends stay in the app.
+/// Where a session of Claude's may do less at the club than the person it works for. It checks a member in, books a
+/// space, signs somebody up, takes each back, and marks how a renewal stands. Who came to a booking or an event, what
+/// is over, what a member is let off or paid at the desk, and a membership that is renewed or ends stay in the app.
 /// </summary>
 public static class AssistantClubChanges
 {
@@ -49,6 +49,15 @@ public static class AssistantClubChanges
         if (!Is(renewal.Stage, RenewalStages.Contacted, RenewalStages.AtRisk)) return InTheApp("Claude can only mark a renewal as contacted or at risk.");
         if (settled) return InTheApp("This member has renewed or left already, so a mark would change nothing.");
         return renewal.Note == null ? null : InTheApp("The note on a renewal is changed in the app.");
+    }
+
+    /// <param name="venues">The club's own (<see cref="IClubService.VenuesAsync"/>). The app keeps any other word too, and gives no points for it.</param>
+    public static Error? NotForClaude(this VisitWriteRequest visit, IReadOnlyList<string> venues)
+    {
+        if (visit.Notes != null) return InTheApp("The notes on a visit are written in the app.");
+        if (visit is not { AwardPoints: null, PointsAwarded: null }) return InTheApp("That a visit earns no points is decided in the app.");
+        if (visit.GuestCount is < 0 or > 50) return DomainErrors.AssistantDoor.Unanswerable("\"guestCount\" is how many guests came along: 0 to 50.");
+        return visit.Venue == null || venues.Contains(visit.Venue.Trim(), StringComparer.OrdinalIgnoreCase) ? null : DomainErrors.AssistantDoor.UnknownChoice("venue", visit.Venue, venues);
     }
 
     private static bool Is(string? asked, params string[] allowed) => allowed.Contains((asked ?? "").Trim(), StringComparer.OrdinalIgnoreCase);
