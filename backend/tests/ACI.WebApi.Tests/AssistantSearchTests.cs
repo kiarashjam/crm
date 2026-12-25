@@ -3,7 +3,10 @@ using System.Text.Json;
 using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
+using ACI.Infrastructure.Services.Assistant;
 using ACI.WebApi.Tests.Helpers;
+using Assistant.Search;
+using Microsoft.Extensions.Caching.Memory;
 using static ACI.WebApi.Tests.Helpers.FindWorld;
 
 namespace ACI.WebApi.Tests;
@@ -99,9 +102,12 @@ public class AssistantSearchTests
             var tag = new Tag { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, Name = "Wackelkandidat", CreatedAtUtc = Now };
             db.Tags.Add(tag);
             db.RecordTags.Add(new RecordTag { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, TagId = tag.Id, EntityType = "member", RecordId = w.Ids["member"] });
+            var field = new CustomFieldDefinition { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, EntityType = "member", Key = "allergies", Label = "Allergies", Type = "text" };
+            db.CustomFieldDefinitions.Add(field);
+            db.CustomFieldEntries.Add(new CustomFieldEntry { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, EntityType = "member", RecordId = w.Ids["member"], FieldId = field.Id, TextValue = "Haselnuss", TextKey = "Haselnuss" });
         });
 
-        foreach (var words in new[] { "stays in the app", "Wackelkandidat" })
+        foreach (var words in new[] { "stays in the app", "Wackelkandidat", "Haselnuss" })
             Counts(await SearchAsync(world.Olivia.Client, words)).Should().BeEmpty(words);
     }
 
@@ -221,6 +227,25 @@ public class AssistantSearchTests
         Found(await SearchAsync(world.Anna.Client, "Xantippe Blum", "lead")).Should().ContainSingle();
         (await world.Anna.Client.DeleteAsync($"/api/tasks/{world.Ids["task"]}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
         Found(await SearchAsync(world.Anna.Client, "Umbrella", "task")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhatWasReadWhileSomebodySavedIsNotKept()
+    {
+        var memory = new SearchMemory(new MemoryCache(new MemoryCacheOptions()));
+        var (club, read) = (Guid.NewGuid(), 0);
+        Task<SearchCopy> AskAsync(bool saved = false) => memory.GetAsync(club, true, () =>
+        {
+            read++;
+            if (saved) memory.Forget(club);
+            return Task.FromResult(new SearchCopy(new SearchIndex([]), new HashSet<string>()));
+        }, default);
+
+        await AskAsync(saved: true);
+        await AskAsync();
+        await AskAsync();
+
+        read.Should().Be(2, "the first copy may miss what was saved, and the second is good for the third question too");
     }
 
     [Theory]

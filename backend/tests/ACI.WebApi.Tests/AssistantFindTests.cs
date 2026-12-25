@@ -90,10 +90,11 @@ public class AssistantFindTests
     [Fact]
     public async Task WhenSomebodyWasLastSpokenWithIsTheSameOnAllTheirRecords_AndInTheSearch()
     {
-        // Ben wrote to her yesterday about his private deal, which only he and who sees every deal may know. The meeting is still to come.
+        // Ben wrote to her yesterday about his private deal, which only he and who sees every deal may know. One meeting was only asked for, and another is next week.
         await using var world = await OpenAsync((w, db) =>
         {
             db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Ben.Id, OrganizationId = w.Club, Type = "email", Direction = "outbound", ContactId = w.Ids["contact"], DealId = w.Hidden["deal"], OccurredAtUtc = Now.AddDays(-1), CreatedAtUtc = Now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Type = "meeting", LeadId = w.Ids["lead"], OccurredAtUtc = Now.AddDays(7), CreatedAtUtc = Now });
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "Contacted", CreatedAtUtc = Now });
         });
 
@@ -233,6 +234,30 @@ public class AssistantFindTests
     }
 
     [Fact]
+    public async Task ACompanySaysWhichMembershipsItHas_AndWhetherTheyRenew()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            ClubCorporateMembership Held(string name, int started, string status = CorporateMembershipStatuses.Active, bool notRenewing = false) => new()
+            {
+                Id = Guid.NewGuid(), OrganizationId = w.Club, CompanyId = w.Ids["company"], CompanyName = "Garage Perret SA", Name = name, Seats = 5, Status = status, NotRenewing = notRenewing,
+                StartsAtUtc = Now.AddDays(started), RenewsAtUtc = Now.AddDays(started + 365),
+            };
+            var gold = Held("Corporate Gold", -90);
+            db.ClubCorporateMemberships.AddRange(gold, Held("Crew", -60, notRenewing: true), Held("Trial", -30, CorporateMembershipStatuses.Ended));
+            db.ClubCorporateNominees.Add(new ClubCorporateNominee { Id = Guid.NewGuid(), OrganizationId = w.Club, CorporateMembershipId = gold.Id, MemberId = w.Ids["member"], MemberName = "Bruno Aebi", AddedAtUtc = Now });
+        });
+
+        var company = await world.RecordAsync(world.Vera.Client, "company");
+
+        Fact(company, "clubMembership").Should().Be($"Crew, Active, 0 of 5 seats taken, renews: no, it ends on {Day(Now.AddDays(305))}, no fee is entered; Corporate Gold, Active, 1 of 5 seats taken, renews: {Day(Now.AddDays(275))}, no fee is entered");
+        Related(company).Should().Contain(("member", "Bruno Aebi"));
+
+        await world.App.ChangeAsync(db => { foreach (var m in db.ClubCorporateMemberships.ToList()) m.Status = CorporateMembershipStatuses.Ended; });
+        Fact(await world.RecordAsync(world.Vera.Client, "company"), "clubMembership").Should().Be("Trial, Ended", "without one that runs, the last one there was");
+    }
+
+    [Fact]
     public async Task ADealSaysHowLongItStoodInEachStage()
     {
         await using var world = await OpenAsync((w, db) => db.Deals.Single(d => d.Id == w.Ids["deal"]).ClosedReason = "Too dear");
@@ -266,6 +291,20 @@ public class AssistantFindTests
                 (await RecordAsync(client, kind, id)).GetRawText().Should().Contain(Private, kind);
             Related(await world.RecordAsync(client, "company")).Should().Contain(("deal", "Regatta of the year")).And.Contain(("task", "Call about the Regatta"));
         }
+    }
+
+    [Fact]
+    public async Task AFieldThatLinksToAPrivateDealNamesItToItsPeopleOnly()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            var field = new CustomFieldDefinition { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, EntityType = "company", Key = "main_deal", Label = "Main deal", Type = "link", LinkEntityType = "deal" };
+            db.CustomFieldDefinitions.Add(field);
+            db.CustomFieldEntries.Add(new CustomFieldEntry { Id = Guid.NewGuid(), OrganizationId = w.Club, OwnerUserId = w.Anna.Id, EntityType = "company", RecordId = w.Ids["company"], FieldId = field.Id, LinkId = w.Hidden["deal"] });
+        });
+
+        Fact(await world.RecordAsync(world.Ben.Client, "company"), "ownFields").Should().Contain("Regatta of the year");
+        (await world.RecordAsync(world.Anna.Client, "company")).GetRawText().Should().NotContain("Main deal").And.NotContain($"{world.Hidden["deal"]}", "its id alone would say that there is one");
     }
 
     [Fact]

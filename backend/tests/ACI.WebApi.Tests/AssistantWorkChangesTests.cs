@@ -328,6 +328,7 @@ public class AssistantWorkChangesTests
         // What it says of before gives them back, also to nobody.
         var before = answer.GetProperty("before").EnumerateArray().Select(g => (To: g.GetProperty("to") is { ValueKind: JsonValueKind.String } to ? to.GetGuid() : (Guid?)null, Ids: g.GetProperty("ids").EnumerateArray().Select(id => id.GetGuid()).ToArray())).ToArray();
         (await SaidAsync(HandOverAsync(claude, before))).GetProperty("changed").GetInt32().Should().Be(1);
+        (await SaidAsync(HandOverAsync(claude, (null, [dora])))).GetProperty("changed").GetInt32().Should().Be(0, "a customer keeps who had them");
         (await OwnersAsync(team)).Should().Equal("Anna: nobody", "Beat: Olga Owner", "Carla: René Rep", "Dora: René Rep");
     }
 
@@ -352,6 +353,7 @@ public class AssistantWorkChangesTests
         await (await HandOverAsync(claude, (team.OwnerId, [lead]), (team.RepId, [lead]))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
         await (await HandOverAsync(claude, (team.OwnerId, Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToArray()))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
         await (await HandOverAsync(claude)).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+        await (await claude.PostAsync("/api/assistant/leads/owners", Body(new { groups = new object?[] { null } }))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
         // Forgetting to say to whom is not the same as saying to nobody.
         (await claude.PostAsync("/api/assistant/leads/owners", Body(new { groups = new[] { new { ids = new[] { lead } } } }))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await HandOverAsync(await team.App.ClaudeAsync(team.Reader, team.Org, "change"), (team.OwnerId, [lead]))).StatusCode.Should().Be(HttpStatusCode.Forbidden);

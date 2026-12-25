@@ -135,7 +135,7 @@ public class AssistantClubChangesTests
     {
         await using var world = await OpenAsync();
         var (room, anna) = (await SpaceAsync(world.Owner, "Boardroom", 8), await MemberAsync(world.Owner, "Anna"));
-        var booking = await IdAsync(BookAsync(world.Owner, room, Day(0, 1), Day(0, 2), 2, anna));
+        var booking = await IdAsync(BookAsync(world.Owner, room, Day(3, 10), Day(3, 11), 2, anna)); // one that is over is refused whatever is asked
         var claude = await world.ClaudeForAsync("manager");
 
         var refused = await claude.PutAsync($"/api/reservations/{booking}", new StringContent(change, System.Text.Encoding.UTF8, "application/json"));

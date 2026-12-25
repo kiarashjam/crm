@@ -142,6 +142,7 @@ public class AssistantKnownTests
     [Theory]
     [InlineData("""{ }""", "invalid")]
     [InlineData("""{ "people": [] }""", "invalid")]
+    [InlineData("""{ "people": [null] }""", "invalid")]
     [InlineData("""{ "people": [{ "name": "Anna" }], "kinds": ["deal"] }""", "unknown_choice")]
     public async Task WhatItCannotAnswerIsRefused(string question, string errorType)
     {

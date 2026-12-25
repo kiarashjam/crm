@@ -473,8 +473,11 @@ public class AssistantDealsTests
         all.Should().Contain("The founder's secret").And.NotContain("Nobody may know");
 
         await team.App.ChangeAsync(db => db.Organizations.Single().SalesModuleOff = true);
-        var refused = await claude.PostAsync("/api/assistant/look/deals", Body(new { }));
-        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await refused.Content.ReadAsStringAsync()).Should().Contain("Module.Off");
+        foreach (var what in new[] { "deals", "leads" })
+        {
+            var refused = await claude.PostAsync($"/api/assistant/look/{what}", Body(new { }));
+            refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, what);
+            (await refused.Content.ReadAsStringAsync()).Should().Contain("Module.Off");
+        }
     }
 }

@@ -178,6 +178,7 @@ public sealed partial class AssistantClub
                 Named = _db.ClubPrivateEventGuests.Count(g => g.PrivateEventId == e.Id),
                 Arrived = _db.ClubPrivateEventGuests.Count(g => g.PrivateEventId == e.Id && g.CheckedInAtUtc != null),
             }).ToListAsync(ct);
+        // Not the room it was moved out of, whose hold is kept as cancelled.
         var spaces = (await _db.ClubReservations.Where(b => b.OrganizationId == organizationId && b.Status != ReservationStatuses.Cancelled && asked.Any(e => e.Id == b.PrivateEventId))
             .Select(b => new { b.PrivateEventId, b.ResourceName, Holds = _db.ClubResources.Where(s => s.Id == b.ResourceId).Select(s => s.Capacity).FirstOrDefault() }).Distinct().ToListAsync(ct))
             .ToLookup(b => b.PrivateEventId!.Value);

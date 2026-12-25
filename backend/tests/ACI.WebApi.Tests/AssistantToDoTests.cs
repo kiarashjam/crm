@@ -128,6 +128,34 @@ public class AssistantToDoTests
     [SqlServerFact]
     public Task TheTasksAreThoseOfTheTasksPage_OnSqlServer() => OnSqlServerAsync(TasksAsync);
 
+    [Fact]
+    public async Task ATaskIsLateOnceItsDayIsOver_NotOnceItsHourIs()
+    {
+        await using var team = await OpenAsync();
+        await team.App.ChangeAsync(db => db.TaskItems.AddRange(new[] { ("Yesterday's", Start(0).AddMinutes(-1)), ("Today's", Start(0)) }.Select(t => new TaskItem
+        {
+            Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Title = t.Item1, DueDateUtc = t.Item2, CreatedAtUtc = Now,
+        })));
+
+        await LeavesAsync(team.Rep, "tasks", new { late = true }, "title", "Yesterday's");
+        await LeavesAsync(team.Rep, "tasks", new { late = false }, "title", "Today's");
+    }
+
+    [Fact]
+    public async Task SomebodyOfAnotherWorkspaceIsNobodyHere()
+    {
+        await using var team = await OpenAsync();
+        var (_, stranger) = await SignInAsync(team.App, "stranger@example.com");
+        await CreateAsync(team.App, stranger, "Hill Club");
+
+        foreach (var (address, question) in new (string, object)[]
+        {
+            ("work", new { what = "tasks", who = stranger }), ("deals", new { owner = stranger }), ("leads", new { owner = stranger }), ("colleague", new { who = stranger, from = Day(0) }),
+            ("activity", new { who = stranger }), ("changes", new { who = stranger }),
+        })
+            (await RefusedAsync(team.Rep, address, question)).Should().StartWith("There is no colleague").And.NotContain("stranger", address);
+    }
+
     /// <summary>On both hosts: the steps, the most pressing first, the requests nobody answered, the contracts not signed on both sides, and who still gets a sequence's emails.</summary>
     private static async Task SalesAsync(ClubTeam team)
     {
