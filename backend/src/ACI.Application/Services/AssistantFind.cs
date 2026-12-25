@@ -93,7 +93,7 @@ public interface IAssistantRecords
 /// <summary>Who works in the workspace, and the words it uses.</summary>
 public interface IAssistantWorkspace
 {
-    /// <summary>The colleagues, by name: nothing about them but what it takes to hand them work.</summary>
+    /// <summary>The colleagues, by name: nothing about them but their role and what it takes to hand them work.</summary>
     Task<IReadOnlyList<LookPersonDto>> PeopleAsync(Guid organizationId, CancellationToken ct = default);
 
     /// <summary>The words this workspace uses for its statuses, stages, tiers and so on.</summary>
@@ -105,7 +105,9 @@ public interface IAssistantWorkspace
 
 /// <param name="Team">Their sales teams' names; null when they are in none.</param>
 /// <param name="MayGetWork">Whether they may work on what is given to them: a read-only colleague cannot.</param>
-public sealed record LookPersonDto(Guid Id, string Name, string? Team, bool MayGetWork);
+/// <param name="Role">As the Team page names it, where everybody sees it: "Front desk". "Owner" is nobody else's.</param>
+/// <param name="MayDo">What that role is for, in a sentence.</param>
+public sealed record LookPersonDto(Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo);
 
 /// <summary>What this workspace's records may hold, in its own words. The parts of a module that is off are null.</summary>
 public sealed record LookChoicesDto(

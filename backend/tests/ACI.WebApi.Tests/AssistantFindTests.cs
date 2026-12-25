@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using ACI.Application.Services;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.FindWorld;
@@ -682,16 +683,21 @@ public class AssistantFindTests
     // ── people and words ───────────────────────────────────────────────────
 
     [Fact]
-    public async Task ColleaguesAreANameATeamAndWhetherTheyCanBeGivenWork()
+    public async Task ColleaguesAreANameATeamTheirRoleInWords_AndWhetherTheyCanBeGivenWork()
     {
-        await using var world = await OpenAsync();
+        await using var world = await OpenAsync((w, db) =>
+            db.OrganizationMembers.Single(m => m.UserId == w.Ben.Id).PermissionPreset = MemberPermissions.FrontDeskPreset.Key);
 
         var people = await ReadAsync(await world.Vera.Client.GetAsync("/api/assistant/look/people"));
 
         people.GetRawText().Should().NotContain("@", "how to reach a colleague is not Claude's to say");
-        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork" }));
-        people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean()))
-            .Should().Equal(("Anna Meier", "Riviera", true), ("Ben Favre", null, true), ("Olivia Roth", null, true), ("Vera Lang", null, false));
+        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork", "role", "mayDo" }));
+        people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean(), p.GetProperty("role").GetString()))
+            .Should().Equal(("Anna Meier", "Riviera", true, "Sales rep, changed"), ("Ben Favre", null, false, "Front desk"), ("Olivia Roth", null, true, "Owner"), ("Vera Lang", null, false, "Read-only accountant"));
+        people.GetProperty("items").EnumerateArray().Take(2).Select(p => p.GetProperty("mayDo").GetString()).Should().Equal(
+            ["May create or edit records, delete records, export lists, take payments or charge accounts, manage club members, run the front desk.", "Checks members in, takes reservations, runs tabs and redeems gift cards. Reads the rest."],
+            "of permissions that were changed the name of the role says too little");
+        (await RecordAsync(world.Vera.Client, "colleague", world.Ben.Id)).GetProperty("facts").GetProperty("role").GetString().Should().Be("Front desk");
     }
 
     [Fact]

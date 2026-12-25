@@ -35,10 +35,17 @@ public sealed class AssistantWorkspace : IAssistantWorkspace
         var members = await _db.OrganizationMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId)
             .Select(m => new { Membership = m, m.User.Name }).ToListAsync(ct);
         return members.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Membership.UserId)
-            .Select(m => new LookPersonDto(
-                m.Membership.UserId, m.Name, LookText.Join(", ", teams[m.Membership.UserId].ToArray()),
-                MemberAccess.PermissionsOf(m.Membership).Contains(MemberPermissions.EditRecords)))
+            .Select(m => Person(m.Membership, m.Name, LookText.Join(", ", teams[m.Membership.UserId].ToArray())))
             .ToList();
+    }
+
+    private static LookPersonDto Person(OrganizationMember member, string name, string? team)
+    {
+        var (preset, may) = (MemberPermissions.PresetOf(member.Role, member.PermissionPreset), MemberAccess.PermissionsOf(member));
+        // What a role is for says nothing of somebody whose permissions the owner changed.
+        var (role, does) = !MemberPermissions.IsCustomised(member.Role, member.PermissionPreset, member.Permissions) ? (preset.Label, preset.Description)
+            : ($"{preset.Label}, changed", may.Count == 0 ? "Reads, and changes nothing." : $"May {string.Join(", ", MemberPermissions.All.Where(p => may.Contains(p.Key)).Select(p => MemberPermissions.Phrase(p.Key)))}.");
+        return new(member.UserId, name, team, may.Contains(MemberPermissions.EditRecords), role, does);
     }
 
     public async Task<LookChoicesDto> ChoicesAsync(Guid userId, Guid organizationId, CancellationToken ct = default)
