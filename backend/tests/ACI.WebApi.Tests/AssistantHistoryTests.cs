@@ -211,7 +211,7 @@ public class AssistantHistoryTests
         var rows = await EveryPageAsync(world.Olivia.Client, "changes", 3);
 
         rows.Should().HaveCount(page.RootElement.EnumerateArray().Where(e => kinds.Contains(e.GetProperty("entityType").GetString()))
-            .DistinctBy(e => (e.GetProperty("entityId").GetString(), e.GetProperty("actorName").GetString(), e.GetProperty("createdAtUtc").GetString()![..16])).Count());
+            .DistinctBy(e => (e.GetProperty("entityId").GetString(), e.GetProperty("actorName").GetString(), e.GetProperty("createdAtUtc").GetString()![..16])).Count() - 1, "the contact that came with the lead is told of with the lead");
     }
 
     /// <summary>On both hosts: what one person saved on one record in one minute is one line, whatever the app wrote down of it.</summary>
@@ -240,13 +240,17 @@ public class AssistantHistoryTests
         changes.GetProperty("items").EnumerateArray().Select(c => $"{c.GetProperty("who")}: {c.GetProperty("text")}").First().Should().Be("Ben: Updated details");
         var saved = changes.GetProperty("items").EnumerateArray().Single(c => c.GetProperty("fields").GetArrayLength() > 0);
         saved.GetProperty("text").GetString()!.Split("; ").Should().BeEquivalentTo("Status changed from New to Lost", "Updated pipeline progress");
-        saved.GetProperty("fields").EnumerateArray().Select(f => $"{f.GetProperty("field")} {f.GetProperty("to")}").Should().BeEquivalentTo("status Lost", "pipeline.meetingAttended true", "pipeline.dropoutReason other");
+        saved.GetProperty("fields").EnumerateArray().Select(f => $"{f.GetProperty("field")} {f.GetProperty("to")}").Should().BeEquivalentTo("status Lost", "Came to the meeting Yes", "Reason for dropping out Other Reason");
         (saved.GetProperty("when").GetDateTime(), saved.GetProperty("who").GetString()).Should().Be((at.AddSeconds(3), "Ben"));
 
         var pages = new List<string>();
         for (var page = 1; page <= 3; page++) pages.AddRange((await AskAsync(world.Vera.Client, "changes", new { asked.record, asked.from, asked.to, take = 1, page })).GetProperty("items").EnumerateArray().Select(c => c.GetRawText()));
         pages.Should().Equal(changes.GetProperty("items").EnumerateArray().Select(c => c.GetRawText()), "a page neither skips nor repeats one");
         Total(await AskAsync(world.Vera.Client, "changes", new { asked.record, asked.from, asked.to, words = new[] { "Lost", "verloren" } })).Should().Be(1);
+
+        var once = await AskAsync(world.Vera.Client, "changes", new { asked.record, asked.from, asked.to, perPerson = true });
+        (Total(once), once.GetProperty("entries").GetInt32(), once.GetProperty("items")[0].GetProperty("entries").GetInt32()).Should().Be((1, 3, 3));
+        Texts(once).Should().Equal("Updated details");
     }
 
     [Fact]
@@ -258,6 +262,40 @@ public class AssistantHistoryTests
 
     [SqlServerFact]
     public Task WhatWasSavedOnOneRecordInOneMinuteIsOneLine_OnSqlServer() => OnSqlServerAsync(SavedAsync);
+
+    /// <summary>On both hosts: the app makes a contact with every new lead, and they are told of as one person.</summary>
+    private static async Task NewLeadAsync(FindWorld world)
+    {
+        async Task<JsonElement> Asked(object question) => await AskAsync(world.Vera.Client, "changes", question);
+        static IEnumerable<string> Lines(JsonElement list) => list.GetProperty("items").EnumerateArray().Select(c => $"{c.GetProperty("kind")}: {c.GetProperty("text")}");
+        (await world.Ben.Client.PostAsync("/api/leads", Workspaces.Body(new { name = "Nora Novak", email = "nora@example.com", status = "New" }))).IsSuccessStatusCode.Should().BeTrue();
+        var contact = Guid.Empty;
+        await world.App.ChangeAsync(db => contact = db.Contacts.Single(c => c.Name == "Nora Novak").Id);
+
+        Lines(await Asked(new { who = world.Ben.Id })).Should().Contain("lead: Lead created").And.NotContain("contact: Contact created");
+        Lines(await Asked(new { words = "Novak" })).Should().Equal("lead: Lead created");
+        Lines(await Asked(new { record = new { kind = "contact", id = contact } })).Should().Equal(["contact: Contact created"], "whoever asks for the contact itself is told");
+
+        (await world.Ben.Client.PostAsync("/api/deals", Workspaces.Body(new { name = "Dinner Novak", value = "100", contactId = contact }))).IsSuccessStatusCode.Should().BeTrue();
+        (await world.Ben.Client.PutAsync($"/api/contacts/{contact}", Workspaces.Body(new { name = "Nora Novak", email = "nora@example.com", jobTitle = "Owner" }))).IsSuccessStatusCode.Should().BeTrue();
+
+        Lines(await Asked(new { words = "Novak" })).Should().Equal("contact: Updated job title", "deal: Deal created", "lead: Lead created");
+        var once = await Asked(new { words = "Novak", perPerson = true });
+        Lines(once).Should().Equal(["contact: Updated job title", "deal: Deal created"], "what moved on a deal is asked by itself");
+        (Total(once), once.GetProperty("entries").GetInt32()).Should().Be((2, 3));
+        once.GetProperty("items").EnumerateArray().Select(c => c.GetProperty("entries").GetInt32()).Should().Equal(2, 1);
+        Lines(await Asked(new { words = "Novak", perPerson = true, take = 1, page = 2 })).Should().Equal("deal: Deal created");
+    }
+
+    [Fact]
+    public async Task ANewLeadAndItsContactAreOnePerson()
+    {
+        await using var world = await OpenAsync();
+        await NewLeadAsync(world);
+    }
+
+    [SqlServerFact]
+    public Task ANewLeadAndItsContactAreOnePerson_OnSqlServer() => OnSqlServerAsync(NewLeadAsync);
 
     [Fact]
     public async Task AChangeSaysWhoAndWhatItWasBefore()
@@ -288,7 +326,7 @@ public class AssistantHistoryTests
             (await AskAsync(by ?? world.Anna.Client, "changes", question)).GetProperty("items").EnumerateArray().Select(c => $"{c.GetProperty("kind")} {c.GetProperty("title")}").Distinct();
 
         (await Asked(new { words = "dupont" })).Should().Equal("lead Zara Dupont");
-        (await Asked(new { words = "Kaethi Keller" })).Should().BeEquivalentTo(["lead Käthi Keller", "contact Käthi Keller", "deal Company membership", "task Send the offer"], "what is hers has not always her name");
+        (await Asked(new { words = "Kaethi Keller" })).Should().BeEquivalentTo(["lead Käthi Keller", "deal Company membership", "task Send the offer"], "what is hers has not always her name");
         (await Asked(new { words = "dupont vevey" })).Should().BeEmpty();
         (await Asked(new { words = "berth" })).Should().BeEmpty("she wrote it, and it does not name her");
         (await Asked(new { words = Private })).Should().BeEmpty();

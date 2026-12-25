@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ACI.Domain.Entities;
 
 namespace ACI.Application.Common;
 
@@ -67,6 +68,45 @@ public static class LeadTracker
         new("conduct_or_conflict", "Conduct or conflict of interest"),
         new("other", "Other"),
     ];
+
+    /// <summary>Its fields as the history on the page of a lead names them, in <c>src/app/i18n/locales/en/leadHistory.ts</c>.</summary>
+    public static readonly IReadOnlyDictionary<string, string> FieldNames = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["outreachStatus"] = "Outreach",
+        ["outreachDate"] = "Contact date",
+        ["contactOutcome"] = "Outcome of the contact",
+        ["meetingDate"] = "Meeting date",
+        ["meetingAttended"] = "Came to the meeting",
+        ["stillInterested"] = "Still interested",
+        ["contractStatus"] = "Contract",
+        ["contractSentDate"] = "Contract sent on",
+        ["contractSigned"] = "Signature",
+        ["signatureDate"] = "Signed on",
+        ["depositStatus"] = "Deposit",
+        ["depositPaid"] = "Deposit paid",
+        ["paymentDate"] = "Paid on",
+        ["dropoutReason"] = "Reason for dropping out",
+        ["dropoutReasonOther"] = "Reason for dropping out (details)",
+        ["dropoutReasonPhase"] = "Dropped out at step",
+        ["rejectionReason"] = "Reason for declining",
+        ["rejectionReasonOther"] = "Reason for declining (details)",
+    };
+
+    /// <summary>A step in the history ("pipeline.contractSigned": "pending") as people read it ("Signature": "Pending"). Any other change is as it was.</summary>
+    public static AuditChange InWords(AuditChange change)
+    {
+        const string step = "pipeline.";
+        if (!change.Field.StartsWith(step, StringComparison.Ordinal)) return change;
+        var field = change.Field[step.Length..];
+        var choices = field switch
+        {
+            "dropoutReason" => DropoutReasons,
+            "rejectionReason" => RejectionReasons,
+            _ => Steps.SelectMany(s => s.Questions).FirstOrDefault(q => q.Field == field)?.Choices,
+        };
+        string? Said(string? value) => value switch { "true" => "Yes", "false" => "No", _ => choices?.FirstOrDefault(c => c.Id == value)?.Name ?? value };
+        return new(FieldNames.GetValueOrDefault(field, field), Said(change.From), Said(change.To));
+    }
 
     /// <summary>
     /// What is recorded, one line for each step that has something: "Outreach: Contacted

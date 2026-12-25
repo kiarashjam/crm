@@ -210,6 +210,12 @@ public record LookChangesQuery
     [JsonConverter(typeof(WordingsConverter))]
     public IReadOnlyList<string>? Words { get; init; }
 
+    /// <summary>
+    /// Of each person only the newest entry, with how many there are: the total then counts people. Of the changes also each deal,
+    /// company and task once, for what moved there is asked by itself.
+    /// </summary>
+    public bool? PerPerson { get; init; }
+
     public int? Take { get; init; }
 
     public int? Page { get; init; }
@@ -223,17 +229,18 @@ public sealed record LookActivityQuery : LookChangesQuery
 
     /// <summary>"inbound" for what customers wrote and calls they made, "outbound" for ours. One that nobody gave a direction is in both, and says so.</summary>
     public string? Direction { get; init; }
-
-    /// <summary>Of each person only the newest entry, with how many there are: the total then counts people.</summary>
-    public bool? PerPerson { get; init; }
 }
 
 public sealed record LookRecordRef(string? Kind, Guid Id);
 
 /// <summary>What one person saved on one record in one minute: it is one change to them, however many lines the app keeps of it.</summary>
 /// <param name="Action">created, updated, deleted, status_changed, assigned, email_sent, merged, converted or unconverted: of several the first.</param>
-/// <param name="Fields">For a lead, what each field was before and after.</param>
-public sealed record LookChangeDto(DateTime When, string? Who, string Action, string Kind, Guid? Id, string? Title, string Text, IReadOnlyList<AuditChange> Fields);
+/// <param name="Fields">For a lead, what each field was before and after; the steps of its tracker in the words of its page.</param>
+public sealed record LookChangeDto(DateTime When, string? Who, string Action, string Kind, Guid? Id, string? Title, string Text, IReadOnlyList<AuditChange> Fields)
+{
+    /// <summary>In a list that has each of them once: how many changes this is the newest of.</summary>
+    public int? Entries { get; init; }
+}
 
 /// <summary>
 /// Whom of a list from somewhere else this workspace knows already. People are the same by e-mail or phone; a name
