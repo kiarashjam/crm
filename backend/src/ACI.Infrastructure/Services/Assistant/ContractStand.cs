@@ -43,10 +43,12 @@ internal sealed record ContractStand(string Status, DateTime? Since, DateTime? O
     public string In(TimeZoneInfo zone)
     {
         if (Since is not DateTime since) return $"the tracker says that {(WaitsForThem ? "our contract is with them and not signed" : "they signed")}";
-        var day = LookText.Day(since, zone);
+        var (day, days) = (LookText.Day(since, zone), LookText.DaysSince(since, zone));
+        // On the tracker anybody can put down a day that is still to come.
+        if (days < 0) return $"the tracker says that {(WaitsForThem ? "our contract goes to them" : "they sign")} on {day}";
         return Status switch
         {
-            ContractStatuses.Sent => $"has had our contract since {day} ({LookText.Count(LookText.DaysSince(since, zone), "day", "days")})"
+            ContractStatuses.Sent => $"has had our contract since {day} ({LookText.Count(days, "day", "days")})"
                 + $"{(Opened is DateTime opened ? $", opened it on {LookText.Day(opened, zone)}," : ByTracker ? ", by the tracker," : "")} and has not signed",
             ContractStatuses.SignedByClient => $"they signed on {day}, waits for our signature",
             ContractStatuses.Countersigned => ByTracker ? $"signed on {day}, by the tracker" : $"signed by both, by us on {day}",

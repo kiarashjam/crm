@@ -257,6 +257,9 @@ public class AssistantLeadsTests
         // The same on the list of what to do next, and when the lead is opened.
         var steps = (await LookAsync(team.Rep, "work", new { what = "next_steps", who = "team" })).GetProperty("items").EnumerateArray().Select(l => $"{l.GetProperty("name")}: {l.GetProperty("step")}");
         steps.Should().Equal("Comes today: hold meeting", "Signed it: countersign", "Both signed: ask deposit", "Has it: chase signature", "Has it by the tracker: chase signature", "Gets it: send contract", "Was voided: decide contract", "On a private deal: start outreach", "Only an e-mail: start outreach", "Not reached: try again", "Was met: record outcome");
+
+        await team.App.ChangeAsync(db => db.Leads.Single(l => l.Name == "Gets it").PipelineState = $$"""{"contractStatus":"yes","contractSentDate":"{{Day(3)}}","contractSigned":"pending"}""");
+        (await Said(team.Rep))["Gets it"].Should().Be(($"the tracker says that our contract goes to them on {Day(3)}", "Follow up on the signature. It is still pending.", nothing), "a day that is still to come is no contact");
     }
 
     [Fact]
