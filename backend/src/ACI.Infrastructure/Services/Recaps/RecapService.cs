@@ -47,16 +47,6 @@ public sealed class RecapService : IRecapEmails
     private const int RenewalDays = 30;
     private static readonly TimeSpan TakeOverAfter = TimeSpan.FromMinutes(15);
 
-    /// <summary>
-    /// Status names that mean the lead said no, beyond the agreed "Lost / Not Interested" and the
-    /// labels it replaced (LeadStatusVocabulary): what a workspace that named its own calls it.
-    /// </summary>
-    private static readonly HashSet<string> LostStatuses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "lost", "closed lost", "not interested", "no longer interested", "lost or not interested",
-        "unqualified", "disqualified", "rejected", "dead",
-    };
-
     private readonly AppDbContext _db;
     private readonly IOutbox _outbox;
     private readonly EmailSettings _email;
@@ -266,7 +256,7 @@ public sealed class RecapService : IRecapEmails
             .Where(e => e.OrganizationId == organizationId && e.ChangedAtUtc >= w.From && e.ChangedAtUtc < w.To)
             .Select(e => new { e.LeadId, e.ToStatus, e.ChangedAtUtc })
             .ToListAsync(ct);
-        var lostMoves = moves.Where(m => IsLost(m.ToStatus)).ToList();
+        var lostMoves = moves.Where(m => LeadStatusVocabulary.IsLost(m.ToStatus)).ToList();
         var lost = new RecapCount(
             lostMoves.Where(m => w.InPeriod(m.ChangedAtUtc)).Select(m => m.LeadId).Distinct().Count(),
             lostMoves.Where(m => w.InBefore(m.ChangedAtUtc)).Select(m => m.LeadId).Distinct().Count());
@@ -306,21 +296,13 @@ public sealed class RecapService : IRecapEmails
         var phases = new int[LeadPhases.Count];
         foreach (var lead in open)
         {
-            if (IsLost(lead.Status) || LeadStatusDerivation.DeriveStage(LeadStatusDerivation.ParsePipeline(lead.PipelineState)).Terminal) continue;
+            if (LeadStatusDerivation.IsLost(lead.Status, lead.PipelineState)) continue;
             phases[LeadPhases.Current(lead.PipelineState) - 1]++;
         }
 
         return new RecapSalesFigures(newLeads, top, otherSources, referred, referrers, lost,
             invitations, booked, held, cancelled, sent, signed, deposits, depositAmounts,
             converted, wonCount, wonValue, withoutValue, phases);
-    }
-
-    /// <summary>Whether a status says the lead said no: the agreed lost stage, a label it replaced, or a name like it.</summary>
-    private static bool IsLost(string? status)
-    {
-        var name = (status ?? "").Trim();
-        if (name.Length == 0) return false;
-        return LeadStatusVocabulary.StageIndex(name) == LeadStatusVocabulary.StageIndex(LeadStatusVocabulary.Lost) || LostStatuses.Contains(name);
     }
 
     /// <summary>A currency as the books read it: its code, or the workspace's when it has none.</summary>
