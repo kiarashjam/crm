@@ -49,7 +49,7 @@ public class AssistantKnownTests
         known.Should().Equal(
             "lead Zoé Martin by email", "lead Zoé Martin by phone", "lead Zoé Martin by name", "lead Hotel Aare by name", "member Marc Rey by phone",
             "member Marc Rey by email", "lead Zoé Martin by email, company Hôtel du Lac SA by name", "", "", "");
-        (await KnownAsync(world.Anna.Client, [Somebody("Anna Muster", "muster3@example.com")]))[0].Split(", ").Should().HaveCount(5).And.StartWith("lead Anna Muster by email");
+        (await KnownAsync(world.Anna.Client, [Somebody("Anna Muster", "muster3@example.com")]))[0].Split(", ").Should().HaveCount(7).And.StartWith("lead Anna Muster by email");
     }
 
     [Fact]
@@ -72,6 +72,55 @@ public class AssistantKnownTests
 
         (await KnownAsync(world.Anna.Client, [Somebody("hotel du lac"), Somebody("Hôtel du Lac AG"), Somebody("Müller Weinbau Sàrl"), Somebody("SA"), Somebody("Lac SA")], "company"))
             .Should().Equal("company Hôtel du Lac SA by name", "company Hôtel du Lac SA by name", "company Weinbau Müller S.à r.l. by name", "company SA by name", "");
+    }
+
+    [Fact]
+    public async Task ANameIsTheSameHoweverItIsSpelled()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Anaïs Müller", Email = "anais@example.com", Status = "New", CreatedAtUtc = Now });
+            db.Companies.Add(new Company { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Hôtel Riviera AG Zürich", CreatedAtUtc = Now });
+        });
+
+        (await KnownAsync(world.Anna.Client, [Somebody("Anais Mueller"), Somebody("MULLER Anaïs"), Somebody("Hotel Riviera AG Zuerich"), Somebody("Hotel Riviera Zurich")])).Should().Equal(
+            "lead Anaïs Müller by name", "lead Anaïs Müller by name", "company Hôtel Riviera AG Zürich by name", "company Hôtel Riviera AG Zürich by name");
+    }
+
+    [Fact]
+    public async Task ACompanyIsKnownWithoutItsFamilyAndItsTown_AndSaysWhetherItIsAClient()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            Guid Of(string name, string? town, string? industry = null)
+            {
+                var company = new Company { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = name, Location = town, Industry = industry, CreatedAtUtc = Now };
+                db.Companies.Add(company);
+                return company.Id;
+            }
+            void Deal(Guid company, decimal amount, bool? won, Guid owner, bool isPrivate = false) => db.Deals.Add(new Deal
+            {
+                Id = Guid.NewGuid(), UserId = owner, OrganizationId = w.Club, Name = "Wine for us", Value = "", Amount = amount, Currency = "CHF", CompanyId = company, IsWon = won, IsPrivate = isPrivate, CreatedAtUtc = Now,
+            });
+            var lion = Of("Weinhandlung Zum Löwen SA", "Bern", "Watches");
+            var sons = Of("Weinhandlung Zum Löwen & Söhne", "Vevey");
+            Of("Weinhandlung Zum Löwen SA Genève", "Genève");
+            Of("Weinhandlung Zur Krone AG", "Bern");
+            Of("Bern Genève", "Bern");
+            Deal(lion, 11100, null, w.Anna.Id);
+            Deal(sons, 500, true, w.Anna.Id);
+            Deal(sons, 400, true, w.Anna.Id);
+            Deal(sons, 77000, null, w.Ben.Id, isPrivate: true);
+        });
+        async Task<List<string>> CompaniesAsync(HttpClient client, string name) => (await AskAsync(client, "known", new { people = new[] { Somebody(name) }, kinds = new[] { "company" } })).GetProperty("known")[0]
+            .EnumerateArray().Select(k => $"{k.GetProperty("title")}: {k.GetProperty("detail")}").ToList();
+
+        (await CompaniesAsync(world.Anna.Client, "Weinhandlung zum Löwen & Söhne")).Should().Equal(
+            "Weinhandlung Zum Löwen & Söhne: Vevey, no open deal, 2 won (CHF 900)", "Weinhandlung Zum Löwen SA: Bern, Watches, 1 open deal (CHF 11,100), none won", "Weinhandlung Zum Löwen SA Genève: Genève, no open deal, none won");
+        (await CompaniesAsync(world.Ben.Client, "Weinhandlung zum Löwen")).Should().HaveCount(3).And.Contain(c => c.StartsWith("Weinhandlung Zum Löwen & Söhne: Vevey, 1 open deal ("));
+        (await CompaniesAsync(world.Anna.Client, "Bern")).Should().BeEmpty("a town alone is no name");
+        await world.SwitchOffAsync("sales");
+        (await CompaniesAsync(world.Anna.Client, "Weinhandlung Zur Krone")).Should().Equal("Weinhandlung Zur Krone AG: Bern");
     }
 
     [Fact]
