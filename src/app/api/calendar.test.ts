@@ -107,6 +107,7 @@ describe('the calendar in demo mode', () => {
       { id: 'l-mine', name: 'Jean Dupont', assignedToId: 'u-me', assignedToName: 'Me', pipelineState: JSON.stringify({ meetingDate: '2026-11-12', meetingAttended: false }) },
       { id: 'l-other', name: 'Their lead', assignedToId: 'u-other', pipelineState: JSON.stringify({ meetingDate: '2026-11-13' }) },
       { id: 'l-later', name: 'Later', assignedToId: 'u-me', pipelineState: JSON.stringify({ meetingDate: '2027-02-01' }) },
+      { id: 'l-again', name: 'Nora Keller', assignedToId: 'u-other', pipelineState: JSON.stringify({ contactOutcome: 'follow_up', meetingDate: '2026-11-20' }) },
       { id: 'l-none', name: 'No meeting', assignedToId: 'u-me' },
     ]);
   });
@@ -131,7 +132,9 @@ describe('the calendar in demo mode', () => {
     const team = await getCalendar(FROM, TO, 'team');
 
     expect(team.scope).toBe('team');
-    expect(team.entries.map((e) => e.id)).toEqual(['t-mine', 't-free', 't-other', 'a-mine', 'a-other', 'l-mine', 'l-other']);
+    expect(team.entries.map((e) => e.id)).toEqual(['t-mine', 't-free', 't-other', 'a-mine', 'a-other', 'l-mine', 'l-other', 'l-again']);
+    // The tracker's one day field: here it is the day to get in touch again, and no meeting.
+    expect(team.entries.slice(-1)[0]).toMatchObject({ kind: 'lead_follow_up', title: 'Follow up with Nora Keller', day: '2026-11-20' });
     // Untitled, a meeting is named by its type, as the server names it.
     expect(team.entries.find((e) => e.id === 'a-other')).toMatchObject({ title: 'Video', link: '/deals/d-1' });
   });

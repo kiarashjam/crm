@@ -39,6 +39,25 @@ public class LeadTrackerTests
     public void ItSaysWhyALeadWasLost_InTheListOfWhoeverEndedIt(string pipeline, string? reason) =>
         LeadTracker.LossReason(pipeline).Should().Be(reason);
 
+    [Theory]
+    [InlineData("""{"outreachStatus":"contacted","outreachDate":"2026-11-02"}""", "2026-11-02 reached")]
+    [InlineData("""{"outreachStatus":"attempted_no_answer","outreachDate":"2026-11-02"}""", "2026-11-02 tried, nobody answered")]
+    [InlineData("""{"outreachStatus":"contacted","outreachDate":"2026-11-02","meetingDate":"2026-11-12T15:30","meetingAttended":true}""", "2026-11-12 they came to the meeting")]
+    [InlineData("""{"outreachStatus":"contacted","outreachDate":"2026-11-02","meetingDate":"2026-11-12","meetingAttended":false}""", "2026-11-02 reached")]
+    [InlineData("""{"meetingDate":"2026-12-01","meetingAttended":true}""", null)]
+    [InlineData("""{"outreachStatus":"contacted"}""", null)]
+    [InlineData("not json", null)]
+    public void ItSaysWhenSomebodyWasLastInTouch_WhereItHasADay(string pipeline, string? last) =>
+        (LeadTracker.LastContact(pipeline, new DateOnly(2026, 11, 20)) is { } said ? $"{said.Day:yyyy-MM-dd} {said.How}" : null).Should().Be(last);
+
+    [Fact]
+    public void TheDayToGetInTouchAgainStandsWhereAMeetingWould()
+    {
+        LeadTracker.FollowUpDay("""{"contactOutcome":"follow_up","meetingDate":"2026-11-12"}""").Should().Be(new DateOnly(2026, 11, 12));
+        LeadTracker.FollowUpDay("""{"contactOutcome":"meeting_scheduled","meetingDate":"2026-11-12"}""").Should().BeNull();
+        LeadTracker.FollowUpDay("""{"contactOutcome":"follow_up"}""").Should().BeNull();
+    }
+
     [Fact]
     public void ItReadsTheDepositOfOldLeads_AndPassesOverWhatItDoesNotKnow() =>
         LeadTracker.Describe("""{"contractSigned":"yes","signatureDate":"2026-03-04","depositPaid":false,"contactOutcome":"asked_to_wait","meetingAttended":null}""")

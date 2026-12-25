@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   ListTodo,
   Loader2,
+  PhoneOutgoing,
   RotateCw,
   Users,
 } from 'lucide-react';
@@ -104,6 +105,7 @@ const CHIP: Record<CalendarEntry['kind'], string> = {
   task: 'bg-amber-100 text-amber-800',
   meeting: 'bg-violet-100 text-violet-700',
   lead_meeting: 'bg-sky-100 text-sky-700',
+  lead_follow_up: 'bg-teal-100 text-teal-700',
 };
 
 export default function Calendar() {
@@ -191,7 +193,8 @@ export default function Calendar() {
   const selectedEvents = useMemo(() => eventsByDay.get(selectedKey) ?? [], [eventsByDay, selectedKey]);
   const selectedReservations = useMemo(() => reservationsByDay.get(selectedKey) ?? [], [reservationsByDay, selectedKey]);
   const selectedEntries = useMemo(() => entriesByDay.get(selectedKey) ?? [], [entriesByDay, selectedKey]);
-  const selectedMeetings = selectedEntries.filter((e) => e.kind !== 'task');
+  const selectedMeetings = selectedEntries.filter((e) => e.kind === 'meeting' || e.kind === 'lead_meeting');
+  const selectedFollowUps = selectedEntries.filter((e) => e.kind === 'lead_follow_up');
   const selectedTasks = selectedEntries.filter((e) => e.kind === 'task');
 
   // Tasks and meetings are read for the six weeks on the grid, so a selected day left off
@@ -282,6 +285,7 @@ export default function Calendar() {
                   <li className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />Tasks</li>
                   <li className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-violet-400" aria-hidden="true" />Meetings</li>
                   <li className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-sky-400" aria-hidden="true" />Leads’ meetings</li>
+                  <li className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-teal-400" aria-hidden="true" />Follow-ups</li>
                   {clubOn && (
                     <>
                       <li className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-pink-400" aria-hidden="true" />Events</li>
@@ -408,6 +412,24 @@ export default function Calendar() {
                     </ul>
                   )}
                 </section>
+
+                {selectedFollowUps.length > 0 && (
+                  <section className="mb-5">
+                    <h3 className="text-sm font-semibold text-slate-700 inline-flex items-center gap-2 mb-2">
+                      <PhoneOutgoing className="w-4 h-4 text-teal-600" /> Follow-ups ({selectedFollowUps.length})
+                    </h3>
+                    <ul className="space-y-1.5">
+                      {selectedFollowUps.map((f, index) => (
+                        <StaggerItem as="li" key={f.id} index={index}>
+                          <Link to={f.link} className="block rounded-lg bg-teal-50 px-3 py-2 transition hover:bg-teal-100">
+                            <p className="text-sm font-medium text-slate-900 truncate">{f.title}</p>
+                            <p className="text-xs text-slate-500">To be contacted again{f.who && <> · {f.who}</>}</p>
+                          </Link>
+                        </StaggerItem>
+                      ))}
+                    </ul>
+                  </section>
+                )}
 
                 <section className="mb-5">
                   <h3 className="text-sm font-semibold text-slate-700 inline-flex items-center gap-2 mb-2">

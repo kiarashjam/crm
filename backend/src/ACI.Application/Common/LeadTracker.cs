@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -88,6 +89,29 @@ public static class LeadTracker
         }
         return lines;
     }
+
+    /// <summary>
+    /// The newest day on which the tracker says that somebody reached them, tried to, or met them, and which of these; null
+    /// when it names none up to <paramref name="today"/>. What has no day of its own, such as a contract, is not asked.
+    /// </summary>
+    public static (DateOnly Day, string How)? LastContact(string? json, DateOnly today)
+    {
+        var fields = Read(json);
+        (DateOnly Day, string How)? On(string field, string how) => DayIn(fields, field) is DateOnly day && day <= today ? (day, how) : null;
+        return new[]
+        {
+            fields.GetValueOrDefault("meetingAttended") == "true" && !IsFollowUp(fields) ? On("meetingDate", "they came to the meeting") : null,
+            fields.GetValueOrDefault("outreachStatus") switch { "contacted" => On("outreachDate", "reached"), "attempted_no_answer" => On("outreachDate", "tried, nobody answered"), _ => null },
+        }.MaxBy(c => c?.Day);
+    }
+
+    /// <summary>The day to get in touch again, which the tracker keeps in the field of the meeting.</summary>
+    public static DateOnly? FollowUpDay(string? json) => Read(json) is var fields && IsFollowUp(fields) ? DayIn(fields, "meetingDate") : null;
+
+    private static bool IsFollowUp(Dictionary<string, string> fields) => fields.GetValueOrDefault("contactOutcome") == "follow_up";
+
+    private static DateOnly? DayIn(Dictionary<string, string> fields, string field) =>
+        fields.GetValueOrDefault(field) is { Length: >= 10 } text && DateOnly.TryParseExact(text[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null;
 
     /// <summary>
     /// Why the lead was lost, as its page says it; null while it is not lost, or when nobody
