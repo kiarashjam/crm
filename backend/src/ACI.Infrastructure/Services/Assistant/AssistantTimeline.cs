@@ -57,13 +57,16 @@ internal static class AssistantTimeline
             }).ToListAsync(ct);
         // A meeting booked on the website is on the timeline under its own id, with the words typed there.
         var ids = rows.Select(a => a.Id).ToList();
-        var booked = await db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == organizationId && ids.Contains(m.Id)).Select(m => m.Id).ToListAsync(ct);
+        var booked = await db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == organizationId && ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Status, ct);
         return rows.Select(a =>
         {
-            var fromOutside = IsReply(a.Type, a.Direction) || booked.Contains(a.Id);
+            var status = booked.GetValueOrDefault(a.Id);
+            var fromOutside = IsReply(a.Type, a.Direction) || status != null;
             var kind = LookKinds.OfActivity(a.Type);
             // The app ends its own updates with a line of codes for itself (LeadStatusDerivation).
             var body = kind == null ? a.Body?.Split("\n[auto-status ")[0] : a.Body;
+            // A request answered before its text was put right still says that it waits.
+            if (status is not (null or MeetingBookingStatuses.Requested)) body = MeetingBookingService.Answered(body);
             var on = new List<LookNameDto>();
             if (sales && a.LeadId is Guid lead && lead != page) on.Add(new(LookKinds.Lead, lead, a.Lead));
             if (a.ContactId is Guid contact && contact != page) on.Add(new(LookKinds.Contact, contact, a.Contact));
