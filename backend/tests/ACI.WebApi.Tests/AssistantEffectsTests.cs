@@ -199,6 +199,10 @@ public class AssistantEffectsTests
             Rule("Wine offers", "reservation.created", null, Email("Wines of the month", "marketing")),
             Rule("Members", "reservation.created", If("forMember", "is_true"), Until("start", -1), ToDo("Lay the table")));
         var member = await IdAsync(team.Owner.PostAsync("/api/members", Body(new { firstName = "Clara", lastName = "Keller", email = "clara@example.com", tier = "Gold", status = "Active" })));
+        // Hans pays for his household.
+        var hans = await IdAsync(team.Owner.PostAsync("/api/members", Body(new { firstName = "Hans", lastName = "Keller", email = "hans@example.com", tier = "Gold", status = "Active" })));
+        var household = await IdAsync(team.Owner.PostAsync("/api/households", Body(new { name = "Keller", primaryMemberId = hans })));
+        (await team.Owner.PostAsync($"/api/households/{household}/members", Body(new { memberId = member, role = "Spouse", rollUpBilling = true }))).EnsureSuccessStatusCode();
         var terrace = await IdAsync(team.Owner.PostAsync("/api/resources", Body(new { name = "Terrace", kind = "Dining", capacity = 8, depositAmount = 50 })));
         var library = await IdAsync(team.Owner.PostAsync("/api/resources", Body(new { name = "Library", kind = "Meeting", capacity = 4 })));
         var start = DateTime.UtcNow.Date.AddDays(9).AddHours(18);
@@ -208,8 +212,8 @@ public class AssistantEffectsTests
         // Clara has agreed to no marketing, so the wine offers are not named, and not sent.
         var dinner = await ComesTrueAsync(team, team.Owner, "booking", null, Table(terrace, member));
         Rules(dinner).Should().Equal("Confirm: email Your table, Clara > Clara Keller", "Members: task Lay the table > Olga Owner");
-        Also(dinner).Should().Equal("charge Clara Keller 50 CHF");
-        (await team.App.Services.Read(db => db.ClubCharges.Single(c => c.MemberId == member && c.OrganizationId == team.Org).Amount)).Should().Be(50);
+        Also(dinner).Should().Equal("charge Hans Keller 50 CHF");
+        (await team.App.Services.Read(db => db.ClubCharges.Where(c => c.OrganizationId == team.Org).Select(c => new { c.MemberId, c.Amount }).Single())).Should().Be(new { MemberId = hans, Amount = 50m });
 
         Rules(await ComesTrueAsync(team, team.Owner, "booking", null, Table(library, null, "A guest"))).Should().BeEmpty("a guest gets no email, and is no member");
 
@@ -286,15 +290,15 @@ public class AssistantEffectsTests
     private async Task TaskDayAsync(ClubTeam team)
     {
         await RulesAsync(team, Rule("Too late", "task.overdue", If("priority", "is", "high"), Tell(team.OwnerId)));
-        var (offer, letter, done, secret) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (offer, letter, chairs, done, secret, deal) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await team.App.ChangeAsync(db =>
         {
-            var deal = new Deal { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, Name = "Another secret", Value = "", IsPrivate = true, CreatedAtUtc = DateTime.UtcNow };
-            db.Deals.Add(deal);
+            db.Deals.Add(new Deal { Id = deal, OrganizationId = team.Org, UserId = team.OwnerId, Name = "Another secret", Value = "", IsPrivate = true, CreatedAtUtc = DateTime.UtcNow });
             Add(offer, "Send the offer");
             Add(letter, "Write the letter");
+            Add(chairs, "Order the chairs", t => t.Priority = ACI.Domain.Enums.TaskPriority.Low);
             Add(done, "Done already", t => { t.Status = ACI.Domain.Enums.TaskStatus.Completed; t.Completed = true; });
-            Add(secret, "About the secret", t => { t.DealId = deal.Id; t.AssigneeId = team.OwnerId; });
+            Add(secret, "About the secret", t => { t.DealId = deal; t.AssigneeId = team.OwnerId; });
 
             void Add(Guid id, string title, Action<TaskItem>? more = null)
             {
@@ -317,8 +321,23 @@ public class AssistantEffectsTests
         Rules(soon).Should().Equal("Too late: tell > Olga Owner");
         Steps(soon.GetProperty("rules")[0]).Single().GetProperty("at").GetString().Should().Be("2099-05-06T08:00:00Z");
 
+        // Judged by what the task would be, not by what it is.
+        Rules(await EffectsAsync(team.Rep, "task_day", chairs, new { dueDateUtc = DateTime.UtcNow.AddHours(-1) })).Should().BeEmpty("nobody minds about it");
+        var urgent = await ComesTrueAsync(team, team.Rep, "task_day", chairs, new { dueDateUtc = DateTime.UtcNow.AddHours(-1), priority = "high", assigneeId = team.OwnerId, clearReminderDate = true });
+        Rules(urgent).Should().Equal("Too late: tell > Olga Owner");
+        Tells(urgent).Should().Equal("Olga Owner");
+        Also(urgent).Should().BeEmpty();
+        (await BellsAsync(team, team.OwnerId)).Should().Contain(b => b.Contains("Order the chairs"));
+
+        var made = await ComesTrueAsync(team, team.Owner, "task_day", null, new { title = "Order the cake", priority = "high", dueDateUtc = DateTime.UtcNow.AddHours(-1), assigneeId = team.RepId });
+        Rules(made).Should().Equal("Too late: tell > Olga Owner");
+        Tells(made).Should().Equal("René Rep");
+        (await BellsAsync(team, team.RepId)).Should().Contain(b => b.Contains("Order the cake"));
+
         Rules(await ComesTrueAsync(team, team.Rep, "task_day", done, new { dueDateUtc = DateTime.UtcNow.AddHours(-1) })).Should().BeEmpty("it is done");
         await RefusedAlikeAsync(team.Rep, "task_day", secret, new { dueDateUtc = DateTime.UtcNow.AddDays(1) }, HttpStatusCode.NotFound);
+        await RefusedAlikeAsync(team.Owner, "task_day", secret, new { dueDateUtc = DateTime.UtcNow.AddDays(1), assigneeId = team.RepId });
+        await RefusedAlikeAsync(team.Owner, "task_day", null, new { title = "Read the secret", dealId = deal, assigneeId = team.RepId });
     }
 
     // ── sending hours, and what cannot be asked ──────────────────────────────
@@ -387,7 +406,7 @@ public class AssistantEffectsTests
         "booking" => who.PostAsync("/api/reservations", Body(values)),
         "event_signup" => who.PostAsync($"/api/events/{id}/attendees", Body(values)),
         "meeting_answer" => who.PostAsync($"/api/leads/meetings/{id}/{JsonSerializer.SerializeToElement(values).GetProperty("answer").GetString()}", null),
-        _ => who.PutAsync($"/api/tasks/{id}", Body(values)),
+        _ => id == null ? who.PostAsync("/api/tasks", Body(values)) : who.PutAsync($"/api/tasks/{id}", Body(values)),
     };
 
     /// <summary>Asks, makes the change, lets the rules finish, and finds each of them to have done what was said; asking has changed nothing.</summary>

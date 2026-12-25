@@ -167,7 +167,7 @@ public sealed class TaskRepository : ITaskRepository
             .ToListAsync(ct);
 
     public async Task<TaskItem?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
-        await FilterByUserAndOrg(_db.TaskItems, userId, organizationId)
+        await FilterByUserAndOrg(_db.TaskItems.AsNoTracking(), userId, organizationId)
             .FirstOrDefaultAsync(t => t.Id == id, ct);
 
     public async Task<TaskItem?> GetByIdWithRelationsAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>

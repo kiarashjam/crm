@@ -290,8 +290,8 @@ public sealed class ClubReservationService : IClubReservations
             Events = organizationId is Guid org && _user.UserId is Guid actor
                 ? [(AutomationCatalog.ReservationCreated, Created(org, actor, booking.Id, booking.MemberId, booking.MemberName, booking.MemberEmail, booking.ResourceName))]
                 : [],
-            Also = booking.DepositAmount > 0 && !booking.DepositWaived && asked.Deposit == "charge"
-                ? [new("charge", booking.MemberName, booking.DepositAmount, booking.Currency)]
+            Also = booking is { DepositAmount: > 0, DepositWaived: false, MemberId: { } member } && asked.Deposit == "charge"
+                ? [await _ledger.ForeseeChargeAsync(organizationId, member, booking.DepositAmount, ct)]
                 : [],
         };
     }

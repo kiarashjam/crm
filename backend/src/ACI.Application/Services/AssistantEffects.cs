@@ -48,7 +48,7 @@ public sealed class AssistantEffects : IAssistantEffects
         ["booking"] = (WorkspaceModules.Club, [MemberPermissions.FrontDesk], false),
         ["event_signup"] = (WorkspaceModules.Club, [MemberPermissions.ClubMembers, MemberPermissions.FrontDesk], true),
         ["meeting_answer"] = (WorkspaceModules.Sales, [MemberPermissions.EditRecords], true),
-        ["task_day"] = (null, [MemberPermissions.EditRecords], true),
+        ["task_day"] = (null, [MemberPermissions.EditRecords], null),
     };
 
     private readonly ILeadService _leads;
@@ -56,14 +56,14 @@ public sealed class AssistantEffects : IAssistantEffects
     private readonly IMeetingBookingService _meetings;
     private readonly IClubReservations _bookings;
     private readonly IClubEvents _events;
-    private readonly ITaskRepository _tasks;
+    private readonly ITaskService _tasks;
     private readonly IAutomationEngine _rules;
     private readonly IWorkspaceModules _modules;
     private readonly IPermissionService _permissions;
     private readonly IOrganizationRepository _organizations;
 
     public AssistantEffects(
-        ILeadService leads, IDealService deals, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, ITaskRepository tasks,
+        ILeadService leads, IDealService deals, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, ITaskService tasks,
         IAutomationEngine rules, IWorkspaceModules modules, IPermissionService permissions, IOrganizationRepository organizations)
     {
         _leads = leads;
@@ -103,7 +103,8 @@ public sealed class AssistantEffects : IAssistantEffects
                 "booking" => await _bookings.ForeseeCreateAsync(organizationId, Read<ReservationWriteRequest>(query, json), rights.Contains(MemberPermissions.ManageMoney), ct),
                 "event_signup" => await _events.ForeseeRegistrationAsync(organizationId, id, Read<RegisterForEventRequest>(query, json), ct),
                 "meeting_answer" => await MeetingAsync(id, userId, organizationId, Read<MeetingAnswer>(query, json).Answer, ct),
-                _ => await TaskDayAsync(id, userId, organizationId, Read<UpdateTaskRequest>(query, json).DueDateUtc, members, ct),
+                _ when query.Id == null => WhenOverdue(await _tasks.ForeseeCreateAsync(userId, organizationId, Read<CreateTaskRequest>(query, json), ct), members),
+                _ => WhenOverdue(await _tasks.ForeseeUpdateAsync(id, userId, organizationId, Read<UpdateTaskRequest>(query, json), ct), members),
             };
         }
         catch (JsonException)
@@ -132,7 +133,7 @@ public sealed class AssistantEffects : IAssistantEffects
         "lead_step" => Read<UpdateLeadRequest>(query, json).NotForClaude(),
         "new_lead" => Read<CreateLeadRequest>(query, json).NotForClaude(),
         "deal" when query.Id != null => Read<UpdateDealRequest>(query, json).NotForClaude(),
-        "task_day" => Read<UpdateTaskRequest>(query, json).NotForClaude(),
+        "task_day" when query.Id != null => Read<UpdateTaskRequest>(query, json).NotForClaude(),
         _ => null,
     };
 
@@ -155,30 +156,14 @@ public sealed class AssistantEffects : IAssistantEffects
     };
 
     /// <summary>A task still open when its time has passed is told to the rules as overdue (TaskReminderBackgroundService).</summary>
-    private async Task<Result<Foreseen>> TaskDayAsync(Guid id, Guid userId, Guid organizationId, DateTime? due, IReadOnlyList<OrganizationMember> members, CancellationToken ct)
+    private static Result<Foreseen> WhenOverdue(Result<Foreseen> change, IReadOnlyList<OrganizationMember> members) => change.Map(foreseen =>
     {
-        if (await _tasks.GetByIdAsync(id, userId, organizationId, ct) is not { } task) return DomainErrors.Task.NotFound;
-        if (due is not DateTime day) return DomainErrors.AssistantDoor.Unanswerable("Give the new day as \"dueDateUtc\".");
-        var moved = new TaskItem
+        var task = (TaskItem)foreseen.Record;
+        if (TaskReminderPolicy.IsClosed(task) || task.DueDateUtc is not DateTime due) return foreseen;
+        return foreseen with
         {
-            Id = task.Id,
-            OrganizationId = task.OrganizationId,
-            UserId = task.UserId,
-            Title = task.Title,
-            Priority = task.Priority,
-            DueDateUtc = day,
-            LeadId = task.LeadId,
-            DealId = task.DealId,
-            AssigneeId = task.AssigneeId,
+            Events = [(AutomationCatalog.TaskOverdue, TaskReminderPolicy.Overdue(task, TaskReminderPolicy.RecipientId(task, m => members.Any(x => x.UserId == m))))],
+            AtUtc = due > DateTime.UtcNow ? due : null,
         };
-        var chased = !TaskReminderPolicy.IsClosed(task);
-        return new Foreseen(moved, null, null)
-        {
-            Events = chased ? [(AutomationCatalog.TaskOverdue, TaskReminderPolicy.Overdue(moved, TaskReminderPolicy.RecipientId(moved, m => members.Any(x => x.UserId == m))))] : [],
-            AtUtc = day > DateTime.UtcNow ? day : null,
-            Also = chased && task.ReminderDateUtc is DateTime reminder && reminder > DateTime.UtcNow
-                ? [new("reminder_stays", At: reminder)]
-                : [],
-        };
-    }
+    });
 }

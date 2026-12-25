@@ -101,8 +101,8 @@ public sealed partial class ClubEventService
             Events = organizationId is Guid org && _user.UserId is Guid actor ? [(AutomationCatalog.EventRegistered, Registered(org, actor, place, ev))] : [],
             Also = place.Status == RegistrationStatuses.Waitlisted ? [new("waiting_list", place.Name)]
                 : place.TicketPrice <= 0 ? []
-                : PayerOf(place) == null ? [new("collect", null, place.TicketPrice, place.Currency)]
-                : [new("charge", place.HostName ?? place.Name, place.TicketPrice, place.Currency)],
+                : PayerOf(place) is { } member ? [await _ledger.ForeseeChargeAsync(organizationId, member, place.TicketPrice, ct)]
+                : [new("collect", null, place.TicketPrice, place.Currency)],
         };
     }
 
