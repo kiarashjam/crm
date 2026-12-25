@@ -43,14 +43,15 @@ internal static class DoNotContactRules
             .Select(l => (l.Id, PersonId: l.ConvertedToContactId, Address: Normalize(LeadKindRules.EmailOf(l.Kind, l.Email, l.ContactPersonEmail)))).ToList();
         var personIds = leads.Select(l => l.PersonId).OfType<Guid>().ToList();
         var addresses = leads.Select(l => l.Address).Where(a => a.Length > 0).Distinct().ToList();
-        var stopped = await db.Contacts.AsNoTracking()
-            .Where(c => c.OrganizationId == organizationId && c.DoNotContact
-                && (personIds.Contains(c.Id)
-                    || (c.ConvertedFromLeadId != null && leadIds.Contains(c.ConvertedFromLeadId.Value))
-                    || addresses.Contains(c.Email.Trim().ToLower())))
-            .Select(c => new { c.Id, c.ConvertedFromLeadId, c.Email })
-            .ToListAsync(ct);
-        return leads.Where(l => stopped.Any(c => c.Id == l.PersonId || c.ConvertedFromLeadId == l.Id || (l.Address.Length > 0 && Normalize(c.Email) == l.Address)))
+        var stops = db.Contacts.AsNoTracking().Where(c => c.OrganizationId == organizationId && c.DoNotContact);
+        // Of many leads every one of them is read: SQL Server would go through the three lists again for each.
+        if (leadIds.Count <= 100)
+            stops = stops.Where(c => personIds.Contains(c.Id)
+                || (c.ConvertedFromLeadId != null && leadIds.Contains(c.ConvertedFromLeadId.Value))
+                || addresses.Contains(c.Email.Trim().ToLower()));
+        var stopped = await stops.Select(c => new { c.Id, c.ConvertedFromLeadId, c.Email }).ToListAsync(ct);
+        var (people, from, stoppedAddresses) = (stopped.Select(c => c.Id).ToHashSet(), stopped.Select(c => c.ConvertedFromLeadId).OfType<Guid>().ToHashSet(), stopped.Select(c => Normalize(c.Email)).ToHashSet());
+        return leads.Where(l => (l.PersonId is Guid person && people.Contains(person)) || from.Contains(l.Id) || (l.Address.Length > 0 && stoppedAddresses.Contains(l.Address)))
             .Select(l => l.Id).ToHashSet();
     }
 
