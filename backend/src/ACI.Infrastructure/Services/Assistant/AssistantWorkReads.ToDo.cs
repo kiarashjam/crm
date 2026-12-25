@@ -280,7 +280,10 @@ public sealed partial class AssistantWorkReads
         contracts = asked.Words.Any || scope.Record != null
             ? contracts.Where(c => c.Status != ContractStatuses.Draft)
             : contracts.Where(c => listed.Contains(c.Status));
-        if (scope.Whose is Guid person) contracts = contracts.Where(c => (c.SentByUserId ?? c.CreatedByUserId) == person);
+        // Those they sent, and those of the people they look after, whoever sent them.
+        if (scope.Whose is Guid person)
+            contracts = contracts.Where(c => (c.SentByUserId ?? c.CreatedByUserId) == person || _db.Leads.Any(l => l.Id == c.LeadId && l.AssignedToUserId == person)
+                || deals.Any(d => d.AssigneeId == person && (d.Id == c.DealId || _db.Leads.Any(l => l.Id == c.LeadId && l.ConvertedToDealId == d.Id))));
         if (scope.From is DateTime start) contracts = contracts.Where(c => c.SentAtUtc >= start);
         if (scope.Before is DateTime end) contracts = contracts.Where(c => c.SentAtUtc < end);
         if (scope.Record is { Id: var id } record)
@@ -302,6 +305,7 @@ public sealed partial class AssistantWorkReads
         var found = rows.Where(c => listed.Contains(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).ToList();
         var note = asked.Words.Left(found.Count);
         var others = rows.Where(c => !listed.Contains(c.Status) && asked.Words.AreIn(c.Title, c.CounterpartyName)).OrderByDescending(c => c.Since).ToList();
+        var byTracker = listed.Contains(ContractStatuses.Sent) ? await ByTheTrackerAsync(asked, here, scope, ct) : [];
         // First those that wait for us. Of the declined ones the last is asked for.
         var inOrder = found.OrderBy(c => c.Status == ContractStatuses.Sent).ThenByDescending(c => c.Status == ContractStatuses.Declined ? c.Since : default).ThenBy(c => c.Since).ThenBy(c => c.Id);
         var page = PageOf(asked, inOrder);
@@ -321,8 +325,22 @@ public sealed partial class AssistantWorkReads
         {
             Note = note,
             NotListed = LookText.Join("; ", [.. others.Take(5).Select(c => $"{c.CounterpartyName}: {LookText.Words(c.Status)!.ToLowerInvariant()} on {here.DayOf(c.Since):yyyy-MM-dd}{(c.HasReason ? ", a reason is written on the contract in CadenceE" : "")}"),
-                others.Count > 5 ? $"{others.Count - 5} more" : null]),
+                others.Count > 5 ? $"{others.Count - 5} more" : null,
+                .. byTracker.Take(NamedByTracker).Select(l => $"{l.Name}: {l.Contract!.In(here.Zone)}"), byTracker.Count > NamedByTracker ? $"{byTracker.Count - NamedByTracker} more by the tracker" : null]),
         };
+    }
+
+    private const int NamedByTracker = 10;
+
+    /// <summary>The open leads who have our contract by their tracker alone. The app has no contract of theirs, so a list of contracts would keep quiet about them.</summary>
+    private async Task<List<LeadFacts>> ByTheTrackerAsync(Asked asked, Place here, Scope scope, CancellationToken ct)
+    {
+        if (scope.Record is { Kind: not RecordTypes.Lead }) return [];
+        var leads = LeadsOf(scope).Where(l => !l.IsConverted && l.PipelineState != null && l.PipelineState.Contains("contractStatus"));
+        if (scope.Record is { Id: var id }) leads = leads.Where(l => l.Id == id);
+        return (await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct))
+            .Where(l => l.State == "open" && l.Contract is { ByTracker: true, WaitsForThem: true } said && (scope.From == null || said.Since >= scope.From) && (scope.Before == null || said.Since < scope.Before) && asked.Words.AreIn(l.Name, l.Company, l.ContactPerson))
+            .OrderBy(l => l.Contract!.Since ?? DateTime.MaxValue).ThenBy(l => l.Id).ToList();
     }
 
     // ── Whom a sequence of prepared emails still writes to ───────────────────

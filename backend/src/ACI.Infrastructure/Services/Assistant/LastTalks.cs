@@ -208,7 +208,8 @@ internal static class LastTalks
             "note" => new(null, Note: (at, (who, title))),
             _ when !ActivityFacts.IsOurResponse(type, direction, outcome) => new(null, They: (at, type == "call" ? "called" : "wrote")),
             _ when CameToNothing.Contains(outcome) => LastTalk.None,
-            _ => new(at, LookText.Join(", ", writes ? "e-mail" : type, missed, who)) { Spoke = writes || missed != null ? null : at, Reached = missed == null ? at : null, Tried = !writes && missed != null },
+            // Of an e-mail that nobody said it of, only who wrote it down is known: it may be theirs. The search says so in the same words.
+            _ => new(at, LookText.Join(", ", writes ? "e-mail" : type, missed, writes && direction == null ? $"entered by {who}, direction not known" : who)) { Spoke = writes || missed != null ? null : at, Reached = missed == null ? at : null, Tried = !writes && missed != null },
         };
     }
 }

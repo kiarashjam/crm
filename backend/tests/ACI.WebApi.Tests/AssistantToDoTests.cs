@@ -444,6 +444,9 @@ public class AssistantToDoTests
             $"Kathrin Aebischer: declined on {Day(-10)}, a reason is written on the contract in CadenceE", $"Noah Aebischer: voided on {Day(-10)}", $"Lina Aebischer: countersigned on {Day(-45)}");
         named.ToString().Should().NotContain("stays-in-the-app").And.NotContain("Not sent");
         (await LeavesAsync(team.Rep, "contracts_out", new { }, "person", "Shirin Aebischer")).GetProperty("notListed").ValueKind.Should().Be(JsonValueKind.Null, "who asks what is out does not ask what is over");
+        // Hers was sent by Olga, and René looks after her: it is the business of both.
+        foreach (var who in new[] { team.Rep, team.Owner }) await LeavesAsync(who, "contracts_out", new { who = "me" }, "person", "Shirin Aebischer");
+        await LeavesAsync(team.Reader, "contracts_out", new { who = "me" }, "person");
 
         // Who said no is a question of its own, and nobody waits for them any more.
         var no = await LeavesAsync(team.Rep, "contracts_out", new { status = "declined" }, "person", "Kathrin Aebischer");
@@ -452,6 +455,24 @@ public class AssistantToDoTests
         foreach (var waits in new[] { "waitsFor", "since", "waitingDays" }) kathrin.GetProperty(waits).ValueKind.Should().Be(JsonValueKind.Null);
         no.ToString().Should().NotContain("stays-in-the-app");
         (await LeavesAsync(team.Rep, "contracts_out", new { status = "declined", words = "aebischer" }, "person", "Kathrin Aebischer")).GetProperty("notListed").GetString().Should().Contain($"Shirin Aebischer: sent on {Day(-20)}");
+
+        // Of these the app has no contract: only their tracker says that ours is with them. It says so of Shirin too, who is in the list, and one of the others has signed.
+        await team.App.ChangeAsync(db =>
+        {
+            db.Leads.Single().PipelineState = Tracker(-20);
+            Lead("Tina Tracker", team.RepId, Tracker(-8));
+            Lead("Theo Tracker", team.OwnerId, Tracker(-9));
+            Lead("Signed Tracker", team.RepId, "{\"contractStatus\":\"yes\",\"contractSigned\":\"yes\"}");
+            string Tracker(int sent) => $"{{\"contractStatus\":\"yes\",\"contractSentDate\":\"{Day(sent)}\"}}";
+            void Lead(string name, Guid whose, string tracker) => db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = "Awaiting Signature", AssignedToUserId = whose, PipelineState = tracker, CreatedAtUtc = Now });
+        });
+        async Task<string?> AlsoAsync(object question, params string[] people) => (await LeavesAsync(team.Rep, "contracts_out", question, "person", people)).GetProperty("notListed").GetString();
+        string Has(string name, int days) => $"{name}: has had our contract since {Day(-days)} ({days} days), by the tracker, and has not signed";
+        (await AlsoAsync(new { }, "Shirin Aebischer")).Should().Be($"{Has("Theo Tracker", 9)}; {Has("Tina Tracker", 8)}");
+        (await AlsoAsync(new { who = "me" }, "Shirin Aebischer")).Should().Be(Has("Tina Tracker", 8));
+        (await AlsoAsync(new { words = "theo" })).Should().Be(Has("Theo Tracker", 9));
+        (await AlsoAsync(new { from = Day(-8) })).Should().Be(Has("Tina Tracker", 8));
+        (await AlsoAsync(new { status = "declined" }, "Kathrin Aebischer")).Should().BeNull();
     }
 
     [Fact]

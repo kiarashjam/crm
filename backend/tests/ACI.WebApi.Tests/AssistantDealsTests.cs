@@ -280,7 +280,7 @@ public class AssistantDealsTests
         deals["Birthday"].GetProperty("lastContact").GetString().Should().Be($"{Day(-9)}, call, Olga Owner; last note on {Day(-1)}, Olga Owner, which may tell of a call or a visit", "with the contact; the e-mail is on somebody else's private deal");
         deals["Summer party"].GetProperty("lastContact").GetString().Should().Be($"{Day(-6)}, meeting, Olga Owner", "with the lead it came from");
         deals["Alpine wedding"].GetProperty("lastContact").GetString().Should().Be("no call, meeting or e-mail written down");
-        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be($"{Day(-3)}, e-mail, Olga Owner; last note on {Day(-1)}, Olga Owner, which may tell of a call or a visit");
+        (await LookAsync(team.Owner, "deals", new { words = "birthday" })).GetProperty("items")[0].GetProperty("lastContact").GetString().Should().Be($"{Day(-3)}, e-mail, entered by Olga Owner, direction not known; last note on {Day(-1)}, Olga Owner, which may tell of a call or a visit");
     }
 
     [Fact]
