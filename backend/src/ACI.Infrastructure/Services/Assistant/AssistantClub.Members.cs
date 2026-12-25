@@ -18,15 +18,16 @@ public sealed partial class AssistantClub
         if (LookInput.Choice("level", question.State, [RiskLevels.AtRisk, RiskLevels.Watch], out var level) is { } unknown) return unknown;
         var page = Page(question, await _retention.AtRiskAsync(organizationId, level, ct));
         var ids = page.Items.Select(m => m.MemberId).ToList();
-        var seen = await Members(organizationId).Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => new { m.LastVisit, m.RenewsAtUtc }, ct);
+        var seen = await Members(organizationId).Where(m => ids.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
+        var came = await CameToo.SinceAsync(_db, organizationId, seen.ToDictionary(m => m.Key, m => m.Value.LastVisit), zone, ct);
         return new LookPage<ClubAtRiskLook>(page.Total, page.Page, page.Items.Where(m => seen.ContainsKey(m.MemberId)).Select(m => new ClubAtRiskLook(
-            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, RegionalSettings.TodayIn(zone, seen[m.MemberId].RenewsAtUtc))).ToList());
+            m.MemberId, m.Name, LookInput.Plain(m.Level), m.Tier, seen[m.MemberId].LastVisit, came.GetValueOrDefault(m.MemberId), RegionalSettings.TodayIn(zone, seen[m.MemberId].RenewsAtUtc))).ToList());
     }
 
     /// <summary>
     /// Active members who made no visit since a day, a month ago when nobody says, those whose membership ends soonest first.
     /// Left out is who joined or starts later. A visit is a check-in at one of the club's venues, as in the filter "not visited"
-    /// of an audience; an event is said apart, because the app counts it apart.
+    /// of an audience. Who came to an event or a booking since then was here all the same: that is said beside it, and counted.
     /// </summary>
     private async Task<Result<object>> NotSeenAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
@@ -37,16 +38,17 @@ public sealed partial class AssistantClub
         var missing = Members(organizationId).Where(m => m.Status == "Active" && m.JoinedAtUtc < since && (m.StartsOnUtc == null || m.StartsOnUtc < since) && (m.LastVisit == null || m.LastVisit < since));
         var (skip, take, page) = LookInput.Paging(question.Take, question.Page);
         var items = await missing.OrderBy(m => m.RenewsAtUtc).ThenBy(m => m.LastName).ThenBy(m => m.FirstName).ThenBy(m => m.Id).Skip(skip).Take(take).ToListAsync(ct);
-        var ids = items.Select(m => m.Id).ToList();
-        var events = (await (
-            from r in _db.ClubEventRegistrations.AsNoTracking()
-            join e in _db.ClubEvents.AsNoTracking() on r.EventId equals e.Id
-            where r.OrganizationId == organizationId && r.MemberId != null && ids.Contains(r.MemberId.Value) && r.Status == RegistrationStatuses.CheckedIn && e.StartAtUtc >= since
-            orderby e.StartAtUtc descending
-            select new { MemberId = r.MemberId!.Value, e.Name, e.StartAtUtc }).ToListAsync(ct)).ToLookup(e => e.MemberId, e => $"{e.Name}, {LookText.Day(e.StartAtUtc, zone)}");
-        return new LookPage<ClubNotSeenLook>(await missing.CountAsync(ct), page, items.Select(m => new ClubNotSeenLook(
-            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, events[m.Id].FirstOrDefault(), RegionalSettings.TodayIn(zone, m.RenewsAtUtc))).ToList())
-        { From = since };
+        var came = await CameToo.SinceAsync(_db, organizationId, items.ToDictionary(m => m.Id, m => m.LastVisit), zone, ct);
+        var total = await missing.CountAsync(ct);
+        var here = await missing.CountAsync(m =>
+            _db.ClubReservations.Any(b => b.OrganizationId == organizationId && b.MemberId == m.Id && CameToo.Kept.Contains(b.Status) && b.StartAtUtc >= since && b.StartAtUtc <= now)
+            || _db.ClubEventRegistrations.Any(r => r.OrganizationId == organizationId && r.MemberId == m.Id && r.Status == RegistrationStatuses.CheckedIn && _db.ClubEvents.Any(e => e.Id == r.EventId && e.StartAtUtc >= since)), ct);
+        return new LookPage<ClubNotSeenLook>(total, page, items.Select(m => new ClubNotSeenLook(
+            m.Id, $"{m.FirstName} {m.LastName}".Trim(), m.Tier, RegionalSettings.TodayIn(zone, m.JoinedAtUtc), m.LastVisit, came.GetValueOrDefault(m.Id), RegionalSettings.TodayIn(zone, m.RenewsAtUtc))).ToList())
+        {
+            Groups = new[] { new LookGroup("No event and no booking either", total - here), new LookGroup("Came to an event or a booking", here) }.Where(g => g.Count > 0).ToList(),
+            From = since,
+        };
     }
 
     private sealed class Seen
@@ -105,13 +107,18 @@ public sealed partial class AssistantClub
         // "When was she last here?" has no first day; "who is here?" is about today.
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to, otherwise: question.Member == null ? null : DateTime.MinValue) is { } wrong) return wrong;
         if (question.Member is Guid asked && await _club.MemberRefAsync(organizationId, asked, ct) == null) return DomainErrors.Club.MemberNotFound;
+        // Whoever asks when somebody was last here would take the last visit for it.
+        var came = question.Member is not Guid member ? null : (await CameToo.SinceAsync(_db, organizationId, new Dictionary<Guid, DateTime?>
+        {
+            [member] = await _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.MemberId == member).MaxAsync(v => (DateTime?)v.VisitedAtUtc, ct),
+        }, zone, ct)).GetValueOrDefault(member);
         var visits = _db.ClubVisits.Where(v => v.OrganizationId == organizationId && v.VisitedAtUtc >= from
             && (to == null || v.VisitedAtUtc < to) && (question.Member == null || v.MemberId == question.Member));
         var venues = await visits.GroupBy(v => v.Venue).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
         var (skip, take, page) = LookInput.Paging(question.Take, question.Page);
         var items = await visits.OrderByDescending(v => v.VisitedAtUtc).ThenBy(v => v.Id).Skip(skip).Take(take)
             .Select(v => new ClubVisitLook(v.MemberId, v.MemberName, v.MemberTier, v.Venue, v.VisitedAtUtc, v.GuestCount)).ToListAsync(ct);
-        return new LookPage<ClubVisitLook>(venues.Sum(v => v.Count), page, items)
+        return new ClubVisitPage(venues.Sum(v => v.Count), page, items, came)
         {
             Groups = venues.OrderByDescending(v => v.Count).ThenBy(v => v.Key).Take(LookInput.MostGroups).Select(v => new LookGroup(v.Key, v.Count)).ToList(),
             MoreGroups = venues.Count > LookInput.MostGroups ? venues.Count - LookInput.MostGroups : null,
@@ -119,14 +126,16 @@ public sealed partial class AssistantClub
         };
     }
 
-    private async Task<Result<object>> CirclesAsync(Guid organizationId, ClubQuestion question, CancellationToken ct)
+    private async Task<Result<object>> CirclesAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
         var all = (await _circles.ListAsync(organizationId, null, ct)).Value;
         if (!all.FieldFound) return DomainErrors.AssistantLook.Invalid("This club has no circles: its members have no field for their interests.");
         if (question.Circle == null) return Page(question, all.Circles);
         var circle = all.Circles.FirstOrDefault(c => LookInput.Same(c.Name, question.Circle));
         if (circle == null) return DomainErrors.AssistantLook.UnknownChoice("circle", question.Circle, all.Circles.Select(c => c.Name));
-        return Page(question, (await _circles.DetailAsync(organizationId, null, circle.Name, ct)).Value.Members.Select(m => new ClubCircleMemberLook(m.Id, m.Name, m.Tier, m.LastVisitAtUtc)).ToList());
+        var members = Page(question, (await _circles.DetailAsync(organizationId, null, circle.Name, ct)).Value.Members);
+        var came = await CameToo.SinceAsync(_db, organizationId, members.Items.ToDictionary(m => m.Id, m => m.LastVisitAtUtc), zone, ct);
+        return new LookPage<ClubCircleMemberLook>(members.Total, members.Page, members.Items.Select(m => new ClubCircleMemberLook(m.Id, m.Name, m.Tier, m.LastVisitAtUtc, came.GetValueOrDefault(m.Id))).ToList());
     }
 
     // ── companies and private events ─────────────────────────────────────────

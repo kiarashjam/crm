@@ -229,6 +229,32 @@ public class AssistantFindTests
     }
 
     [Fact]
+    public async Task AMemberWhoCameToAnEventOrABookingHasItBesideTheLastVisit_TheLastOneOnly()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            foreach (var (name, days) in new[] { ("Carols by the fire", -3), ("Regatta", -9) })
+            {
+                var ev = new ClubEvent { Id = Guid.NewGuid(), OrganizationId = w.Club, Name = name, Status = ClubEventStatuses.Completed, StartAtUtc = Now.AddDays(days), EndAtUtc = Now.AddDays(days).AddHours(2), CreatedAtUtc = Now, UpdatedAtUtc = Now };
+                db.ClubEvents.Add(ev);
+                db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = w.Club, EventId = ev.Id, MemberId = w.Ids["member"], Name = "Bruno Aebi", Status = RegistrationStatuses.CheckedIn, RegisteredAtUtc = Now });
+            }
+        });
+        async Task<JsonElement> FactsAsync() => (await world.RecordAsync(world.Vera.Client, "member")).GetProperty("facts");
+
+        var facts = await FactsAsync();
+        facts.GetProperty("lastVisit").GetDateTime().Should().BeCloseTo(Now.AddDays(-4), TimeSpan.FromSeconds(1));
+        facts.GetProperty("cameSince").GetString().Should().Be($"event: Carols by the fire, {Workspaces.WorkspaceToday.AddDays(-3):yyyy-MM-dd}");
+
+        await world.App.ChangeAsync(db => db.ClubReservations.Add(new ClubReservation
+        {
+            Id = Guid.NewGuid(), OrganizationId = world.Club, MemberId = world.Ids["member"], MemberName = "Bruno Aebi", ResourceId = Guid.NewGuid(), ResourceName = "Salon Bleu", PartySize = 6,
+            StartAtUtc = Now.AddDays(-1), EndAtUtc = Now.AddDays(-1).AddHours(2), Status = ReservationStatuses.Completed, CreatedAtUtc = Now, UpdatedAtUtc = Now,
+        }));
+        (await FactsAsync()).GetProperty("cameSince").GetString().Should().Be($"booking: Salon Bleu, {Workspaces.WorkspaceToday.AddDays(-1):yyyy-MM-dd}");
+    }
+
+    [Fact]
     public async Task AnEventCountsItsSeatsAsItsPageDoes()
     {
         await using var world = await OpenAsync();

@@ -136,11 +136,12 @@ public sealed record ClubRenewalLook(
 
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
 /// <param name="LastVisit">None for somebody who never came.</param>
-public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, DateOnly Renews);
+/// <param name="CameSince">The last event or booking they came to on a later day, which is not a visit: "event: Concert, 2026-12-19".</param>
+public sealed record ClubAtRiskLook(Guid MemberId, string Name, string Level, string Tier, DateTime? LastVisit, string? CameSince, DateOnly Renews);
 
 /// <param name="LastVisit">None for somebody who never came.</param>
-/// <param name="EventSince">An event they were let in to since then, which is not a visit.</param>
-public sealed record ClubNotSeenLook(Guid MemberId, string Name, string Tier, DateOnly Joined, DateTime? LastVisit, string? EventSince, DateOnly Renews);
+/// <param name="CameSince">As in <see cref="ClubAtRiskLook"/>.</param>
+public sealed record ClubNotSeenLook(Guid MemberId, string Name, string Tier, DateOnly Joined, DateTime? LastVisit, string? CameSince, DateOnly Renews);
 
 public sealed record ClubAnniversaryLook(Guid MemberId, string Name, string Tier, DateOnly On, int Years);
 
@@ -159,7 +160,12 @@ public sealed record ClubApplicationPage(int Total, int Page, IReadOnlyList<Club
 /// <param name="Guests">How many people they brought.</param>
 public sealed record ClubVisitLook(Guid MemberId, string Name, string Tier, string Venue, DateTime When, int Guests);
 
-public sealed record ClubCircleMemberLook(Guid MemberId, string Name, string Tier, DateTime? LastVisit);
+/// <param name="CameSince">Only for one member, and as in <see cref="ClubAtRiskLook"/>: the last visit need not be when they were last here.</param>
+public sealed record ClubVisitPage(
+    int Total, int Page, IReadOnlyList<ClubVisitLook> Items, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CameSince) : LookPage<ClubVisitLook>(Total, Page, Items);
+
+/// <param name="CameSince">As in <see cref="ClubAtRiskLook"/>.</param>
+public sealed record ClubCircleMemberLook(Guid MemberId, string Name, string Tier, DateTime? LastVisit, string? CameSince);
 
 /// <param name="Ends">The day it ends, and renews when <paramref name="Renews"/>.</param>
 public sealed record ClubCompanyMembershipLook(

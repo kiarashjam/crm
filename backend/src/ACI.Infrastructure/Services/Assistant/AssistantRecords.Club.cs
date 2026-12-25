@@ -74,7 +74,9 @@ public sealed partial class AssistantRecords
     {
         var visits = _db.ClubVisits.AsNoTracking().Where(v => v.OrganizationId == who.Org && v.MemberId == memberId);
         var last = await visits.OrderByDescending(v => v.VisitedAtUtc).Take(Page.MaxHistory).Select(v => new { v.VisitedAtUtc, v.Venue, v.GuestCount }).ToListAsync(ct);
-        page.Fact("lastVisit", last.FirstOrDefault()?.VisitedAtUtc);
+        var seen = last.FirstOrDefault()?.VisitedAtUtc;
+        page.Fact("lastVisit", seen);
+        page.Fact("cameSince", (await CameToo.SinceAsync(_db, who.Org, new Dictionary<Guid, DateTime?> { [memberId] = seen }, who.Zone, ct)).GetValueOrDefault(memberId));
         page.Happened(
             last.Select(v => new LookHistoryDto(LookText.Utc(v.VisitedAtUtc), "visit", null, LookText.Join(", ", v.Venue, v.GuestCount > 0 ? $"with {LookText.Count(v.GuestCount, "guest", "guests")}" : null))),
             last.Count < Page.MaxHistory ? 0 : await visits.CountAsync(ct) - last.Count);

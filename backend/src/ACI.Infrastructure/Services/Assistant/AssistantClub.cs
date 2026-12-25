@@ -89,7 +89,7 @@ public sealed partial class AssistantClub : IAssistantClub
             "anniversaries" => await AnniversariesAsync(organizationId, question, zone, ct),
             "applications" => await ApplicationsAsync(organizationId, userId, question, zone, ct),
             "visits" => await VisitsAsync(organizationId, question, zone, ct),
-            "circles" => await CirclesAsync(organizationId, question, ct),
+            "circles" => await CirclesAsync(organizationId, question, zone, ct),
             "company_memberships" => await CompanyMembershipsAsync(organizationId, question, zone, ct),
             "private_events" => await PrivateEventsAsync(organizationId, question, zone, ct),
             _ => await CountsAsync(organizationId, question, zone, ct),
