@@ -364,7 +364,7 @@ public class AssistantEffectsTests
         async Task<string> Refused(object question, string errorType = "invalid") => await RefusedAsync(team.Rep, "effects", question, errorType);
 
         (await Refused(new { change = "newsletter", values = new { } }, "unknown_choice")).Should().Be(
-            "There is no change \"newsletter\". Choose one of: lead_step, new_lead, deal, booking, event_signup, meeting_answer, task_day.");
+            "There is no change \"newsletter\". Choose one of: lead_step, new_lead, deal, booking, event_signup, meeting_answer, task_day, booking_change, event_sign_off, renewal_mark, member_tag.");
         (await Refused(new { change = "lead_step", values = new { status = "Lost" } })).Should().Contain("\"id\"");
         (await Refused(new { change = "new_lead", id = lead, values = new { name = "X", status = "New" } })).Should().Contain("takes no \"id\"");
         (await Refused(new { change = "lead_step", id = lead })).Should().Contain("\"values\"");
@@ -393,6 +393,47 @@ public class AssistantEffectsTests
         await RefusedAlikeAsync(team.Rep, "deal", null, new { name = "Birthday" }, HttpStatusCode.Forbidden);
     }
 
+    /// <summary>What Claude may not do at the club, and what the person may not, is said when it asks: nobody reads a question about it.</summary>
+    [Fact]
+    public async Task WhatIsRefusedAtTheClubIsSaidBeforeAnybodyIsAsked()
+    {
+        await using var team = await OpenAsync();
+        var member = await IdAsync(team.Owner.PostAsync("/api/members", Body(new { firstName = "Clara", lastName = "Keller", email = "clara@example.com", tier = "Gold", status = "Active" })));
+        var library = await IdAsync(team.Owner.PostAsync("/api/resources", Body(new { name = "Library", kind = "Meeting", capacity = 4, depositAmount = 20 })));
+        var today = DateTime.UtcNow.Date;
+        Task<Guid> EventAsync(int day, string status) => IdAsync(team.Owner.PostAsync("/api/events", Body(new { name = "Gala", startAtUtc = today.AddDays(day), endAtUtc = today.AddDays(day).AddHours(3), status })));
+        object Booking(int day, string? deposit = null) => new { resourceId = library, memberId = member, partySize = 2, startAtUtc = today.AddDays(day), endAtUtc = today.AddDays(day).AddHours(2), deposit };
+        var (claude, reps) = (await team.App.ClaudeAsync(team.Owner, team.Org, "change"), await team.App.ClaudeAsync(team.Rep, team.Org, "change"));
+        var (booking, place, gala) = (Guid.NewGuid(), new { memberId = member }, await EventAsync(9, "Published"));
+        var renewal = new { memberId = member, source = "membership", endsAtUtc = today, stage = "contacted" };
+        await IdAsync(team.Owner.PostAsync("/api/tags", Body(new { name = "VIP" })));
+
+        await RefusedAlikeAsync(claude, "booking", null, Booking(-9), HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(claude, "booking", null, Booking(9, "waive"), HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(claude, "booking_change", booking, new { notes = "By the window" }, HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(claude, "event_sign_off", gala, new { status = "CheckedIn" }, HttpStatusCode.Forbidden);
+        await RefusedAlikeAsync(claude, "renewal_mark", null, new { renewal.memberId, renewal.source, renewal.endsAtUtc, stage = "renewed" }, HttpStatusCode.Forbidden);
+        foreach (var closed in new[] { await EventAsync(9, "Draft"), await EventAsync(-9, "Published") })
+        {
+            await RefusedAlikeAsync(claude, "event_signup", closed, place, HttpStatusCode.Forbidden);
+            await RefusedAlikeAsync(claude, "event_sign_off", closed, new { status = "Cancelled" }, HttpStatusCode.Forbidden);
+        }
+
+        // A sales rep neither books nor keeps the members, and nothing follows by itself for whoever does.
+        foreach (var (change, id, values) in new (string, Guid?, object)[]
+        {
+            ("booking_change", booking, new { status = "Cancelled" }), ("event_sign_off", gala, new { status = "Cancelled" }), ("renewal_mark", null, renewal), ("member_tag", member, new { }),
+        })
+        {
+            foreach (var refused in new[] { await reps.PostAsync("/api/assistant/look/effects", Body(new { change, id, values })), await MakeAsync(reps, change, id, values) })
+            {
+                refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, change);
+                (await refused.Content.ReadAsStringAsync()).Should().Contain("Your role here does not let you");
+            }
+            (await EffectsAsync(claude, change, id, values)).ToString().Should().Be("""{"statusBefore":null,"statusAfter":null,"rules":[],"tells":[],"also":[]}""");
+        }
+    }
+
     // ── asking, changing, comparing ──────────────────────────────────────────
 
     private static Task<JsonElement> EffectsAsync(HttpClient who, string change, Guid? id, object values) => LookAsync(who, "effects", new { change, id, values });
@@ -404,7 +445,11 @@ public class AssistantEffectsTests
         "new_lead" => who.PostAsync("/api/leads", Body(values)),
         "deal" => id == null ? who.PostAsync("/api/deals", Body(values)) : who.PutAsync($"/api/deals/{id}", Body(values)),
         "booking" => who.PostAsync("/api/reservations", Body(values)),
+        "booking_change" => who.PutAsync($"/api/reservations/{id}", Body(values)),
         "event_signup" => who.PostAsync($"/api/events/{id}/attendees", Body(values)),
+        "event_sign_off" => who.PutAsync($"/api/events/{id}/attendees/{Guid.NewGuid()}", Body(values)),
+        "renewal_mark" => who.PostAsync("/api/renewals/stage", Body(values)),
+        "member_tag" => who.PostAsync("/api/assistant/tags", Body(new { record = new { kind = "member", id }, add = new[] { "VIP" } })),
         "meeting_answer" => who.PostAsync($"/api/leads/meetings/{id}/{JsonSerializer.SerializeToElement(values).GetProperty("answer").GetString()}", null),
         _ => id == null ? who.PostAsync("/api/tasks", Body(values)) : who.PutAsync($"/api/tasks/{id}", Body(values)),
     };

@@ -20,10 +20,10 @@ public interface IAssistantEffects
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantEffectsQuery
 {
-    /// <summary>lead_step, new_lead, deal, booking, event_signup, meeting_answer or task_day.</summary>
+    /// <summary>lead_step, new_lead, deal, booking, booking_change, event_signup, event_sign_off, renewal_mark, member_tag, meeting_answer or task_day.</summary>
     public string? Change { get; init; }
 
-    /// <summary>The lead, deal, event, meeting or task; left out for a new lead, deal or booking.</summary>
+    /// <summary>The lead, deal, booking, event, member, meeting or task; left out for a new lead, deal or booking, and for a renewal.</summary>
     public Guid? Id { get; init; }
 
     /// <summary>The change itself, as it is sent to its own address; { "answer": "approve" } or "decline" for a meeting.</summary>
@@ -49,6 +49,11 @@ public sealed class AssistantEffects : IAssistantEffects
         ["event_signup"] = (WorkspaceModules.Club, [MemberPermissions.ClubMembers, MemberPermissions.FrontDesk], true),
         ["meeting_answer"] = (WorkspaceModules.Sales, [MemberPermissions.EditRecords], true),
         ["task_day"] = (null, [MemberPermissions.EditRecords], null),
+        // Nothing follows from these by itself: no rule starts, no bell rings. They are asked so that nobody reads a question about what they may not change.
+        ["booking_change"] = (WorkspaceModules.Club, [MemberPermissions.FrontDesk], true),
+        ["event_sign_off"] = (WorkspaceModules.Club, [MemberPermissions.ClubMembers, MemberPermissions.FrontDesk], true),
+        ["renewal_mark"] = (WorkspaceModules.Club, [MemberPermissions.ClubMembers], false),
+        ["member_tag"] = (WorkspaceModules.Club, [MemberPermissions.ClubMembers], true),
     };
 
     private readonly ILeadService _leads;
@@ -94,6 +99,7 @@ public sealed class AssistantEffects : IAssistantEffects
         try
         {
             if (NotForClaude(change, query, json) is { } inTheApp) return inTheApp;
+            if (change is "event_signup" or "event_sign_off" && await _events.GetAsync(organizationId, id, ct) is { IsSuccess: true } ev && ev.Value.NotForClaude() is { } closed) return closed;
             foreseen = change switch
             {
                 "lead_step" => await _leads.ForeseeUpdateAsync(id, userId, organizationId, Read<UpdateLeadRequest>(query, json), ct),
@@ -103,6 +109,7 @@ public sealed class AssistantEffects : IAssistantEffects
                 "booking" => await _bookings.ForeseeCreateAsync(organizationId, Read<ReservationWriteRequest>(query, json), rights.Contains(MemberPermissions.ManageMoney), ct),
                 "event_signup" => await _events.ForeseeRegistrationAsync(organizationId, id, Read<RegisterForEventRequest>(query, json), ct),
                 "meeting_answer" => await MeetingAsync(id, userId, organizationId, Read<MeetingAnswer>(query, json).Answer, ct),
+                "booking_change" or "event_sign_off" or "renewal_mark" or "member_tag" => new Foreseen(query, null, null),
                 _ when query.Id == null => WhenOverdue(await _tasks.ForeseeCreateAsync(userId, organizationId, Read<CreateTaskRequest>(query, json), ct), members),
                 _ => WhenOverdue(await _tasks.ForeseeUpdateAsync(id, userId, organizationId, Read<UpdateTaskRequest>(query, json), ct), members),
             };
@@ -127,13 +134,17 @@ public sealed class AssistantEffects : IAssistantEffects
             posted ? [.. foreseen.Value.Also, new("webhook")] : foreseen.Value.Also);
     }
 
-    /// <summary>What the change's own address refuses to Claude, it is refused when it asks as well (AssistantWorkChanges).</summary>
+    /// <summary>What the change's own address refuses to Claude, it is refused when it asks as well (AssistantWorkChanges, AssistantClubChanges).</summary>
     private static Error? NotForClaude(string change, AssistantEffectsQuery query, JsonSerializerOptions json) => change switch
     {
         "lead_step" => Read<UpdateLeadRequest>(query, json).NotForClaude(),
         "new_lead" => Read<CreateLeadRequest>(query, json).NotForClaude(),
         "deal" when query.Id != null => Read<UpdateDealRequest>(query, json).NotForClaude(),
         "task_day" when query.Id != null => Read<UpdateTaskRequest>(query, json).NotForClaude(),
+        "booking" => Read<ReservationWriteRequest>(query, json).NotForClaude(isNew: true),
+        "booking_change" => Read<ReservationWriteRequest>(query, json).NotForClaude(isNew: false),
+        "event_sign_off" => Read<RegistrationStatusRequest>(query, json).NotForClaude(),
+        "renewal_mark" => Read<RenewalStageRequest>(query, json).NotForClaude(settled: false),
         _ => null,
     };
 
