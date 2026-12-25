@@ -62,16 +62,33 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | Find somebody or something, also when a name is spelt as it was heard | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
 | One record with everything that belongs to it | `GET record/{kind}/{id}` |
 | Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
-| What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out | `work` |
+| What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out, emails of sequences that still go out | `work` |
 | The club: members in numbers, events and who comes, spaces and when they are free, bookings, renewals, applications, visits | `club` |
-| What is new, the figures of the recap email, why leads and deals were lost | `news`, `recap`, `reasons` |
+| What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
+| Which people of a list are in the workspace already, up to 500 at once | `known` |
 | Calls, notes and emails; who changed what | `activity`, `changes` |
 | The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
+
+The same words mean the same in all of them, and what is not known is said to be not known:
+
+- **Whose it is.** A deal or a task that is given to nobody belongs to whoever made it, as on the pages of the
+  app (`WorkScope`). A lead that is given to nobody stays nobody's: leads of the website are made under the
+  owner's name. Only the list of next steps counts it for whoever made it, as My Work does.
+- **Words** narrow a list with numbers to what has each of them as it is written, "Mueller" being "Müller" too
+  (`LookWords`). Names that only sound alike are not in it, and the answer names them. In what was said and
+  changed the words count as they sound, as in the search, without "de" or "with".
+- **Last contact** is the last call, meeting or email that was written down (`LastTalks`). Of a lead it is what the
+  team did, as on its page: an email of theirs is no answer to them. A status, a note or a meeting that is still
+  to come is no contact.
+- **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
+- An email of which nobody noted who sent it is in the list for both directions, and says so.
 
 **Change**, each time after the person said yes in Claude to the exact change:
 
 - tasks: make, change, finish, hand over, write a comment; notes, calls and meetings: write down, correct one's own
-- leads: make, correct, move a step, hand over; deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
+- leads: make, correct, move a step, hand over, also up to 200 at once (`leads/owners`: only who has them changes,
+  through the service of the app's own bulk change, and the answer says who had them before)
+- deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
 - answer a meeting request; stop or continue the emails of a sequence
 - book, move or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
 
