@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using ACI.Application.Common;
 using ACI.Application.Common.I18n;
 using ACI.Application.DTOs;
@@ -705,6 +706,10 @@ public sealed class MeetingBookingService : IMeetingBookingService
         };
         return Clip(string.Join("\n", lines.Where(l => l != null)), 20_000)!;
     }
+
+    /// <summary>What the person wrote, out of these <see cref="Details"/>; empty when they wrote nothing.</summary>
+    public static string MessageIn(string? details, string bookingId) =>
+        Regex.Match(details ?? "", $@"\nMessage:\n(.*?)\nBooking reference: {Regex.Escape(bookingId)}", RegexOptions.Singleline).Groups[1].Value;
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 

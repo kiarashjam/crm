@@ -37,11 +37,12 @@ public sealed partial class AssistantRecords : IAssistantRecords
     private readonly ITaskService _tasks;
     private readonly ICustomFieldRepository _fields;
     private readonly IWorkspaceRecords _records;
+    private readonly IContactRepository _contactRepository;
 
     public AssistantRecords(
         AppDbContext db, IWorkspaceModules modules, IAssistantWorkspace workspace, ILeadService leads, IDealService deals,
         IDealLineItemService lines, IContactService contacts, IContactRelationshipService relationships, ICompanyService companies,
-        ITaskService tasks, ICustomFieldRepository fields, IWorkspaceRecords records)
+        ITaskService tasks, ICustomFieldRepository fields, IWorkspaceRecords records, IContactRepository contactRepository)
     {
         _db = db;
         _modules = modules;
@@ -55,6 +56,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         _tasks = tasks;
         _fields = fields;
         _records = records;
+        _contactRepository = contactRepository;
     }
 
     /// <summary>Who is asking, in which workspace, and how it counts its days.</summary>
@@ -96,7 +98,12 @@ public sealed partial class AssistantRecords : IAssistantRecords
             LookKinds.Space => await SpaceAsync(id, who, ct),
             _ => null,
         };
-        return page == null ? DomainErrors.AssistantFind.NotFound : page.Finish(who);
+        if (page == null) return DomainErrors.AssistantFind.NotFound;
+        // Asked as the app asks before it writes to anybody: whoever said "stop" said it for all their records.
+        if (await _contactRepository.IsDoNotContactAsync(who.Org, kind == LookKinds.Lead ? id : null, kind == LookKinds.Contact ? id : null, ct)
+            || await _contactRepository.FindDoNotContactAddressAsync(who.Org, page.Emails, ct) != null)
+            page.Fact("doNotContact", true);
+        return page.Finish(who);
     }
 
     private async Task<Page?> LeadAsync(Guid id, Asker who, CancellationToken ct)
@@ -213,7 +220,6 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Reach(c.Email, c.Phone);
         page.Fact("jobTitle", c.JobTitle);
         page.Fact("company", c.CompanyName);
-        page.Fact("doNotContact", c.DoNotContact ? true : null);
         page.Fact("prefers", c.PreferredContactMethod);
         page.Fact("about", LookText.Clip(c.Description));
         page.Fact("created", who.Day(c.CreatedAtUtc));
@@ -336,8 +342,10 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("answeredOn", who.Day(m.DecidedAtUtc));
         page.Fact("answeredBy", await NameAsync(m.DecidedByUserId, ct));
         page.Stranger("place", m.Place);
-        await LeadsAsync(page, l => l.Id == m.LeadId, who, ct);
         // What the website reported with it is on the timeline under the same id.
+        var report = await _db.Activities.AsNoTracking().Where(a => a.Id == id && a.OrganizationId == who.Org).Select(a => a.Body).FirstOrDefaultAsync(ct);
+        page.Stranger("message", MeetingBookingService.MessageIn(report, m.BookingId));
+        await LeadsAsync(page, l => l.Id == m.LeadId, who, ct);
         await TimelineAsync(page, a => a.Id == id, who, ct);
         return page;
     }
@@ -507,6 +515,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         private int _moreHistory;
 
         public Guid Id => id;
+        public IReadOnlyCollection<string> Emails => _emails;
         public Guid? Version { get; init; }
 
         public void Reach(string? email, string? phone)

@@ -107,6 +107,27 @@ public class AssistantFindTests
     }
 
     [Fact]
+    public async Task WhoeverAskedNotToBeContactedIsMarkedOnAllTheirRecords()
+    {
+        await using var world = await OpenAsync();
+        async Task<List<string?>> MarkedAsync()
+        {
+            var marks = new List<string?>();
+            foreach (var kind in new[] { "contact", "lead", "applicant" }) marks.Add(Fact(await world.RecordAsync(world.Vera.Client, kind), "doNotContact"));
+            return marks;
+        }
+
+        (await MarkedAsync()).Should().Equal(null, null, null);
+        await world.App.ChangeAsync(db =>
+        {
+            var kaethi = db.Contacts.Single(c => c.Id == world.Ids["contact"]);
+            (kaethi.DoNotContact, kaethi.Email) = (true, "at-home@example.com"); // on her lead stands another address
+            db.Contacts.Add(new Contact { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = "T. Baumann", Email = "Theo@example.com", DoNotContact = true, CreatedAtUtc = Now });
+        });
+        (await MarkedAsync()).Should().Equal("True", "True", "True");
+    }
+
+    [Fact]
     public async Task ADealSaysHowLongItStoodInEachStage()
     {
         await using var world = await OpenAsync((w, db) => db.Deals.Single(d => d.Id == w.Ids["deal"]).ClosedReason = "Too dear");
