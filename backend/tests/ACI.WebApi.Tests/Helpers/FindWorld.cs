@@ -77,6 +77,14 @@ public sealed class FindWorld : IAsyncDisposable
 
     public Task<JsonElement> RecordAsync(HttpClient client, string kind) => RecordAsync(client, kind, Ids[kind]);
 
+    /// <summary>Claude's answer to a question that is sent as JSON, such as "search".</summary>
+    public static async Task<JsonElement> AskAsync(HttpClient client, string address, object question) =>
+        await ReadAsync(await client.PostAsync($"/api/assistant/look/{address}", Body(question)));
+
+    /// <summary>What a list or a search named, in its order.</summary>
+    public static List<(string? Kind, Guid Id)> Named(JsonElement answer, string list = "items") =>
+        answer.GetProperty(list).EnumerateArray().Select(r => (r.GetProperty("kind").GetString(), r.GetProperty("id").GetGuid())).ToList();
+
     /// <summary>One of the two modules switched off, as in the workspace's settings.</summary>
     public Task SwitchOffAsync(string? module) => App.ChangeAsync(db =>
     {

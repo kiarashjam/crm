@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace ACI.WebApi.Controllers;
 
 /// <summary>
-/// What Claude looks up to open a record and name things as the workspace does. A
+/// What Claude looks up to find a record, open it and name things as the workspace does. A
 /// person's own session may ask too, and is told the same.
 /// </summary>
 /// <remarks>
@@ -24,12 +24,14 @@ public class AssistantFindController : ControllerBase
 {
     private readonly IAssistantRecords _records;
     private readonly IAssistantWorkspace _workspace;
+    private readonly IAssistantSearch _search;
     private readonly ICurrentUserService _user;
 
-    public AssistantFindController(IAssistantRecords records, IAssistantWorkspace workspace, ICurrentUserService user)
+    public AssistantFindController(IAssistantRecords records, IAssistantWorkspace workspace, IAssistantSearch search, ICurrentUserService user)
     {
         _records = records;
         _workspace = workspace;
+        _search = search;
         _user = user;
     }
 
@@ -52,6 +54,12 @@ public class AssistantFindController : ControllerBase
     /// <summary>The workspace's own words: statuses, sources, reasons, tracker steps, pipelines, tags, tiers, currencies and spaces.</summary>
     [HttpGet("choices")]
     public async Task<ActionResult<LookChoicesDto>> Choices(CancellationToken ct) => await _workspace.ChoicesAsync(Asker.UserId, Asker.Org, ct);
+
+    /// <summary>Finds records of any kind by what somebody said, also when a name is spelt the way it sounds.</summary>
+    /// <response code="400">There is no such kind (errorType unknown_choice), or no words to look for (invalid).</response>
+    [HttpPost("search")]
+    public async Task<ActionResult<LookFoundDto>> Search([FromBody] LookSearchQuery query, CancellationToken ct) =>
+        Answer(await _search.FindAsync(query, Asker.UserId, Asker.Org, ct));
 
     private ActionResult<T> Answer<T>(Result<T> result) => result.IsSuccess ? result.Value : Refusal(result.Error);
 

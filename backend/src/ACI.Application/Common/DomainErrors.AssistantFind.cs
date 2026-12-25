@@ -14,5 +14,7 @@ public static partial class DomainErrors
         /// <summary>A filter naming something this workspace does not have is refused, never ignored.</summary>
         public static Error UnknownChoice(string what, string asked, IEnumerable<string> known) =>
             new("unknown_choice", $"There is no {what} \"{LookText.Clip(asked, 100)}\". There are: {string.Join(", ", known)}.");
+
+        public static Error Invalid(string why) => new("invalid", why);
     }
 }
