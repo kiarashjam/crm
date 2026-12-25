@@ -211,15 +211,15 @@ public sealed partial class AssistantClub : IAssistantClub
         if (LookInput.Period(question.From, question.To, zone, out var from, out var to) is { } wrong) return wrong;
         if (Meant(question.Space, question.Space == null ? [] : await _reservations.ResourcesAsync(organizationId, ct), out var spaces) is { } noSpace) return noSpace;
         if (question.Member is Guid member && await _club.MemberRefAsync(organizationId, member, ct) == null) return DomainErrors.Club.MemberNotFound;
-        var bookings = (await _reservations.ReservationsAsync(organizationId, new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to }, ct))
-            .Where(b => (state == null || b.Status == state) && spaces?.Contains(b.ResourceId) != false)
-            .OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id).ToList();
+        var all = (await _reservations.ReservationsAsync(organizationId, new ReservationQuery { MemberId = question.Member, FromUtc = from, ToUtc = to }, ct))
+            .Where(b => spaces?.Contains(b.ResourceId) != false).OrderBy(b => b.StartAtUtc).ThenBy(b => b.Id).ToList();
+        var bookings = all.Where(b => state == null || b.Status == state).ToList();
         var hired = bookings.Select(b => b.PrivateEventId).OfType<Guid>().Distinct().ToList();
         // A space held for a private event is held for as many as it takes, whoever comes.
         var expected = await _db.ClubPrivateEvents.Where(e => hired.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.GuestCount, ct);
         var page = Page(question, bookings.Select(b => ClubBookingLook.Of(b) with { People = b.PrivateEventId is Guid e && expected.TryGetValue(e, out var people) ? people : b.PartySize }).ToList(), b => b.State);
         var days = question.Member == null && to is DateTime end && end - from < TimeSpan.FromDays(MostDays + 1)
-            ? await DaysAsync(organizationId, bookings, from, end, withEvents: question.Space == null && state == null, zone, ct) : null;
+            ? await DaysAsync(organizationId, all, from, end, withEvents: question.Space == null, zone, ct) : null;
         return new ClubBookingPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.FrontDesk, ct), days) { Groups = page.Groups, From = from, To = to };
     }
 
@@ -232,7 +232,8 @@ public sealed partial class AssistantClub : IAssistantClub
         Guid organizationId, IReadOnlyList<ReservationDto> bookings, DateTime from, DateTime to, bool withEvents, TimeZoneInfo zone, CancellationToken ct)
     {
         var kinds = (await _reservations.ResourcesAsync(organizationId, ct)).ToDictionary(s => s.Id, s => s.Kind);
-        var come = bookings.Where(b => b.PrivateEventId == null && b.Status is not (ReservationStatuses.Cancelled or ReservationStatuses.NoShow)).ToLookup(b => RegionalSettings.TodayIn(zone, b.StartAtUtc));
+        // A table of the night before that ended after midnight belongs to that night.
+        var come = bookings.Where(b => b.StartAtUtc >= from && b.PrivateEventId == null && b.Status is not (ReservationStatuses.Cancelled or ReservationStatuses.NoShow)).ToLookup(b => RegionalSettings.TodayIn(zone, b.StartAtUtc));
         List<ClubDayEventLook> events = [];
         if (withEvents)
         {
