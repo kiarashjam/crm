@@ -62,6 +62,7 @@ public sealed class AssistantSearch : IAssistantSearch
 
         // Whether they were contacted is asked for now and for this person: the copy is the whole team's, and a talk can be on a private deal.
         var zone = await _workspace.ZoneAsync(organizationId, ct);
+        var members = await MemberGlance.OfAsync(_db, organizationId, Of(LookKinds.Member), zone, ct);
         List<Guid> Of(string kind) => answer.Found.Where(h => h.Kind == kind).Select(h => Guid.Parse(h.Id)).ToList();
         var talks = new Dictionary<string, IReadOnlyDictionary<Guid, DateTime>>
         {
@@ -69,11 +70,10 @@ public sealed class AssistantSearch : IAssistantSearch
             [LookKinds.Contact] = await LastTalks.OfContactsAsync(_db, Of(LookKinds.Contact), userId, organizationId, ct),
             [LookKinds.Deal] = await LastTalks.OfDealsAsync(_db, Of(LookKinds.Deal), userId, organizationId, ct),
         };
-        var members = await MemberGlance.OfAsync(_db, organizationId, Of(LookKinds.Member), zone, ct);
-        string? Detail(SearchHit h) => h.Kind == LookKinds.Member ? LookText.Join(", ", h.Detail, members.GetValueOrDefault(Guid.Parse(h.Id))) : !talks.TryGetValue(h.Kind, out var last) ? h.Detail
+        string? Detail(SearchHit h) => !talks.TryGetValue(h.Kind, out var last) ? h.Detail
             : LookText.Join(", ", h.Detail, $"last contact {(last.TryGetValue(Guid.Parse(h.Id), out var at) ? LookText.Day(at, zone) : "never")}");
         return new LookFoundDto(
-            answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, Detail(h), h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
+            answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, LookText.Join(", ", Detail(h), members.GetValueOrDefault(Guid.Parse(h.Id))), h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
             answer.Counts, answer.Words, looked);
     }
 
