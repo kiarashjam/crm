@@ -97,16 +97,76 @@ public class AssistantFindTests
             db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "Contacted", CreatedAtUtc = Now });
         });
 
-        foreach (var (client, day) in new[] { (world.Ben.Client, Day(Now.AddDays(-1))), (world.Anna.Client, Day(Now.AddDays(-3))) })
+        // Ben called about her deal, which is a call with her; what she wrote herself is told apart, and so is a note.
+        var (yesterday, call) = ($"{Day(Now.AddDays(-1))}, e-mail, Ben Favre; last note on {Day(Now.AddDays(-1))}, Ben Favre", $"{Day(Now.AddDays(-6))}, call, Ben Favre; they wrote on {Day(Now.AddDays(-3))}");
+        foreach (var (client, last) in new[] { (world.Ben.Client, yesterday), (world.Anna.Client, call) })
         {
             foreach (var kind in new[] { "lead", "contact", "company", "deal" })
-                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(day, kind);
+                Fact(await world.RecordAsync(client, kind), "lastContact").Should().Be(last, kind);
             var found = (await AskAsync(client, "search", new { words = new[] { "Käthi Keller", "Company membership", "Zara Dupont" }, kinds = new[] { "lead", "contact", "deal" } })).GetProperty("found")
                 .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString());
-            found["Käthi Keller"].Should().EndWith($", last contact {day}");
-            found["Company membership"].Should().EndWith($", last contact {day}");
-            found["Zara Dupont"].Should().Be("Contacted, last contact never", "that is what the status alone hides");
+            found["Käthi Keller"].Should().EndWith($", last contact: {last}");
+            found["Company membership"].Should().EndWith($", last contact: {last}");
+            found["Zara Dupont"].Should().Be("Contacted, last contact: no call, meeting or e-mail written down", "that is what the status alone hides");
         }
+    }
+
+    [Fact]
+    public async Task ADealAmongWhatWasFoundSaysHowMuchAndWhere_AndAnOpenTaskOfTheirsThatItIsLate()
+    {
+        await using var world = await OpenAsync((w, db) => db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = w.Ben.Id, OrganizationId = w.Club, AssigneeId = w.Ben.Id, Title = $"Ask about the {Private}", DueDateUtc = Now.AddDays(-2), DealId = w.Hidden["deal"], ContactId = w.Ids["contact"], CreatedAtUtc = Now }));
+
+        var found = (await AskAsync(world.Anna.Client, "search", new { words = new[] { "Käthi Keller", "Company membership" }, kinds = new[] { "lead", "deal" } })).GetProperty("found")
+            .EnumerateArray().ToDictionary(f => f.GetProperty("title").GetString()!, f => f.GetProperty("detail").GetString()!);
+
+        found["Company membership"].Should().StartWith("Garage Perret SA, Käthi Keller, CHF 12,500, Talks, last contact: ");
+        found["Käthi Keller"].Should().Contain($", task \"Send the offer\" late since {Day(Now.AddDays(-2))}, last contact: ").And.NotContain(Private);
+    }
+
+    [Fact]
+    public async Task ADealSaysWhatComesNext_AndWhichCompanyItsContactIsOf()
+    {
+        await using var world = await OpenAsync((w, db) => db.Deals.Single(d => d.Id == w.Ids["deal"]).CompanyId = null);
+
+        var deal = await world.RecordAsync(world.Anna.Client, "deal");
+
+        (Fact(deal, "stage"), Fact(deal, "nextStage"), Fact(deal, "contactsCompany")).Should().Be(("Talks", "Won", "Garage Perret SA"));
+        await world.App.ChangeAsync(db => db.Deals.Single(d => d.Id == world.Ids["deal"]).IsWon = false);
+        Fact(await world.RecordAsync(world.Anna.Client, "deal"), "nextStage").Should().BeNull("a deal that is lost goes nowhere");
+    }
+
+    [Fact]
+    public async Task AContractThatIsOverSaysSince_AndThatAReasonIsWritten_NeverWhich()
+    {
+        await using var world = await OpenAsync();
+        async Task<(string?, string?, string?)> OverAsync(string status, string? reason)
+        {
+            await world.App.ChangeAsync(db =>
+            {
+                var contract = db.Contracts.Single(c => c.Id == world.Ids["contract"]);
+                (contract.Status, contract.ClosedReason, contract.UpdatedAtUtc) = (status, reason, Now.AddDays(-5));
+            });
+            var record = await world.RecordAsync(world.Vera.Client, "contract");
+            return (Fact(record, "declinedOn"), Fact(record, "voidedOn"), Fact(record, "reasonWritten"));
+        }
+
+        (await OverAsync(ContractStatuses.Sent, null)).Should().Be((null, null, null));
+        (await OverAsync(ContractStatuses.Declined, Secret)).Should().Be((Day(Now.AddDays(-5)), null, "True"));
+        (await OverAsync(ContractStatuses.Voided, null)).Should().Be((null, Day(Now.AddDays(-5)), null));
+    }
+
+    [Fact]
+    public async Task ATaskSaysItsHourWhenSomebodyChoseOne()
+    {
+        await using var world = await OpenAsync();
+        async Task<string?> DueAsync(DateTime due)
+        {
+            await world.App.ChangeAsync(db => db.TaskItems.Single(t => t.Id == world.Ids["task"]).DueDateUtc = due);
+            return Fact(await world.RecordAsync(world.Vera.Client, "task"), "due");
+        }
+
+        (await DueAsync(new DateTime(2031, 1, 7, 0, 0, 0, DateTimeKind.Utc))).Should().Be("2031-01-07", "that is a day and no hour");
+        (await DueAsync(new DateTime(2031, 1, 7, 8, 30, 0, DateTimeKind.Utc))).Should().Be("2031-01-07T08:30:00Z");
     }
 
     [Fact]

@@ -90,7 +90,10 @@ public class AssistantLeadsTests
 
         Names(await LookAsync(team.Rep, "leads", new { waitingOnly = true })).Should().Equal(["Waits longest", "Waits too"], "who waits longest comes first");
         Names(await LookAsync(team.Rep, "leads", new { quietSince = Day(-4) })).Should().Equal(["Imported", "Waits longest", "Called twice"], "and whom nobody has spoken to for longest");
-        Names(await LookAsync(team.Rep, "leads", new { sort = "last_contact" })).Should().Equal("Imported", "Waits longest", "Waits too", "Called twice", "Said yes");
+        var alone = await LookAsync(team.Rep, "leads", new { sort = "last_contact" });
+        Names(alone).Should().Equal(["Imported", "Waits longest", "Called twice", "Waits too", "Said yes"], "whoever came the day before yesterday was not left alone for longer than somebody nobody called for five days");
+        alone.GetProperty("items").EnumerateArray().Select(l => l.GetProperty("aloneSince").GetString()).Should().Equal(Day(-30), Day(-9), Day(-5), Day(-2), Day(-1));
+        alone.GetProperty("neverContacted").GetInt32().Should().Be(3);
         Names(await LookAsync(team.Rep, "leads", new { sort = "score", take = 2 })).Should().Equal("Called twice", "Waits longest");
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "tag" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["VIP"] = 2, ["Golf"] = 1, ["No tag"] = 3 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "source", state = "all" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Website"] = 3, ["Referral"] = 1, ["No source"] = 5 });
@@ -99,6 +102,11 @@ public class AssistantLeadsTests
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "step" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Outreach"] = 4, ["Contract"] = 1 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "town" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Genève"] = 1, ["Zürich"] = 1, ["No town"] = 3 });
         Groups(await LookAsync(team.Rep, "leads", new { groupBy = "month", state = "all" })).Values.Sum().Should().Be(9, "all who came, whatever became of them");
+
+        var number = await LookAsync(team.Rep, "leads", new { take = 0 });
+        (number.GetProperty("total").GetInt32(), number.GetProperty("items").ValueKind).Should().Be((5, JsonValueKind.Null), "who asks how many needs no list");
+        (await LookAsync(team.Rep, "leads", new { owner = "nobody", statuses = new[] { "New" } })).GetProperty("allHave").ToString()
+            .Should().Contain("\"status\":\"New\"").And.Contain("\"owner\":\"nobody\"").And.NotContain("source", "one of them has a source");
     }
 
     [Fact]
@@ -179,17 +187,65 @@ public class AssistantLeadsTests
     [SqlServerFact]
     public Task WhomNobodyPhonedYet_AndWhatBecameOfTheLeadsOfASource_OnSqlServer() => OnSqlServerAsync(SourcesAsync);
 
+    /// <summary>On both hosts: where a lead comes from, by itself or by its company, and what is said when nobody knows.</summary>
+    private static async Task TownsAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            db.Companies.Single().Location = "Vevey";
+            db.Leads.Single(l => l.Name == "Waits longest").CompanyId = db.Companies.Single().Id;
+            foreach (var lead in db.Leads.Where(l => l.City == "Zürich")) lead.City = null;
+        });
+
+        var fromVevey = await LookAsync(team.Rep, "leads", new { town = "vevey" });
+        Names(fromVevey).Should().Equal(["Called twice"], "it is the place of its company, and the other one says itself that it is from Genève");
+        var lead = fromVevey.GetProperty("items")[0];
+        (lead.GetProperty("town").GetString(), lead.GetProperty("townIs").GetString()).Should().Be(("Vevey", "their company's"));
+        fromVevey.GetProperty("note").GetString().Should().Be("Not in this list: 3 more of whom nobody wrote down the town or the company's.");
+        Groups(await LookAsync(team.Rep, "leads", new { groupBy = "town" })).Should().BeEquivalentTo(new Dictionary<string, int> { ["Genève"] = 1, ["Vevey"] = 1, ["No town"] = 3 });
+        (await LookAsync(team.Rep, "leads", new { town = "No town" })).GetProperty("total").GetInt32().Should().Be(3);
+
+        // Asked for by name, whoever may be the one is listed and not left out.
+        var anywhere = await LookAsync(team.Rep, "leads", new { town = "Vevey", words = "waits too" });
+        Names(anywhere).Should().Equal("Waits too");
+        anywhere.GetProperty("note").GetString().Should().Be(
+            "None with this name is known to be from there. Listed is one of whom nobody wrote down the town or the company's: it may be the one. 1 lead is from there, whatever the words.");
+
+        var nowhere = await LookAsync(team.Rep, "leads", new { town = "Bern", sources = new[] { "Website" } });
+        nowhere.GetProperty("total").GetInt32().Should().Be(0);
+        nowhere.GetProperty("note").GetString().Should().Be("No lead, and no lead's company, is written down in \"Bern\". Towns that are: Genève, Vevey. Not in this list: 1 more of whom nobody wrote down the town or the company's.");
+    }
+
     [Fact]
-    public async Task WhereNobodyWroteATownDown_ItSaysSo()
+    public async Task ALeadIsFromWhereItsCompanyIs_AndWhereNobodyKnowsItSaysSo()
+    {
+        await using var team = await OpenAsync();
+        await TownsAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task ALeadIsFromWhereItsCompanyIs_AndWhereNobodyKnowsItSaysSo_OnSqlServer() => OnSqlServerAsync(TownsAsync);
+
+    [Fact]
+    public async Task TheWordsAreAboutTheLead_AndNotWhoItIsGivenTo()
     {
         await using var team = await OpenAsync();
         await SeedAsync(team);
-        await team.App.ChangeAsync(db => { foreach (var lead in db.Leads) lead.City = null; });
 
-        var answer = await LookAsync(team.Rep, "leads", new { town = "Lausanne", sources = new[] { "Website" } });
-        answer.GetProperty("total").GetInt32().Should().Be(0);
-        answer.GetProperty("note").GetString().Should().Be("No lead has a town written down, so nobody can say who comes from there. Without \"town\", 2 fit.");
-        (await LookAsync(team.Rep, "leads", new { town = "No town" })).GetProperty("total").GetInt32().Should().Be(5);
+        (await LookAsync(team.Rep, "leads", new { words = "rené rep" })).GetProperty("total").GetInt32().Should().Be(0, "\"the leads called Rep\" are not all that René has");
+        Names(await LookAsync(team.Rep, "leads", new { words = new[] { "imported", "importiert", "said yes" } })).Should().BeEquivalentTo(["Imported", "Said yes"], "of several wordings one is enough");
+    }
+
+    [Fact]
+    public async Task AReasonThatTheOtherFiltersLeaveNobodyWithIsNoUnknownOne()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        var none = await LookAsync(team.Rep, "leads", new { lossReason = "fee", from = Day(-10) });
+        none.GetProperty("total").GetInt32().Should().Be(0);
+        none.GetProperty("note").GetString().Should().Be("Leads were lost for this reason, but none that the other filters leave.");
     }
 
     [Fact]
@@ -216,13 +272,13 @@ public class AssistantLeadsTests
         called.GetProperty("nextStep").GetString().Should().Be("Book the meeting. They asked for a follow-up.");
         called.GetProperty("company").GetString().Should().Be("Crédit Alpin");
         called.GetProperty("owner").GetString().Should().Be("René Rep");
-        called.GetProperty("lastContact").GetString().Should().Be(Day(-5));
+        called.GetProperty("lastContact").GetString().Should().Be($"{Day(-5)}, how is not known", "of a day that somebody typed in, nobody can say more");
         called.GetProperty("waitingDays").ValueKind.Should().Be(JsonValueKind.Null, "somebody answered it");
 
         var waits = (await LookAsync(claude, "leads", new { words = "waits longest" })).GetProperty("items")[0];
         waits.GetProperty("waitingDays").GetInt32().Should().Be(9);
         waits.GetProperty("nextStep").GetString().Should().StartWith("Make the first call");
-        waits.GetProperty("lastContact").ValueKind.Should().Be(JsonValueKind.Null);
+        waits.GetProperty("lastContact").GetString().Should().Be("no call, meeting or e-mail written down");
         waits.GetProperty("phone").GetString().Should().Be("+41 22 555 01 01");
         var place = (await LookAsync(claude, "leads", new { words = "said yes" })).GetProperty("items")[0];
         (place.GetProperty("phone").GetString(), place.GetProperty("email").GetString()).Should().Be(("+41 79 555 03 03", "ueli@example.com"), "a place is reached through its contact person");
@@ -269,7 +325,6 @@ public class AssistantLeadsTests
     [InlineData("""{"statuses":["New","Hot"]}""", "There is no status \"Hot\". Choose one of: New, Contacted, Contract Pending, Lost / Not Interested, Signed.")]
     [InlineData("""{"sources":["Radio"]}""", "There is no source \"Radio\". Choose one of: Fair, ")]
     [InlineData("""{"steps":["Negotiation"]}""", "There is no step \"Negotiation\". Choose one of: Outreach, Meeting, Contract, Signature, Deposit, No step.")]
-    [InlineData("""{"town":"Bern"}""", "There is no town \"Bern\". Choose one of: ")]
     [InlineData("""{"tag":"Tennis"}""", "There is no tag \"Tennis\". Choose one of: Golf, VIP.")]
     [InlineData("""{"lossReason":"weather"}""", "There is no reason \"weather\". Choose one of: ")]
     [InlineData("""{"state":"won"}""", "There is no state \"won\". Choose one of: open, lost, converted, all.")]

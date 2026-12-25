@@ -15,26 +15,11 @@ namespace ACI.WebApi.Tests;
 /// </summary>
 public class AssistantFindOnSqlServerTests
 {
-    private static async Task RunAsync(Func<FindWorld, string, Task> test)
-    {
-        await SqlServerApp.WaitForServerAsync();
-        var database = await SqlServerApp.NewDatabaseAsync();
-        try
-        {
-            await using var world = await OpenAsync(app: SqlServerApp.Start(database));
-            await test(world, database);
-        }
-        finally
-        {
-            await SqlServerApp.DropDatabaseAsync(database);
-        }
-    }
-
     private static async Task<int> FoundAsync(HttpClient client, string words, params string[] kinds) =>
         (await AskAsync(client, "search", new { words = new[] { words }, kinds })).GetProperty("counts").EnumerateObject().Sum(c => c.Value.GetInt32());
 
     [SqlServerFact]
-    public Task ItAnswersAsItDoesInMemory() => RunAsync(async (world, _) =>
+    public Task ItAnswersAsItDoesInMemory() => OnSqlServerAsync(async (world, _) =>
     {
         await using var inMemory = await OpenAsync();
         var record = (FindWorld w, string kind) => new { kind, id = w.Ids[kind] };
@@ -44,9 +29,11 @@ public class AssistantFindOnSqlServerTests
             ("activity", _ => new { }),
             ("activity", w => new { who = w.Ben.Id, from = "2020-01-01", to = "2050-01-01", types = new[] { "note", "call", "meeting" }, words = "Keller", take = 2, page = 2 }),
             ("activity", _ => new { who = "me", direction = "inbound" }),
+            ("activity", _ => new { words = new[] { "boat dock", "visit", "morning" }, perPerson = true }),
             ("changes", w => new { who = w.Ben.Id, from = "2020-01-01T00:00:00Z", to = "2050-01-01" }),
             ("changes", _ => new { words = "Keller membership" }),
-            ("known", _ => new { people = new object[] { new { name = "Käthi Keller" }, new { emails = new[] { "KAETHI@example.com" } } } }),
+            ("known", _ => new { people = new object[] { new { name = "Käthi Keller" }, new { emails = new[] { "KAETHI@example.com" } }, new { name = "Garage Perret" } } }),
+            ("companies", _ => new { words = "perret" }),
         };
         questions.AddRange(new[] { "lead", "contact", "company", "deal" }.Select(kind => ("activity", (Func<FindWorld, object>)(w => new { record = record(w, kind) }))));
         questions.AddRange(new[] { "lead", "contact", "company", "deal", "task" }.Select(kind => ("changes", (Func<FindWorld, object>)(w => new { record = record(w, kind) }))));
@@ -57,8 +44,8 @@ public class AssistantFindOnSqlServerTests
             foreach (var kind in LookKinds.All) answers.Add((await w.RecordAsync(who(w), kind)).GetRawText());
             foreach (var address in new[] { "people", "choices" }) answers.Add((await ReadAsync(await who(w).GetAsync($"/api/assistant/look/{address}"))).GetRawText());
             foreach (var (address, ask) in questions) answers.Add((await AskAsync(who(w), address, ask(w))).GetRawText());
-            // Two worlds have their own ids, and the history the moment each was made.
-            return answers.ConvertAll(a => Regex.Replace(a, "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\"when\":\"[^\"]*\"(?=,\"who\":[^,]*,\"action\")", "#"));
+            // Two worlds have their own ids, and the history the moment each was made. SQL Server writes 12500 as 12500.00.
+            return answers.ConvertAll(a => Regex.Replace(Regex.Replace(a, "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\"when\":\"[^\"]*\"(?=,\"who\":[^,]*,\"action\")", "#"), "\\.0+(?=[,}])", ""));
         }
 
         foreach (var who in new Func<FindWorld, HttpClient>[] { w => w.Anna.Client, w => w.Ben.Client })
@@ -67,7 +54,7 @@ public class AssistantFindOnSqlServerTests
     });
 
     [SqlServerFact]
-    public Task WhatAnotherServerHidOrDeletedIsNotFoundWhileThisOneStillHasItsCopy() => RunAsync(async (world, database) =>
+    public Task WhatAnotherServerHidOrDeletedIsNotFoundWhileThisOneStillHasItsCopy() => OnSqlServerAsync(async (world, database) =>
     {
         var deal = world.Ids["deal"];
         (await FoundAsync(world.Vera.Client, "Company membership", "deal")).Should().Be(1);
@@ -83,7 +70,7 @@ public class AssistantFindOnSqlServerTests
     });
 
     [SqlServerFact]
-    public Task WhatIsSavedInATransactionIsFoundOnceThatIsDone() => RunAsync(async (world, database) =>
+    public Task WhatIsSavedInATransactionIsFoundOnceThatIsDone() => OnSqlServerAsync(async (world, database) =>
     {
         // As the real database is set: who reads does not wait for who writes, and sees what was there before.
         await SqlServerApp.ExecuteAsync("master", $"ALTER DATABASE [{database}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE");
@@ -100,7 +87,7 @@ public class AssistantFindOnSqlServerTests
     });
 
     [SqlServerFact]
-    public Task ARecordDeletedInTheAppIsGoneFromTheSearch() => RunAsync(async (world, _) =>
+    public Task ARecordDeletedInTheAppIsGoneFromTheSearch() => OnSqlServerAsync(async (world, _) =>
     {
         (await FoundAsync(world.Anna.Client, "Garage Perret")).Should().BeGreaterThan(0);
 

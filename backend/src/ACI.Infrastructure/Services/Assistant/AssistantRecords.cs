@@ -132,7 +132,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("queue", l.QueueName);
         page.Fact("score", l.LeadScore);
         page.Fact("created", who.Day(l.CreatedAtUtc));
-        page.Fact("lastContact", (await LastTalks.OfLeadsAsync(_db, [id], who.UserId, who.Org, ct)).TryGetValue(id, out var spoken) ? who.Day(spoken) : null);
+        page.Fact("lastContact", (await LastTalks.OfLeadsAsync(_db, [id], who.UserId, who.Org, who.Zone, ct))[id].In(who.Zone));
         page.Fact("converted", who.Day(l.ConvertedAtUtc));
         page.Fact("tracker", LeadTracker.Describe(l.PipelineState));
         // Where it stands, or was lost. The tracker of one lost by its status alone is empty, and would say to call them for the first time.
@@ -170,12 +170,15 @@ public sealed partial class AssistantRecords : IAssistantRecords
         var page = new Page(LookKinds.Deal, id, d.Name, d.IsWon switch { true => "Won", false => "Lost", _ => d.DealStageName ?? d.Stage ?? "Open" }) { Version = d.Version };
         page.Fact("amount", LookText.Money(d.Amount, d.Currency));
         page.Fact("stage", d.DealStageName ?? d.Stage);
+        page.Fact("nextStage", d.IsWon != null ? null : await _db.DealStages.AsNoTracking().Where(s => s.Id == d.DealStageId)
+            .Select(here => _db.DealStages.Where(s => s.PipelineId == here.PipelineId && !s.IsLost && s.DisplayOrder > here.DisplayOrder).OrderBy(s => s.DisplayOrder).Select(s => s.Name).FirstOrDefault()).FirstOrDefaultAsync(ct));
         page.Fact("pipeline", d.PipelineName);
         page.Fact("probability", d.Probability);
         page.Fact("owner", d.AssigneeName);
         page.Fact("madeBy", d.AssigneeId != null ? null : await _db.Deals.Where(x => x.Id == id).Select(x => x.User.Name).FirstOrDefaultAsync(ct));
         page.Fact("company", d.CompanyName);
         page.Fact("contact", d.ContactName);
+        page.Fact("contactsCompany", d.CompanyId != null ? null : await _db.Contacts.AsNoTracking().Where(c => c.Id == d.ContactId).Select(c => c.Company!.Name).FirstOrDefaultAsync(ct));
         page.Fact("private", d.IsPrivate ? true : null);
         page.Fact("about", LookText.Clip(d.Description));
         page.Fact("created", who.Day(d.CreatedAtUtc));
@@ -184,7 +187,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("closedOn", d.IsWon == null ? null : who.Day(d.ClosedAtUtc));
         // A deal opened again keeps the reason it was once lost for.
         page.Fact("lossReason", d.IsWon == false ? LookText.Join(": ", d.ClosedReasonCategory, d.ClosedReason) : null);
-        page.Fact("lastContact", (await LastTalks.OfDealsAsync(_db, [id], who.UserId, who.Org, ct)).TryGetValue(id, out var spoken) ? who.Day(spoken) : null);
+        page.Fact("lastContact", (await LastTalks.OfDealsAsync(_db, [id], who.UserId, who.Org, who.Zone, ct))[id].In(who.Zone));
         page.Fact("quietSince", d.IsStale ? who.Day(d.IdleSinceUtc) : null);
 
         var moves = await _deals.GetStageHistoryAsync(id, who.UserId, who.Org, ct);
@@ -224,7 +227,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("prefers", c.PreferredContactMethod);
         page.Fact("about", LookText.Clip(c.Description));
         page.Fact("created", who.Day(c.CreatedAtUtc));
-        page.Fact("lastContact", (await LastTalks.OfContactsAsync(_db, [id], who.UserId, who.Org, ct)).TryGetValue(id, out var spoken) ? who.Day(spoken) : null);
+        page.Fact("lastContact", (await LastTalks.OfContactsAsync(_db, [id], who.UserId, who.Org, who.Zone, ct))[id].In(who.Zone));
         page.Fact("emailSequence", await SequenceAsync("contact", id, who, ct));
         await FlexAsync(page, RecordTypes.Contact, who, ct);
 
@@ -255,7 +258,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("place", c.Location);
         page.Fact("about", LookText.Clip(c.Description));
         page.Fact("created", who.Day(c.CreatedAtUtc));
-        page.Fact("lastContact", who.Day(await LastTalks.OfCompanyAsync(_db, id, who.UserId, who.Org, ct)));
+        page.Fact("lastContact", (await LastTalks.OfCompaniesAsync(_db, [id], who.UserId, who.Org, who.Zone, ct))[id].In(who.Zone));
         await FlexAsync(page, RecordTypes.Company, who, ct);
 
         await PeopleAsync(page, id, who, ct);
@@ -275,7 +278,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         if (found.IsFailure) return null;
         var t = found.Value;
         var page = new Page(LookKinds.Task, id, t.Title, LookText.Words(t.Status));
-        page.Fact("due", who.Day(t.DueDateUtc));
+        page.Fact("due", AssistantWorkReads.DueOf(t.DueDateUtc, who.Zone));
         page.Fact("late", t.Status is not ("completed" or "cancelled") && who.IsLate(t.DueDateUtc) ? true : null);
         page.Fact("reminder", t.ReminderDateUtc);
         page.Fact("priority", t.Priority == "none" ? null : t.Priority);
@@ -302,7 +305,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
             .Select(x => new
             {
                 x.Title, x.Status, x.CounterpartyName, x.CounterpartyEmail, x.MembershipTier, x.LeadId, x.DealId,
-                x.CreatedAtUtc, x.SentAtUtc, x.FirstViewedAtUtc, x.ClientSignedAtUtc, x.CounterSignedAtUtc,
+                x.CreatedAtUtc, x.SentAtUtc, x.FirstViewedAtUtc, x.ClientSignedAtUtc, x.CounterSignedAtUtc, x.UpdatedAtUtc, HasReason = x.ClosedReason != null,
             }).FirstOrDefaultAsync(ct);
         if (c == null) return null;
         var page = new Page(LookKinds.Contract, id, c.Title, LookText.Words(c.Status));
@@ -314,6 +317,9 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("opened", who.Day(c.FirstViewedAtUtc));
         page.Fact("signedByThem", who.Day(c.ClientSignedAtUtc));
         page.Fact("signedByUs", who.Day(c.CounterSignedAtUtc));
+        // Nothing changes on it any more once it has ended. Why it did is not told: only that somebody wrote it down.
+        page.Fact(c.Status == ContractStatuses.Declined ? "declinedOn" : "voidedOn", c.Status is ContractStatuses.Declined or ContractStatuses.Voided ? who.Day(c.UpdatedAtUtc) : null);
+        page.Fact("reasonWritten", c.HasReason ? true : null);
         page.Fact("waitingDays", c.Status == ContractStatuses.Sent && c.SentAtUtc is DateTime sent ? who.Today.DayNumber - RegionalSettings.TodayIn(who.Zone, sent).DayNumber : null);
         await LeadsAsync(page, l => l.Id == c.LeadId, who, ct);
         await DealsAsync(page, d => d.Id == c.DealId, who, ct);

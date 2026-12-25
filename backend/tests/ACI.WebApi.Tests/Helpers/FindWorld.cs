@@ -55,6 +55,24 @@ public sealed class FindWorld : IAsyncDisposable
 
     public ValueTask DisposeAsync() => App.DisposeAsync();
 
+    /// <summary>A test on a real SQL Server, which is told the name of its database.</summary>
+    public static async Task OnSqlServerAsync(Func<FindWorld, string, Task> test)
+    {
+        await SqlServerApp.WaitForServerAsync();
+        var database = await SqlServerApp.NewDatabaseAsync();
+        try
+        {
+            await using var world = await OpenAsync(app: SqlServerApp.Start(database));
+            await test(world, database);
+        }
+        finally
+        {
+            await SqlServerApp.DropDatabaseAsync(database);
+        }
+    }
+
+    public static Task OnSqlServerAsync(Func<FindWorld, Task> test) => OnSqlServerAsync((world, _) => test(world));
+
     private async Task<(HttpClient, Guid)> JoinAsync(string email, OrgMemberRole role)
     {
         var (client, id) = await SignInAsync(App, email);

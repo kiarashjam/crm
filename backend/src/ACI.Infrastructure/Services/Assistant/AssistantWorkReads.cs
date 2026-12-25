@@ -34,6 +34,9 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
 
         /// <summary>By the calendar, as people count how long somebody waits: who came yesterday evening has waited one day.</summary>
         public int DaysSince(DateTime utc) => DayOf(Now).DayNumber - DayOf(utc).DayNumber;
+
+        /// <summary>An amount without a currency is in the workspace's.</summary>
+        public string CurrencyOf(string? currency) => string.IsNullOrWhiteSpace(currency) ? Currency : currency.Trim().ToUpperInvariant();
     }
 
     private async Task<Place> PlaceAsync(Guid organizationId, CancellationToken ct)
@@ -45,21 +48,22 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
     /// <summary>Reads what somebody asked for, and keeps the first thing that cannot be asked here.</summary>
     private sealed class Asked
     {
-        private const int MaxLetters = 100;
-
         public Asked(AssistantWorkQuery query)
         {
-            Take = Math.Clamp(query.Take ?? 20, 1, 100);
+            Take = Math.Clamp(query.Take ?? 20, 0, 100);
             Page = Math.Clamp(query.Page ?? 1, 1, 100_000);
-            ListsRows = query.Take != null || query is AssistantToDoQuery;
-            if (query.Words?.Length > MaxLetters) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Use at most {MaxLetters} letters for the words."));
-            else Words = new LookWords(query.Words);
+            ListsRows = query.Take is > 0 || query is AssistantToDoQuery or AssistantCompanyQuery;
+            if (query.Words?.Count > LookWords.MaxWordings) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Give at most {LookWords.MaxWordings} wordings."));
+            else if (query.Words?.Any(w => w.Length > LookWords.MaxLetters) == true) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Use at most {LookWords.MaxLetters} letters for the words."));
+            else Words = LookWords.OneOf(query.Words ?? []);
         }
 
         public Error? Refusal { get; private set; }
 
-        /// <summary>What there is to say when a filter had nothing to choose from.</summary>
+        /// <summary>What there is to say about what a filter left.</summary>
         public string? Note { get; private set; }
+
+        public void Say(string? note) => Note = LookText.Join(" ", Note, note);
 
         public int Take { get; }
         public int Page { get; }
@@ -99,7 +103,10 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
             return asked.SelectMany(one => Pick(what, one, there, t => t) ?? []).Select(MatchKeys.Fold).ToHashSet();
         }
 
-        /// <summary>Of what people typed by hand, folded: just this, else all that hold it. An unknown word is refused; when nobody typed anything there is no word to know.</summary>
+        /// <summary>
+        /// Of what people typed by hand, folded: just this, else all that hold it. A word that is nowhere is refused, and so
+        /// <paramref name="there"/> is all there is, whatever the other filters leave; when nobody typed anything there is no word to know.
+        /// </summary>
         /// <param name="without">How those without any are called.</param>
         /// <param name="nobody">What to say when all are without.</param>
         public IReadOnlySet<string>? PickTyped(string what, string? asked, IReadOnlyCollection<string> there, string without, string nobody)
@@ -108,11 +115,28 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
             if (wanted.Length == 0) return null;
             if (wanted != MatchKeys.Fold(without) && there.All(t => t == without))
             {
-                Note ??= nobody;
+                Say(nobody);
                 return new HashSet<string>();
             }
-            var holding = there.Select(MatchKeys.Fold).Where(t => t.Contains(wanted)).ToHashSet();
+            var holding = Holding(wanted, there);
             if (holding.Count == 0) Pick(what, asked, there, t => t);
+            return holding;
+        }
+
+        /// <summary>The same for a town, folded. That nobody is from there is an answer and no mistake, so it is said and not refused.</summary>
+        public IReadOnlySet<string>? PickTown(string? asked, IEnumerable<string?> there, string whose)
+        {
+            if (Blank(asked) is not { } town) return null;
+            var towns = there.OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
+            var holding = Holding(MatchKeys.Fold(town), towns.Append(NoTown));
+            if (holding.Count == 0) Say($"No {whose} is written down in \"{town}\". Towns that are: {LookText.Join(", ", [.. towns.Take(20)]) ?? "none"}.");
+            return holding;
+        }
+
+        /// <summary>What was typed just so, else all that hold it.</summary>
+        private static HashSet<string> Holding(string wanted, IEnumerable<string> there)
+        {
+            var holding = there.Select(MatchKeys.Fold).Where(t => t.Contains(wanted)).ToHashSet();
             return holding.Contains(wanted) ? new HashSet<string> { wanted } : holding;
         }
 
@@ -151,9 +175,19 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
         return (shown.Select(g => tell == null ? g.Group : tell(g.Group, g.Rows)).ToList(), groups.Count - before > MaxGroups ? groups.Count - before - MaxGroups : null);
     }
 
+    /// <summary>What is the same in all of them, by the field of a row; null of one alone, or when they have nothing in common.</summary>
+    private static IReadOnlyDictionary<string, string>? AllHave<T>(IReadOnlyCollection<T> found, params (string Field, Func<T, string?> Of)[] fields)
+    {
+        if (found.Count < 2) return null;
+        var same = fields.Select(f => (f.Field, Values: found.Select(f.Of).Distinct().Take(2).ToList())).Where(f => f.Values is [not null]).ToDictionary(f => f.Field, f => f.Values[0]!);
+        return same.Count == 0 ? null : same;
+    }
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
     private static string MonthOf(DateOnly? day) => day is DateOnly d ? $"{d:yyyy-MM}" : "No day";
 
-    private static IReadOnlyDictionary<string, decimal> Sum(IEnumerable<(string Currency, decimal? Amount)> money) =>
+    internal static IReadOnlyDictionary<string, decimal> Sum(IEnumerable<(string Currency, decimal? Amount)> money) =>
         money.Where(m => m.Amount != null)
             .GroupBy(m => m.Currency, (currency, all) => (Currency: currency, Total: Math.Round(all.Sum(m => m.Amount!.Value), 2)))
             .OrderByDescending(s => s.Total).ThenBy(s => s.Currency, StringComparer.Ordinal)

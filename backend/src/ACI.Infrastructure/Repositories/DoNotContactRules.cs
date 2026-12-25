@@ -53,4 +53,12 @@ internal static class DoNotContactRules
         return leads.Where(l => stopped.Any(c => c.Id == l.PersonId || c.ConvertedFromLeadId == l.Id || (l.Address.Length > 0 && Normalize(c.Email) == l.Address)))
             .Select(l => l.Id).ToHashSet();
     }
+
+    /// <summary>Which of these contacts are do not contact, or share the address of one that is.</summary>
+    public static async Task<HashSet<Guid>> ContactsAsync(AppDbContext db, Guid? organizationId, IReadOnlyCollection<Guid> contactIds, CancellationToken ct)
+    {
+        var contacts = db.Contacts.AsNoTracking().Where(c => c.OrganizationId == organizationId);
+        return (await contacts.Where(c => contactIds.Contains(c.Id) && (c.DoNotContact || (c.Email.Trim() != "" && contacts.Any(x => x.DoNotContact && x.Email.Trim().ToLower() == c.Email.Trim().ToLower()))))
+            .Select(c => c.Id).ToListAsync(ct)).ToHashSet();
+    }
 }

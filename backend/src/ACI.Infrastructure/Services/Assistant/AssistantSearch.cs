@@ -6,6 +6,7 @@ using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 using Assistant.Search;
 using Microsoft.EntityFrameworkCore;
+using TaskStatus = ACI.Domain.Enums.TaskStatus;
 
 namespace ACI.Infrastructure.Services.Assistant;
 
@@ -27,8 +28,6 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// </remarks>
 public sealed class AssistantSearch : IAssistantSearch
 {
-    private const int MaxWordings = 6;
-    private const int MaxLetters = 100;
     private const int Long = 2000; // of a longer text its beginning is enough
     private const int DaysBack = 400; // older bookings are not what anybody means
     private const int FirstWords = 100; // of an e-mail, to know it again
@@ -50,8 +49,8 @@ public sealed class AssistantSearch : IAssistantSearch
     {
         var words = (query.Words ?? []).Where(w => !string.IsNullOrWhiteSpace(w)).ToList();
         if (words.Count == 0) return DomainErrors.AssistantFind.Invalid("Say in words what to look for.");
-        if (words.Count > MaxWordings || words.Any(w => w.Length > MaxLetters))
-            return DomainErrors.AssistantFind.Invalid($"Say it in at most {MaxWordings} ways, each of at most {MaxLetters} letters.");
+        if (words.Count > LookWords.MaxWordings || words.Any(w => w.Length > LookWords.MaxLetters))
+            return DomainErrors.AssistantFind.Invalid($"Say it in at most {LookWords.MaxWordings} ways, each of at most {LookWords.MaxLetters} letters.");
         // A kind that only our other systems have, or a module that is off, is no mistake: "looked" says what was searched.
         if (query.Kinds?.FirstOrDefault(k => !SearchIndex.Kinds.Contains(k)) is { } unknown)
             return DomainErrors.AssistantFind.UnknownChoice("kind", unknown, LookKinds.All);
@@ -59,17 +58,28 @@ public sealed class AssistantSearch : IAssistantSearch
         var (index, visible, looked) = await OpenAsync(query.Kinds, userId, organizationId, ct);
         var answer = index.Find(words, Math.Clamp(query.Take ?? 10, 1, 100), visible);
 
-        // Whether they were contacted is asked for now and for this person: the copy is the whole team's, and a talk can be on a private deal.
+        // Whether they were contacted, and which task of theirs is late, is asked for now and for this person: the copy is the whole team's, and a talk can be on a private deal.
         var zone = await _workspace.ZoneAsync(organizationId, ct);
         List<Guid> Of(string kind) => answer.Found.Where(h => h.Kind == kind).Select(h => Guid.Parse(h.Id)).ToList();
-        var talks = new Dictionary<string, IReadOnlyDictionary<Guid, DateTime>>
+        var (leads, contacts, deals) = (Of(LookKinds.Lead), Of(LookKinds.Contact), Of(LookKinds.Deal));
+        var talks = new Dictionary<string, IReadOnlyDictionary<Guid, LastTalk>>
         {
-            [LookKinds.Lead] = await LastTalks.OfLeadsAsync(_db, Of(LookKinds.Lead), userId, organizationId, ct),
-            [LookKinds.Contact] = await LastTalks.OfContactsAsync(_db, Of(LookKinds.Contact), userId, organizationId, ct),
-            [LookKinds.Deal] = await LastTalks.OfDealsAsync(_db, Of(LookKinds.Deal), userId, organizationId, ct),
+            [LookKinds.Lead] = await LastTalks.OfLeadsAsync(_db, leads, userId, organizationId, zone, ct),
+            [LookKinds.Contact] = await LastTalks.OfContactsAsync(_db, contacts, userId, organizationId, zone, ct),
+            [LookKinds.Deal] = await LastTalks.OfDealsAsync(_db, deals, userId, organizationId, zone, ct),
         };
-        string? Detail(SearchHit h) => !talks.TryGetValue(h.Kind, out var last) ? h.Detail
-            : LookText.Join(", ", h.Detail, $"last contact {(last.TryGetValue(Guid.Parse(h.Id), out var at) ? LookText.Day(at, zone) : "never")}");
+        var today = RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(zone, DateTime.UtcNow), zone);
+        var late = (await _db.TaskItems.AsNoTracking().VisibleTo(_db, userId, organizationId)
+            .Where(t => !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled && t.DueDateUtc < today
+                && ((t.LeadId != null && leads.Contains(t.LeadId.Value)) || (t.ContactId != null && contacts.Contains(t.ContactId.Value)) || (t.DealId != null && deals.Contains(t.DealId.Value))))
+            .Select(t => new { t.Title, t.DueDateUtc, t.LeadId, t.ContactId, t.DealId }).ToListAsync(ct))
+            .SelectMany(t => new[] { t.LeadId, t.ContactId, t.DealId }.OfType<Guid>().Select(on => (On: on, t.Title, Due: t.DueDateUtc!.Value))).OrderBy(t => t.Due).ToLookup(t => t.On);
+        string? Detail(SearchHit h)
+        {
+            var id = Guid.Parse(h.Id);
+            return !talks.TryGetValue(h.Kind, out var last) ? h.Detail : LookText.Join(", ",
+                [h.Detail, .. late[id].Take(2).Select(t => $"task \"{LookText.Clip(t.Title, FirstWords)}\" late since {LookText.Day(t.Due, zone)}"), $"last contact: {last[id].In(zone)}"]);
+        }
         return new LookFoundDto(
             answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, Detail(h), h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
             answer.Counts, answer.Words, looked);
@@ -121,7 +131,8 @@ public sealed class AssistantSearch : IAssistantSearch
         var leads = await _db.Leads.AsNoTracking().Where(l => l.OrganizationId == org)
             .Select(l => new { l.Id, l.Name, l.Email, l.Phone, l.CompanyId, l.JobTitle, l.City, l.Source, l.Status, l.ContactPersonName, l.ContactPersonEmail, l.ContactPersonPhone, l.Description, l.CreatedAtUtc }).ToListAsync(ct);
         var deals = await _db.Deals.AsNoTracking().Where(d => d.OrganizationId == org)
-            .Select(d => new { d.Id, d.Name, d.CompanyId, d.ContactId, d.Amount, d.Description, Stage = d.DealStage != null ? d.DealStage.Name : d.Stage, d.IsPrivate, d.CreatedAtUtc }).ToListAsync(ct);
+            .Select(d => new { d.Id, d.Name, d.CompanyId, d.ContactId, d.Amount, d.Currency, d.Description, Stage = d.DealStage != null ? d.DealStage.Name : d.Stage, d.IsWon, d.IsPrivate, d.CreatedAtUtc }).ToListAsync(ct);
+        var currency = await _db.Organizations.AsNoTracking().Where(o => o.Id == org).Select(o => o.Currency).FirstOrDefaultAsync(ct);
         var companyNames = companies.ToDictionary(c => c.Id, c => c.Name);
         var contactNames = contacts.ToDictionary(c => c.Id, c => c.Name);
         var leadNames = sales ? leads.ToDictionary(l => l.Id, l => l.Name) : [];
@@ -156,7 +167,7 @@ public sealed class AssistantSearch : IAssistantSearch
         foreach (var d in deals)
         {
             var (company, contact) = (NameOf(companyNames, d.CompanyId), NameOf(contactNames, d.ContactId));
-            Add(LookKinds.Deal, d.Id, d.Name, Say(company, contact, d.Stage), d.CreatedAtUtc,
+            Add(LookKinds.Deal, d.Id, d.Name, Say(company, contact, LookText.Money(d.Amount, string.IsNullOrWhiteSpace(d.Currency) ? currency : d.Currency), d.IsWon switch { true => "won", false => "lost", _ => d.Stage }), d.CreatedAtUtc,
                 [new("name", d.Name, 1), new("company", company, 0.9), new("contact", contact, 0.9), new("about", d.Description, 0.6), .. Own(d.Id)], amount: d.Amount, deal: d.Id);
         }
 
