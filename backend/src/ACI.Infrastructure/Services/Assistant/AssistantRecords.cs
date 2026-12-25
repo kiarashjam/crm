@@ -264,7 +264,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         await DealsAsync(page, d => d.CompanyId == id, who, ct);
         await TasksAsync(page, t => t.Contact!.CompanyId == id || t.Deal!.CompanyId == id || t.Lead!.CompanyId == id, who, ct);
         await PrivateEventsAsync(page, e => e.CompanyId == id, who, ct);
-        await CompanyMembershipAsync(page, id, who, ct);
+        await CompanyMembershipsAsync(page, id, who, ct);
         await TimelineAsync(page, await _db.EntriesOnAsync(LookKinds.Company, id, who.Org, ct), who, ct);
         return page;
     }

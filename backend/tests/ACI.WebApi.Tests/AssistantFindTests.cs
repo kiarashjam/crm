@@ -173,6 +173,30 @@ public class AssistantFindTests
     }
 
     [Fact]
+    public async Task ACompanySaysWhichMembershipsItHas_AndWhetherTheyRenew()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            ClubCorporateMembership Held(string name, int started, string status = CorporateMembershipStatuses.Active, bool notRenewing = false) => new()
+            {
+                Id = Guid.NewGuid(), OrganizationId = w.Club, CompanyId = w.Ids["company"], CompanyName = "Garage Perret SA", Name = name, Seats = 5, Status = status, NotRenewing = notRenewing,
+                StartsAtUtc = Now.AddDays(started), RenewsAtUtc = Now.AddDays(started + 365),
+            };
+            var gold = Held("Corporate Gold", -90);
+            db.ClubCorporateMemberships.AddRange(gold, Held("Crew", -60, notRenewing: true), Held("Trial", -30, CorporateMembershipStatuses.Ended));
+            db.ClubCorporateNominees.Add(new ClubCorporateNominee { Id = Guid.NewGuid(), OrganizationId = w.Club, CorporateMembershipId = gold.Id, MemberId = w.Ids["member"], MemberName = "Bruno Aebi", AddedAtUtc = Now });
+        });
+
+        var company = await world.RecordAsync(world.Vera.Client, "company");
+
+        Fact(company, "clubMembership").Should().Be($"Crew, Active, 0 of 5 seats taken, ends {Day(Now.AddDays(305))}; Corporate Gold, Active, 1 of 5 seats taken, renews {Day(Now.AddDays(275))}");
+        Related(company).Should().Contain(("member", "Bruno Aebi"));
+
+        await world.App.ChangeAsync(db => { foreach (var m in db.ClubCorporateMemberships.ToList()) m.Status = CorporateMembershipStatuses.Ended; });
+        Fact(await world.RecordAsync(world.Vera.Client, "company"), "clubMembership").Should().Be("Trial, Ended", "without one that runs, the last one there was");
+    }
+
+    [Fact]
     public async Task ADealSaysHowLongItStoodInEachStage()
     {
         await using var world = await OpenAsync((w, db) => db.Deals.Single(d => d.Id == w.Ids["deal"]).ClosedReason = "Too dear");

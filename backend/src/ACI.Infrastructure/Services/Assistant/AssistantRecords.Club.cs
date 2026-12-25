@@ -226,17 +226,24 @@ public sealed partial class AssistantRecords
                 LookText.Join(", ", who.Time(b.StartAtUtc), LookText.Count(b.PartySize, "person", "people"), LookText.Words(b.Status)), b.StartAtUtc);
     }
 
-    /// <summary>A company that pays for memberships: its seats, and who has them.</summary>
-    private async Task CompanyMembershipAsync(Page page, Guid companyId, Asker who, CancellationToken ct)
+    /// <summary>The memberships a company pays for, or the last one when none runs: their seats, who has them, and whether they renew.</summary>
+    private async Task CompanyMembershipsAsync(Page page, Guid companyId, Asker who, CancellationToken ct)
     {
         if (!who.Club) return;
-        var membership = await _db.ClubCorporateMemberships.AsNoTracking().Where(c => c.OrganizationId == who.Org && c.CompanyId == companyId)
-            .OrderByDescending(c => c.StartsAtUtc).Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc }).FirstOrDefaultAsync(ct);
-        if (membership == null) return;
+        var all = await _db.ClubCorporateMemberships.AsNoTracking().Where(c => c.OrganizationId == who.Org && c.CompanyId == companyId)
+            .OrderByDescending(c => c.StartsAtUtc).Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.NotRenewing, c.RenewsAtUtc }).ToListAsync(ct);
+        var running = all.Where(c => c.Status == CorporateMembershipStatuses.Active).ToList();
+        if (running.Count == 0)
+        {
+            page.Fact("clubMembership", all.Select(c => $"{c.Name}, {c.Status}").FirstOrDefault());
+            return;
+        }
+        var ids = running.Select(c => c.Id).ToList();
         var people = await _db.ClubCorporateNominees.AsNoTracking()
-            .Where(n => n.OrganizationId == who.Org && n.CorporateMembershipId == membership.Id && n.RemovedAtUtc == null)
-            .Select(n => new { n.MemberId, n.MemberName, n.AddedAtUtc }).ToListAsync(ct);
-        page.Fact("clubMembership", LookText.Join(", ", membership.Name, membership.Status, $"{people.Count} of {membership.Seats} seats taken", $"renews {who.Day(membership.RenewsAtUtc)}"));
+            .Where(n => n.OrganizationId == who.Org && ids.Contains(n.CorporateMembershipId) && n.RemovedAtUtc == null)
+            .Select(n => new { n.CorporateMembershipId, n.MemberId, n.MemberName, n.AddedAtUtc }).ToListAsync(ct);
+        page.Fact("clubMembership", string.Join("; ", running.Select(c =>
+            $"{c.Name}, {c.Status}, {people.Count(p => p.CorporateMembershipId == c.Id)} of {c.Seats} seats taken, {(c.NotRenewing ? "ends" : "renews")} {who.Day(c.RenewsAtUtc)}")));
         foreach (var p in people) page.Relate(LookKinds.Member, p.MemberId, p.MemberName, "member through the company", p.AddedAtUtc);
     }
 }

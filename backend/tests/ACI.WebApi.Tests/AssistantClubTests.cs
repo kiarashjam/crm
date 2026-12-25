@@ -617,6 +617,9 @@ public class AssistantClubTests
         answer.GetRawText().Should().NotContainAny("123", "4938", "brothers", "example.com");
         Names(await LookAsync(owner, new { what = "private_events", from = Named(8) }), "title").Should().Equal("Wedding");
         (await LookAsync(owner, new { what = "private_events", state = "Confirmed" })).GetProperty("total").GetInt32().Should().Be(0);
+
+        await AnswerAsync(await owner.PutAsync($"/api/private-events/{party}", Body(new { resourceIds = new[] { terrace } })));
+        Items(await LookAsync(owner, new { what = "private_events" }))[0].GetProperty("spaces").EnumerateArray().Select(s => s.GetString()).Should().Equal(new[] { "Terrace" }, "it was moved out of the salon");
     }
 
     // ── counts ───────────────────────────────────────────────────────────────
