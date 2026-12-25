@@ -336,6 +336,8 @@ public class AssistantToDoTests
         rows["Wrote to us"].GetProperty("lastEntry").ValueKind.Should().Be(JsonValueKind.Null);
         rows["Wrote to us"].GetProperty("lastContact").GetString().Should().Be($"{Day(-9)}, call, Olga Owner; they wrote on {Day(-4)}");
         rows["Not reached"].GetProperty("lastContact").GetString().Should().Be($"{Day(-6)}, tried, nobody answered (from the tracker)");
+        rows["Has our contract"].GetProperty("lastContact").GetString().Should().Be("no call, meeting or e-mail written down", "a contract that is out does not say that anybody spoke to them");
+        rows["Waits for an answer"].GetProperty("lastContact").ValueKind.Should().Be(JsonValueKind.Null, "the reason says it");
 
         // The pages hold everybody once, in the same order.
         var paged = new List<string>();
