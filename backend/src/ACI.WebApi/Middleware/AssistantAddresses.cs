@@ -36,6 +36,10 @@ public static class AssistantAddresses
         "GET /api/members/lookup",
         "GET /api/reporting/summary",
         "GET /api/reporting/forecast",
+        // POST because of all they can be asked; they change nothing (AssistantSalesController, AssistantWorkController).
+        "POST /api/assistant/look/deals",
+        "POST /api/assistant/look/leads",
+        "POST /api/assistant/look/work",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

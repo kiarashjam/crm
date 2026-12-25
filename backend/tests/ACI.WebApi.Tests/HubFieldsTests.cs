@@ -193,6 +193,40 @@ public class HubFieldsTests
         Each(await List("/api/agent/brief", "now", "sections"), "key").Should().BeEquivalentTo("tasks", "stale_deals", "owing", "arrivals", "events", "renewals");
     }
 
+    [Fact]
+    public async Task Every_field_of_the_lists_of_work_is_still_there()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        await team.App.ChangeAsync(db =>
+        {
+            var now = DateTime.UtcNow;
+            var nora = new Lead { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora Novak", Email = "nora@example.com", Status = "New", CreatedAtUtc = now };
+            db.Leads.Add(nora);
+            db.Deals.Add(new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Nora's membership", CreatedAtUtc = now });
+            db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Title = "Call Nora", LeadId = nora.Id, CreatedAtUtc = now });
+            db.MeetingBookings.Add(new MeetingBooking { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, BookingId = "1", Status = MeetingBookingStatuses.Requested, StartsAtUtc = now, CreatedAtUtc = now, UpdatedAtUtc = now });
+            db.Contracts.Add(new Contract { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = nora.Id, Title = "Gold", CounterpartyName = "Nora Novak", CounterpartyEmail = "nora@example.com", Status = ContractStatuses.Sent, SentAtUtc = now, CreatedByUserId = team.OwnerId, CreatedAtUtc = now, UpdatedAtUtc = now });
+        });
+        var missing = new List<string>();
+        async Task Reads(string what, object question, string fields)
+        {
+            var answer = await ClubTeam.LookAsync(team.Owner, what, question);
+            missing.AddRange(fields.Split(' ').Where(field => !Has(answer, field)).Select(field => $"{what}: {field}"));
+        }
+
+        const string list = "total page state groups.key groups.count groups.id moreGroups monthOf items.id items.name items.company items.state items.owner items.lastContact items.lossReason";
+        await Reads("deals", new { groupBy = "stage", take = 20 }, $"{list} groups.sum sum withoutAmount items.contact items.amount items.currency items.stage items.pipeline items.closes items.closedOn "
+            + "items.created items.daysInStage items.quietSince");
+        await Reads("leads", new { groupBy = "status", take = 20 }, $"{list} items.town items.status items.step items.nextStep items.source items.came items.waitingDays items.score");
+        await Reads("work", new { what = "tasks" }, "total page who state items.id items.title items.status items.priority items.due items.dueAt items.late items.assignee items.about.kind items.about.id "
+            + "items.about.name items.repeats items.created items.finished");
+        await Reads("work", new { what = "next_steps" }, "total page who givenToNobody groups.key groups.count items.id items.name items.company items.status items.step items.action items.because items.owner "
+            + "items.lastContact");
+        await Reads("work", new { what = "meeting_requests" }, "total page who items.id items.leadId items.name items.startsAt items.minutes items.how items.place items.past items.asked items.waitingDays items.owner");
+        await Reads("work", new { what = "contracts_out" }, "total page who items.id items.title items.person items.waitsFor items.waitingDays items.sent items.sentBy items.leadId items.dealId");
+        missing.Should().BeEmpty();
+    }
+
     /// <summary>Whether the answer has this field, such as "items.name". In a list, one entry with it is enough.</summary>
     private static bool Has(JsonElement element, string field)
     {
