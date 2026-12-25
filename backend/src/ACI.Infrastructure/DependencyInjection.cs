@@ -21,8 +21,8 @@ public static class DependencyInjection
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? "Server=(localdb)\\mssqllocaldb;Database=ACI;Trusted_Connection=True;MultipleActiveResultSets=true";
 
-        services.AddDbContext<AppDbContext>(options =>
-            options.UseSqlServer(connectionString));
+        services.AddDbContext<AppDbContext>((provider, options) =>
+            options.UseSqlServer(connectionString).AddInterceptors(provider.GetRequiredService<ACI.Infrastructure.Services.Assistant.SearchFreshness>()));
 
         services.Configure<EmailSettings>(configuration.GetSection(EmailSettings.SectionName));
         services.AddSingleton<IEmailSender, SmtpEmailSender>();
@@ -242,6 +242,12 @@ public static class DependencyInjection
         services.AddScoped<IAssistantClub, ACI.Infrastructure.Services.Assistant.AssistantClub>();
         services.AddScoped<IAssistantNews, ACI.Infrastructure.Services.Assistant.AssistantNews>();
         services.AddScoped<IAssistantFigures, ACI.Infrastructure.Services.Assistant.AssistantFigures>();
+        services.AddScoped<IAssistantRecords, ACI.Infrastructure.Services.Assistant.AssistantRecords>();
+        services.AddScoped<IAssistantWorkspace, ACI.Infrastructure.Services.Assistant.AssistantWorkspace>();
+        services.AddScoped<IAssistantHistory, ACI.Infrastructure.Services.Assistant.AssistantHistory>();
+        services.AddScoped<IAssistantSearch, ACI.Infrastructure.Services.Assistant.AssistantSearch>();
+        services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchMemory>();
+        services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchFreshness>();
 
         services.AddDataProtection().SetApplicationName("ACI");
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();

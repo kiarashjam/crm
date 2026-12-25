@@ -67,6 +67,7 @@ public class EndpointPermissionTests
         ["AssistantClubController.*"] = "reads only: what Claude looks up about the club, as anyone in the workspace reads its pages",
         ["AssistantNewsController.News"] = "reads only: what changed, without the private deals of others",
         ["AssistantReasonsController.*"] = "reads only: why leads and deals were lost, without the private deals of others",
+        ["AssistantFindController.*"] = "reads only: a POST because of all it can be asked",
     };
 
     private sealed record Endpoint(Type Controller, MethodInfo Action, string Verb)

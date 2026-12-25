@@ -50,6 +50,13 @@ public static class AssistantAddresses
         "GET /api/automations",
         "GET /api/sequences",
         "GET /api/campaigns",
+        // Made for Claude (AssistantFindController): they only read, the POST ones too.
+        "GET /api/assistant/look/record/{kind}/{id:guid}",
+        "GET /api/assistant/look/people",
+        "GET /api/assistant/look/choices",
+        "POST /api/assistant/look/search",
+        "POST /api/assistant/look/activity",
+        "POST /api/assistant/look/changes",
     };
 
     public static readonly IReadOnlySet<string> Changing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

@@ -189,6 +189,9 @@ public class MeetingRequestTests
         var meeting = await TimelineMeetingAsync(club, lea);
         meeting.GetProperty("subject").GetString().Should().Be("Meeting with Léa Favre (RDV-7K2Q)");
         meeting.GetProperty("body").GetString().Should().Contain("How: At a hotel").And.Contain("Where: Beau-Rivage Palace, Lausanne").And.Contain("Approved in Cadence");
+        // Claude is given what they wrote apart from what the app wrote around it.
+        (await Json(await club.Owner.GetAsync($"/api/assistant/look/record/meeting/{id}"), "the meeting as Claude opens it"))
+            .GetProperty("strangers").GetProperty("message").GetString().Should().Be("Plutôt en fin de matinée.");
         (await PipelineAsync(club, lea)).Should().Contain("meeting_scheduled");
         // The owner answered it themselves: they are not told what they just did.
         (await BellAsync(club)).Should().NotContain("Meeting confirmed: Léa Favre");

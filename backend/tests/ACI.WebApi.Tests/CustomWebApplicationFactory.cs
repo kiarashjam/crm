@@ -66,9 +66,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
             // Add in-memory database for testing with a unique name per factory instance
             var dbName = $"TestDb_{Guid.NewGuid()}";
-            services.AddDbContext<AppDbContext>(options =>
+            services.AddDbContext<AppDbContext>((provider, options) =>
             {
-                options.UseInMemoryDatabase(dbName);
+                options.UseInMemoryDatabase(dbName).AddInterceptors(provider.GetRequiredService<ACI.Infrastructure.Services.Assistant.SearchFreshness>());
             });
 
             // Build service provider

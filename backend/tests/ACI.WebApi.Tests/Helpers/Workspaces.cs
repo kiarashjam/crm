@@ -51,7 +51,7 @@ public static class Workspaces
     }
 
     /// <summary>A workspace owned by <paramref name="ownerId"/>.</summary>
-    public static async Task<Guid> CreateAsync(CustomWebApplicationFactory factory, Guid ownerId, string name)
+    public static async Task<Guid> CreateAsync(WebApplicationFactory<Program> factory, Guid ownerId, string name)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -65,7 +65,7 @@ public static class Workspaces
         return org.Id;
     }
 
-    public static async Task AddMemberAsync(CustomWebApplicationFactory factory, Guid orgId, Guid userId, OrgMemberRole role)
+    public static async Task AddMemberAsync(WebApplicationFactory<Program> factory, Guid orgId, Guid userId, OrgMemberRole role)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();

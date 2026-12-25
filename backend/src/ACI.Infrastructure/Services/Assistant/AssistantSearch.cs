@@ -1,0 +1,196 @@
+using ACI.Application.Common;
+using ACI.Application.Interfaces;
+using ACI.Application.Services;
+using ACI.Domain.Common;
+using ACI.Domain.Entities;
+using ACI.Infrastructure.Persistence;
+using Assistant.Search;
+using Microsoft.EntityFrameworkCore;
+
+namespace ACI.Infrastructure.Services.Assistant;
+
+/// <inheritdoc cref="IAssistantSearch"/>
+/// <remarks>
+/// <para>
+/// SQL Server cannot look for a name the way it sounds, so what the workspace's records say is
+/// read once, a few narrow columns of each table, and kept for a minute (<see cref="SearchMemory"/>);
+/// Search.cs does the matching. The whole team is answered from that one copy: what one of them
+/// may not see is asked of the database at every search and taken out before anything is found,
+/// counted or hinted at. That is somebody else's private deal with its notes, tasks and contracts,
+/// and every record of a module that is off.
+/// </para>
+/// <para>
+/// Never read here, so it cannot come out: what members owe, notes about members and applicants,
+/// a member's tags, the text of a contract, and a task's description and notes (a rule writes there
+/// what a member owes). A member's e-mail and phone find them and are not shown.
+/// </para>
+/// </remarks>
+public sealed class AssistantSearch : IAssistantSearch
+{
+    private const int MaxWordings = 6;
+    private const int MaxLetters = 100;
+    private const int Long = 2000; // of a longer text its beginning is enough
+    private const int DaysBack = 400; // older bookings are not what anybody means
+
+    private readonly AppDbContext _db;
+    private readonly IWorkspaceModules _modules;
+    private readonly IAssistantWorkspace _workspace;
+    private readonly SearchMemory _memory;
+
+    public AssistantSearch(AppDbContext db, IWorkspaceModules modules, IAssistantWorkspace workspace, SearchMemory memory)
+    {
+        _db = db;
+        _modules = modules;
+        _workspace = workspace;
+        _memory = memory;
+    }
+
+    public async Task<Result<LookFoundDto>> FindAsync(LookSearchQuery query, Guid userId, Guid organizationId, CancellationToken ct = default)
+    {
+        var words = (query.Words ?? []).Where(w => !string.IsNullOrWhiteSpace(w)).ToList();
+        if (words.Count == 0) return DomainErrors.AssistantFind.Invalid("Say in words what to look for.");
+        if (words.Count > MaxWordings || words.Any(w => w.Length > MaxLetters))
+            return DomainErrors.AssistantFind.Invalid($"Say it in at most {MaxWordings} ways, each of at most {MaxLetters} letters.");
+        // A kind that only our other systems have, or a module that is off, is no mistake: "looked" says what was searched.
+        if (query.Kinds?.FirstOrDefault(k => !SearchIndex.Kinds.Contains(k)) is { } unknown)
+            return DomainErrors.AssistantFind.UnknownChoice("kind", unknown, LookKinds.All);
+
+        var (index, visible, looked) = await OpenAsync(query.Kinds, userId, organizationId, ct);
+        var answer = index.Find(words, Math.Clamp(query.Take ?? 10, 1, 100), visible);
+        return new LookFoundDto(
+            answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, h.Detail, h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
+            answer.Counts, answer.Words, looked);
+    }
+
+    public async Task<IReadOnlyList<Guid>> IdsAsync(string words, IReadOnlyList<string> kinds, Guid userId, Guid organizationId, CancellationToken ct = default)
+    {
+        var (index, visible, _) = await OpenAsync(kinds, userId, organizationId, ct);
+        return index.Fitting([words], visible).Select(Guid.Parse).ToList();
+    }
+
+    /// <summary>The workspace's copy, and what of it this person may see now.</summary>
+    private async Task<(SearchIndex Index, Func<SearchRecord, bool> Visible, IReadOnlyList<string> Looked)> OpenAsync(
+        IReadOnlyList<string>? kinds, Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        var sales = await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct);
+        var copy = await _memory.GetAsync(organizationId, sales, () => ReadAsync(organizationId, sales, ct), ct);
+        var there = LookKinds.In(sales, await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct));
+        var looked = kinds is { Count: > 0 } ? there.Where(kinds.Contains).ToList() : there;
+        var theirs = _db.Deals.VisibleTo(_db, userId, organizationId);
+        var privateDeals = await _db.Deals.Where(d => d.OrganizationId == organizationId && d.IsPrivate)
+            .Select(d => new { d.Id, Seen = theirs.Any(t => t.Id == d.Id) }).ToDictionaryAsync(d => d.Id.ToString(), d => d.Seen, ct);
+        // One that is not private now must have been open when the copy was made: a private one that was deleted since is nobody's to find.
+        return (copy.Index, r => looked.Contains(r.Kind)
+            && (r.Under == null || (privateDeals.TryGetValue(r.Under, out var seen) ? seen : copy.OpenDeals.Contains(r.Under))), looked);
+    }
+
+    /// <summary>
+    /// Everything that can be found in this workspace. Names are put together here and not in SQL,
+    /// so each table is read once. How much a hit in a field counts is explained at <see cref="SearchField"/>.
+    /// </summary>
+    /// <param name="sales">Without the Sales module what is on a lead or a deal does not name it.</param>
+    private async Task<SearchCopy> ReadAsync(Guid org, bool sales, CancellationToken ct)
+    {
+        var zone = await _workspace.ZoneAsync(org, ct);
+        var records = new List<SearchRecord>();
+        void Add(string kind, Guid id, string? title, string? detail, DateTime? utc, SearchField[] fields, string?[]? phones = null, decimal? amount = null, Guid? sameAs = null, Guid? deal = null) =>
+            records.Add(new SearchRecord(kind, id.ToString(), title ?? "", detail, Array.FindAll(fields, f => !string.IsNullOrWhiteSpace(f.Text)), phones, amount is > 0 ? [amount.Value] : null,
+                utc is DateTime at ? TimeZoneInfo.ConvertTimeFromUtc(LookText.Utc(at), zone) : null, sameAs?.ToString(), deal?.ToString()));
+        static string? Say(params string?[] parts) => LookText.Join(", ", parts);
+
+        var companies = await _db.Companies.AsNoTracking().Where(c => c.OrganizationId == org).Select(c => new { c.Id, c.Name, c.Domain, c.Industry, c.Location, c.Description, c.CreatedAtUtc }).ToListAsync(ct);
+        var contacts = await _db.Contacts.AsNoTracking().Where(c => c.OrganizationId == org)
+            .Select(c => new { c.Id, c.Name, c.Email, c.Phone, c.JobTitle, c.CompanyId, c.ConvertedFromLeadId, About = c.Description!.Length > Long ? c.Description.Substring(0, Long) : c.Description, c.IsArchived, c.CreatedAtUtc }).ToListAsync(ct);
+        var leads = await _db.Leads.AsNoTracking().Where(l => l.OrganizationId == org)
+            .Select(l => new { l.Id, l.Name, l.Email, l.Phone, l.CompanyId, l.JobTitle, l.City, l.Source, l.Status, l.ContactPersonName, l.ContactPersonEmail, l.ContactPersonPhone, l.Description, l.CreatedAtUtc }).ToListAsync(ct);
+        var deals = await _db.Deals.AsNoTracking().Where(d => d.OrganizationId == org)
+            .Select(d => new { d.Id, d.Name, d.CompanyId, d.ContactId, d.Amount, d.Description, Stage = d.DealStage != null ? d.DealStage.Name : d.Stage, d.IsPrivate, d.CreatedAtUtc }).ToListAsync(ct);
+        var companyNames = companies.ToDictionary(c => c.Id, c => c.Name);
+        var contactNames = contacts.ToDictionary(c => c.Id, c => c.Name);
+        var leadNames = sales ? leads.ToDictionary(l => l.Id, l => l.Name) : [];
+        var dealNames = sales ? deals.ToDictionary(d => d.Id, d => d.Name) : [];
+        static string? NameOf(Dictionary<Guid, string> names, Guid? id) => id is Guid known ? names.GetValueOrDefault(known) : null;
+
+        var tags = (await _db.RecordTags.AsNoTracking().Where(t => t.OrganizationId == org && t.EntityType != RecordTypes.Member).Select(t => new { t.RecordId, t.Tag.Name }).ToListAsync(ct)).ToLookup(t => t.RecordId, t => t.Name);
+        // Of a member's own fields only the circles they are in, as their record gives them.
+        var fields = await _db.CustomFieldDefinitions.AsNoTracking().Where(f => f.OrganizationId == org && (f.EntityType != RecordTypes.Member || f.Key == ClubCircleService.DefaultField))
+            .ToDictionaryAsync(f => f.Id, f => f.Label, ct);
+        var values = (await _db.CustomFieldEntries.AsNoTracking().Where(e => e.OrganizationId == org && e.TextValue != null).Select(e => new { e.RecordId, e.FieldId, e.TextValue }).ToListAsync(ct))
+            .Where(e => fields.ContainsKey(e.FieldId)).ToLookup(e => e.RecordId);
+        SearchField[] Own(Guid id) => [new("tags", Say([.. tags[id]]), 0.75), .. values[id].GroupBy(e => e.FieldId).Select(f => new SearchField(fields[f.Key], Say(f.Select(e => e.TextValue).ToArray()), 0.6))];
+
+        foreach (var c in companies)
+            Add(LookKinds.Company, c.Id, c.Name, Say(c.Location, c.Industry), c.CreatedAtUtc,
+                [new("name", c.Name, 1), new("website", c.Domain, 0.9), new("place", c.Location, 0.75), new("industry", c.Industry, 0.75), new("about", c.Description, 0.6), .. Own(c.Id)]);
+        foreach (var c in contacts.Where(c => !c.IsArchived))
+        {
+            var company = NameOf(companyNames, c.CompanyId);
+            Add(LookKinds.Contact, c.Id, c.Name, Say(c.JobTitle, company), c.CreatedAtUtc,
+                [new("name", c.Name, 1), new("company", company, 0.9), new("email", c.Email, 0.9), new("job", c.JobTitle, 0.75), new("about", c.About, 0.6), .. Own(c.Id)], [c.Phone], sameAs: c.ConvertedFromLeadId);
+        }
+        foreach (var l in leads)
+        {
+            var company = NameOf(companyNames, l.CompanyId);
+            Add(LookKinds.Lead, l.Id, l.Name, Say(company, l.City, l.Status), l.CreatedAtUtc,
+                [new("name", l.Name, 1), new("company", company, 0.9), new("contact person", l.ContactPersonName, 0.9), new("email", l.Email, 0.9), new("email", l.ContactPersonEmail, 0.9), new("job", l.JobTitle, 0.75),
+                    new("city", l.City, 0.75), new("source", l.Source, 0.5), new("message", l.Description, 0.6), .. Own(l.Id)], [l.Phone, l.ContactPersonPhone]);
+        }
+        foreach (var d in deals)
+        {
+            var (company, contact) = (NameOf(companyNames, d.CompanyId), NameOf(contactNames, d.ContactId));
+            Add(LookKinds.Deal, d.Id, d.Name, Say(company, contact, d.Stage), d.CreatedAtUtc,
+                [new("name", d.Name, 1), new("company", company, 0.9), new("contact", contact, 0.9), new("about", d.Description, 0.6), .. Own(d.Id)], amount: d.Amount, deal: d.Id);
+        }
+
+        // The app's own updates would only repeat names, and an entry on no record is what a deleted one left behind, perhaps a private deal.
+        foreach (var a in await _db.Activities.AsNoTracking().Where(a => a.OrganizationId == org && a.Type != "system" && (a.LeadId != null || a.ContactId != null || a.DealId != null))
+            .Select(a => new { a.Id, a.Type, a.Subject, Body = a.Body!.Length > Long ? a.Body.Substring(0, Long) : a.Body, a.LeadId, a.ContactId, a.DealId, a.Participants, a.Outcome, a.OccurredAtUtc }).ToListAsync(ct))
+        {
+            var (lead, contact, deal) = (NameOf(leadNames, a.LeadId), NameOf(contactNames, a.ContactId), NameOf(dealNames, a.DealId));
+            Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal), a.OccurredAtUtc,
+                [new("subject", a.Subject, 0.75), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9), new("text", a.Body, 0.6), new("with", a.Participants, 0.75), new("outcome", LookText.Words(a.Outcome), 0.6)], deal: a.DealId);
+        }
+        foreach (var t in await _db.TaskItems.AsNoTracking().Where(t => t.OrganizationId == org)
+            .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.DueDateUtc, t.CreatedAtUtc }).ToListAsync(ct))
+        {
+            var (lead, contact, deal) = (NameOf(leadNames, t.LeadId), NameOf(contactNames, t.ContactId), NameOf(dealNames, t.DealId));
+            Add(LookKinds.Task, t.Id, t.Title, Say(lead, contact, deal, t.Completed ? "done" : null), t.DueDateUtc ?? t.CreatedAtUtc,
+                [new("title", t.Title, 0.85), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9)], deal: t.DealId);
+        }
+        foreach (var c in await _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == org)
+            .Select(c => new { c.Id, c.Title, c.CounterpartyName, c.CounterpartyEmail, c.Status, c.DealId, c.CreatedAtUtc }).ToListAsync(ct))
+            Add(LookKinds.Contract, c.Id, c.Title, Say(c.CounterpartyName, LookText.Words(c.Status)), c.CreatedAtUtc,
+                [new("title", c.Title, 0.85), new("with", c.CounterpartyName, 0.9), new("email", c.CounterpartyEmail, 0.9)], deal: c.DealId);
+
+        foreach (var m in await _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == org && m.ErasedAtUtc == null)
+            .Select(m => new { m.Id, m.FirstName, m.LastName, m.Email, m.Phone, m.Tier, m.Status, m.JoinedAtUtc }).ToListAsync(ct))
+        {
+            var name = LookText.Join(" ", m.FirstName, m.LastName);
+            Add(LookKinds.Member, m.Id, name, Say(m.Tier, LookText.Words(m.Status)), m.JoinedAtUtc, [new("name", name, 1), new("", m.Email, 0.9), new("tier", m.Tier, 0.5), .. Own(m.Id)], [m.Phone]);
+        }
+        foreach (var a in await _db.ClubApplications.AsNoTracking().Where(a => a.OrganizationId == org)
+            .Select(a => new { a.Id, a.FirstName, a.LastName, a.Email, a.Phone, a.RequestedTier, a.Status, a.Occupation, a.ReferredByName, a.ReasonForJoining, a.SubmittedAtUtc }).ToListAsync(ct))
+        {
+            var name = LookText.Join(" ", a.FirstName, a.LastName);
+            Add(LookKinds.Applicant, a.Id, name, Say(a.RequestedTier, LookText.Words(a.Status)), a.SubmittedAtUtc,
+                [new("name", name, 1), new("", a.Email, 0.9), new("job", a.Occupation, 0.75), new("introduced by", a.ReferredByName, 0.75), new("reason", a.ReasonForJoining, 0.6)], [a.Phone]);
+        }
+        foreach (var e in await _db.ClubEvents.AsNoTracking().Where(e => e.OrganizationId == org).Select(e => new { e.Id, e.Name, e.Location, e.Description, e.Status, e.StartAtUtc }).ToListAsync(ct))
+            Add(LookKinds.Event, e.Id, e.Name, Say(e.Location, LookText.Words(e.Status)), e.StartAtUtc, [new("name", e.Name, 0.95), new("place", e.Location, 0.75), new("about", e.Description, 0.6)]);
+        foreach (var e in await _db.ClubPrivateEvents.AsNoTracking().Where(e => e.OrganizationId == org).Select(e => new { e.Id, e.Title, e.CompanyId, e.ContactId, e.Status, e.StartAtUtc }).ToListAsync(ct))
+        {
+            var (company, contact) = (NameOf(companyNames, e.CompanyId), NameOf(contactNames, e.ContactId));
+            Add(LookKinds.PrivateEvent, e.Id, e.Title, Say(company, contact, LookText.Words(e.Status)), e.StartAtUtc, [new("title", e.Title, 0.95), new("company", company, 0.9), new("contact", contact, 0.9)]);
+        }
+        var since = DateTime.UtcNow.AddDays(-DaysBack);
+        foreach (var b in await _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == org && b.StartAtUtc > since)
+            .Select(b => new { b.Id, b.MemberName, b.ResourceName, b.Status, b.StartAtUtc }).ToListAsync(ct))
+            Add(LookKinds.Booking, b.Id, b.MemberName, Say(b.ResourceName, LookText.Words(b.Status)), b.StartAtUtc, [new("name", b.MemberName, 1), new("space", b.ResourceName, 0.75)]);
+        foreach (var s in await _db.ClubResources.AsNoTracking().Where(s => s.OrganizationId == org).Select(s => new { s.Id, s.Name, s.Kind, s.Description, s.Active }).ToListAsync(ct))
+            Add(LookKinds.Space, s.Id, s.Name, Say(s.Kind, s.Active ? null : "not in use"), null, [new("name", s.Name, 1), new("type", s.Kind, 0.75), new("about", s.Description, 0.6)]);
+
+        foreach (var p in await _workspace.PeopleAsync(org, ct))
+            Add(LookKinds.Colleague, p.Id, p.Name, p.Team, null, [new("name", p.Name, 1), new("team", p.Team, 0.75)]);
+        return new SearchCopy(new SearchIndex(records), deals.Where(d => !d.IsPrivate).Select(d => d.Id.ToString()).ToHashSet());
+    }
+}

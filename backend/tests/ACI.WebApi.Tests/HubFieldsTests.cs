@@ -209,6 +209,34 @@ public class HubFieldsTests
         Each(await List("/api/agent/brief", "now", "sections"), "key").Should().BeEquivalentTo("tasks", "stale_deals", "owing", "arrivals", "events", "renewals");
     }
 
+    [Fact]
+    public async Task Every_field_of_a_record_the_search_and_the_history_is_still_there()
+    {
+        await using var world = await FindWorld.OpenAsync();
+        var anna = world.Anna.Client;
+        (await anna.PutAsync($"/api/leads/{world.Ids["lead"]}", Body(new { name = "Käthi Keller", email = "kaethi@example.com", city = "Lausanne" }))).EnsureSuccessStatusCode();
+        var missing = new List<string>();
+        async Task Reads(string what, Task<HttpResponseMessage> asked, string fields)
+        {
+            var answer = await FindWorld.ReadAsync(await asked);
+            missing.AddRange(fields.Split(' ').Where(field => !Has(answer, field)).Select(field => $"{what}: {field}"));
+        }
+
+        await Reads("record", anna.GetAsync($"/api/assistant/look/record/lead/{world.Ids["lead"]}"), "kind id title state version emails phones facts.step facts.nextStep facts.owner strangers.message "
+            + "related.kind related.id related.title related.detail related.date moreRelated history.when history.what history.who history.text history.fromOutside history.kind history.id moreHistory");
+        await Reads("people", anna.GetAsync("/api/assistant/look/people"), "items.id items.name items.team items.mayGetWork");
+        await Reads("choices", anna.GetAsync("/api/assistant/look/choices"), "leadStatuses leadSources leadLossReasons.id leadLossReasons.name leadLossReasons.whose dealLossReasons.id dealLossReasons.name "
+            + "trackerSteps.name trackerSteps.questions.field trackerSteps.questions.dayField trackerSteps.questions.choices.id trackerSteps.questions.choices.name pipelines.id pipelines.name "
+            + "pipelines.stages.id pipelines.stages.name pipelines.stages.won pipelines.stages.lost tags tiers currencies spaces.id spaces.name spaces.capacity spaces.deposit");
+        await Reads("search", anna.PostAsync("/api/assistant/look/search", Body(new { words = new[] { "boat dock" } })),
+            "found.kind found.id found.title found.detail found.date found.fit found.score found.matched found.quote counts.note words looked");
+        await Reads("activity", anna.PostAsync("/api/assistant/look/activity", Body(new { })),
+            "total page items.when items.what items.who items.text items.fromOutside items.kind items.id items.on.kind items.on.id items.on.name");
+        await Reads("changes", anna.PostAsync("/api/assistant/look/changes", Body(new { })),
+            "total page items.when items.who items.action items.kind items.id items.title items.text items.fields.field items.fields.from items.fields.to");
+        missing.Should().BeEmpty();
+    }
+
     /// <summary>Whether the answer has this field, such as "items.name". In a list, one entry with it is enough.</summary>
     private static bool Has(JsonElement element, string field)
     {

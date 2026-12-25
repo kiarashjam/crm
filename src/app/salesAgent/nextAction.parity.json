@@ -1,0 +1,44 @@
+{
+  "about": [
+    "The inputs, and the expected outcome, that nextAction.ts (the browser) and LeadNextStep.cs",
+    "(the server) must both reproduce exactly. Read by nextAction.parity.test.ts and by",
+    "LeadNextStepParityTests.cs. The cases are every combination of the fields below, then the",
+    "leads under extra: one line per case, joined with newlines and hashed with SHA-256.",
+    "If you change the rule on one side, change the other to match, then put the new digest here.",
+    "Set LEAD_STATUS_PARITY_DUMP to a directory and each test writes its listing there, so the",
+    "two can be compared with diff."
+  ],
+  "today": "2026-12-27",
+  "fields": {
+    "outreachStatus": [null, "attempted_no_answer", "contacted"],
+    "contactOutcome": [null, "meeting_scheduled", "follow_up", "not_interested"],
+    "meetingDate": [null, "2026-12-26", "2026-12-27", "2026-12-28", "2027-01-15"],
+    "meetingAttended": [null, true, false],
+    "stillInterested": [null, true, false],
+    "contractStatus": [null, "yes", "to_be_sent", "profile_rejected", "no_longer_interested"],
+    "contractSentDate": [null, "2026-12-10"],
+    "contractSigned": [null, "yes", "pending", "no"],
+    "signatureDate": [null, "2026-12-11"],
+    "depositStatus": [null, "paid", "not_paid"],
+    "paymentDate": [null, "2026-12-12"]
+  },
+  "extra": [
+    { "pipelineState": "" },
+    { "pipelineState": "{not json" },
+    { "pipelineState": "{\"outreachStatus\":\"YES\"}" },
+    { "pipelineState": "{\"outreachStatus\":\"contacted\"}", "isConverted": true },
+    { "pipelineState": "{\"outreachStatus\":\"attempted_no_answer\"}", "lastContactedAt": "2026-12-27" },
+    { "pipelineState": "{\"outreachStatus\":\"attempted_no_answer\"}", "lastContactedAt": "2026-12-26" },
+    { "pipelineState": "{\"stillInterested\":false,\"dropoutReason\":\"not_within_budget\"}" },
+    { "pipelineState": "{\"stillInterested\":false,\"dropoutReason\":\"other\"}" },
+    { "pipelineState": "{\"stillInterested\":false,\"dropoutReason\":\"other\",\"dropoutReasonOther\":\" \"}" },
+    { "pipelineState": "{\"stillInterested\":false,\"dropoutReason\":\"other\",\"dropoutReasonOther\":\"Moved away\"}" },
+    { "pipelineState": "{\"contractStatus\":\"profile_rejected\",\"dropoutReason\":\"too_soon\"}" },
+    { "pipelineState": "{\"contractStatus\":\"profile_rejected\",\"rejectionReason\":\"no_capacity\"}" },
+    { "pipelineState": "{\"contractStatus\":\"profile_rejected\",\"rejectionReason\":\"other\"}" },
+    { "pipelineState": "{\"contractStatus\":\"profile_rejected\",\"rejectionReason\":\"other\",\"rejectionReasonOther\":\"Two members were against it\"}" },
+    { "pipelineState": "{\"outreachStatus\":\"contacted\",\"contactOutcome\":\"meeting_scheduled\",\"meetingDate\":\"2026-12-01\",\"meetingAttended\":true,\"stillInterested\":true,\"contractStatus\":\"yes\",\"contractSentDate\":\"2026-12-02\",\"contractSigned\":\"yes\",\"signatureDate\":\"2026-12-03\",\"depositPaid\":true}" },
+    { "pipelineState": "{\"outreachStatus\":\"contacted\",\"contactOutcome\":\"meeting_scheduled\",\"meetingDate\":\"2026-12-01\",\"meetingAttended\":true,\"stillInterested\":true,\"contractStatus\":\"yes\",\"contractSentDate\":\"2026-12-02\",\"contractSigned\":\"yes\",\"signatureDate\":\"2026-12-03\",\"depositPaid\":false}" }
+  ],
+  "expected": { "cases": 259216, "sha256": "841ecbb8e10570e1450d1d71692c2441fb914897bc719278c1e31a63bbe1e830" }
+}
