@@ -48,7 +48,8 @@ owe. The addresses under `/api/assistant/look/` never read such things in the fi
 **Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
 members, applications and private events, and whether there are any; a member's own address, phone and
 email (the linked contact shows them, where the person may see that contact) and their tags; passwords,
-keys and the text of a contract.
+keys and the text of a contract. A member's record does say which of phone and email are entered
+(`onlyInTheApp`), so that nobody takes a number that is not shown for one that is missing.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".

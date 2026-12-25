@@ -20,6 +20,9 @@ public static partial class LookText
     /// <summary>The day it was in the workspace, "2026-11-02".</summary>
     public static string Day(DateTime utc, TimeZoneInfo zone) => RegionalSettings.TodayIn(zone, utc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>How many days ago, by the workspace's calendar: 1 since yesterday evening.</summary>
+    public static int DaysSince(DateTime utc, TimeZoneInfo zone) => RegionalSettings.TodayIn(zone, DateTime.UtcNow).DayNumber - RegionalSettings.TodayIn(zone, utc).DayNumber;
+
     /// <summary>The time on the workspace's clock, "14:30".</summary>
     public static string Time(DateTime utc, TimeZoneInfo zone) =>
         TimeZoneInfo.ConvertTimeFromUtc(Utc(utc), zone).ToString("HH:mm", CultureInfo.InvariantCulture);

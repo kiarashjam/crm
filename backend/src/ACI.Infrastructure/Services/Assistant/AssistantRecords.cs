@@ -20,7 +20,7 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <para>
 /// Reading takes no permission in the app, so what is closed to Claude has to be left out here: a
 /// task's description and notes (a rule writes there why a member is at risk or what they owe), a
-/// contract's text, signatures and amounts, and of a member the dues, balance, notes, household and address.
+/// contract's text, signatures and amounts, and of a member the dues, balance, notes, household and how to reach them.
 /// </para>
 /// </remarks>
 public sealed partial class AssistantRecords : IAssistantRecords
@@ -101,7 +101,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         if (page == null) return DomainErrors.AssistantFind.NotFound;
         // Asked as the app asks before it writes to anybody: whoever said "stop" said it for all their records.
         if (await _contactRepository.IsDoNotContactAsync(who.Org, kind == LookKinds.Lead ? id : null, kind == LookKinds.Contact ? id : null, ct)
-            || await _contactRepository.FindDoNotContactAddressAsync(who.Org, page.Emails, ct) != null)
+            || await _contactRepository.FindDoNotContactAddressAsync(who.Org, page.Addresses, ct) != null)
             page.Fact("doNotContact", true);
         return page.Finish(who);
     }
@@ -256,7 +256,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("created", who.Day(c.CreatedAtUtc));
         await FlexAsync(page, RecordTypes.Company, who, ct);
 
-        await ContactsAsync(page, x => x.CompanyId == id, who, ct);
+        await PeopleAsync(page, id, who, ct);
         await LeadsAsync(page, l => l.CompanyId == id, who, ct);
         await DealsAsync(page, d => d.CompanyId == id, who, ct);
         await TasksAsync(page, t => t.Contact!.CompanyId == id || t.Deal!.CompanyId == id || t.Lead!.CompanyId == id, who, ct);
@@ -394,6 +394,25 @@ public sealed partial class AssistantRecords : IAssistantRecords
             page.Relate(LookKinds.Contact, c.Id, c.Name, LookText.Join(", ", asWhat?.Invoke(c.Id), c.JobTitle, c.IsArchived ? "archived" : null), c.CreatedAtUtc);
     }
 
+    /// <summary>Who works at a company and how to reach each of them. None is marked as the one to call; those archived come last.</summary>
+    private async Task PeopleAsync(Page page, Guid companyId, Asker who, CancellationToken ct)
+    {
+        var contacts = _db.Contacts.AsNoTracking().Where(c => c.OrganizationId == who.Org);
+        var there = contacts.Where(c => c.CompanyId == companyId);
+        var people = await there.OrderBy(c => c.IsArchived).ThenBy(c => c.Name).ThenBy(c => c.Id).Take(Page.MaxRelated)
+            .Select(c => new
+            {
+                c.Id, c.Name, c.JobTitle, c.Email, c.Phone, c.IsArchived,
+                Stopped = c.DoNotContact || (c.Email != "" && contacts.Any(x => x.DoNotContact && x.Email.Trim().ToLower() == c.Email.Trim().ToLower())),
+            }).ToListAsync(ct);
+        page.Fact("people", people.Select(c => new
+        {
+            contactId = c.Id, name = c.Name, jobTitle = LookText.Clip(c.JobTitle), email = LookText.Clip(c.Email), phone = LookText.Clip(c.Phone),
+            archived = c.IsArchived ? true : (bool?)null, doNotContact = c.Stopped ? true : (bool?)null,
+        }).ToList());
+        page.Fact("morePeople", people.Count < Page.MaxRelated ? null : await there.CountAsync(ct) - people.Count is > 0 and var more ? more : null);
+    }
+
     private async Task CompaniesAsync(Page page, Expression<Func<Company, bool>> which, Asker who, CancellationToken ct)
     {
         foreach (var c in await _db.Companies.AsNoTracking().Where(c => c.OrganizationId == who.Org).Where(which)
@@ -507,7 +526,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         public const int MaxRelated = 30;
         public const int MaxHistory = 20;
 
-        private readonly List<string> _emails = [], _phones = [];
+        private readonly List<string> _emails = [], _phones = [], _kept = [];
         private readonly Dictionary<string, object> _facts = [];
         private readonly Dictionary<string, string> _strangers = [];
         private readonly List<(string Kind, Guid Id, string Title, string? Detail, DateTime? At)> _related = [];
@@ -515,13 +534,20 @@ public sealed partial class AssistantRecords : IAssistantRecords
         private int _moreHistory;
 
         public Guid Id => id;
-        public IReadOnlyCollection<string> Emails => _emails;
+        public IReadOnlyCollection<string> Addresses => [.. _emails, .. _kept];
         public Guid? Version { get; init; }
 
         public void Reach(string? email, string? phone)
         {
             if (!string.IsNullOrWhiteSpace(email)) _emails.Add(email.Trim());
             if (!string.IsNullOrWhiteSpace(phone)) _phones.Add(phone.Trim());
+        }
+
+        /// <summary>For somebody whose e-mail and phone are not shown: which of them the app has. Without a word it would look as if it had none.</summary>
+        public void KeepInTheApp(string? email, string? phone)
+        {
+            if (!string.IsNullOrWhiteSpace(email)) _kept.Add(email.Trim());
+            Fact("onlyInTheApp", new[] { string.IsNullOrWhiteSpace(phone) ? null : "phone", string.IsNullOrWhiteSpace(email) ? null : "email" }.OfType<string>().ToList());
         }
 
         public void Fact(string name, object? value)

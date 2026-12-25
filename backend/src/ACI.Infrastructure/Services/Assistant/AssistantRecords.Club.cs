@@ -24,6 +24,7 @@ public sealed partial class AssistantRecords
         page.Fact("renews", who.Day(m.RenewsAtUtc));
         page.Fact("language", m.PreferredLanguage);
         page.Fact("circles", await CirclesAsync(id, who, ct));
+        page.KeepInTheApp(m.Email, m.Phone);
         page.Fact("throughCompany", await (
             from n in _db.ClubCorporateNominees.AsNoTracking()
             join c in _db.ClubCorporateMemberships.AsNoTracking() on n.CorporateMembershipId equals c.Id
@@ -36,7 +37,7 @@ public sealed partial class AssistantRecords
         await DealsAsync(page, d => d.Id == m.DealId, who, ct);
         await MembersAsync(page, x => x.Id == m.ReferredByMemberId, who, ct, _ => "introduced them");
         var now = DateTime.UtcNow;
-        await BookingsAsync(page, b => b.MemberId == id && b.EndAtUtc >= now && ReservationStatuses.Holding.Contains(b.Status), who, ct);
+        await BookingsAsync(page, b => b.MemberId == id && b.EndAtUtc >= now && ReservationStatuses.Holding.Contains(b.Status), who, ct, sayNext: true);
         await SignUpsAsync(page, id, now, who, ct);
         await VisitsAsync(page, id, who, ct);
         return page;
@@ -60,7 +61,10 @@ public sealed partial class AssistantRecords
             where r.OrganizationId == who.Org && r.MemberId == memberId
                 && (r.Status == RegistrationStatuses.CheckedIn
                     || (e.EndAtUtc >= now && e.Status != ClubEventStatuses.Cancelled && r.Status != RegistrationStatuses.Cancelled))
+            orderby e.StartAtUtc
             select new { e.Id, e.Name, e.StartAtUtc, r.Status, r.CheckedInAtUtc }).ToListAsync(ct);
+        page.Fact("nextEvents", all.Where(e => e.Status != RegistrationStatuses.CheckedIn).Take(3)
+            .Select(e => new { eventId = e.Id, name = e.Name, starts = LookText.Utc(e.StartAtUtc), state = LookText.Words(e.Status) }).ToList());
         foreach (var e in all)
             if (e.Status == RegistrationStatuses.CheckedIn) page.Happened(e.CheckedInAtUtc ?? e.StartAtUtc, "event", null, e.Name, LookKinds.Event, e.Id);
             else page.Relate(LookKinds.Event, e.Id, e.Name, LookText.Join(", ", who.Time(e.StartAtUtc), LookText.Words(e.Status)), e.StartAtUtc);
@@ -70,6 +74,7 @@ public sealed partial class AssistantRecords
     {
         var visits = _db.ClubVisits.AsNoTracking().Where(v => v.OrganizationId == who.Org && v.MemberId == memberId);
         var last = await visits.OrderByDescending(v => v.VisitedAtUtc).Take(Page.MaxHistory).Select(v => new { v.VisitedAtUtc, v.Venue, v.GuestCount }).ToListAsync(ct);
+        page.Fact("lastVisit", last.FirstOrDefault()?.VisitedAtUtc);
         page.Happened(
             last.Select(v => new LookHistoryDto(LookText.Utc(v.VisitedAtUtc), "visit", null, LookText.Join(", ", v.Venue, v.GuestCount > 0 ? $"with {LookText.Count(v.GuestCount, "guest", "guests")}" : null))),
             last.Count < Page.MaxHistory ? 0 : await visits.CountAsync(ct) - last.Count);
@@ -82,8 +87,10 @@ public sealed partial class AssistantRecords
         var page = new Page(LookKinds.Applicant, id, LookText.Join(" ", a.FirstName, a.LastName) ?? "", LookText.Words(a.Status)) { Version = a.Version };
         // Once they are a member, how to reach them stays in the app.
         if (a.MemberId == null) page.Reach(a.Email, a.Phone);
+        else page.KeepInTheApp(a.Email, a.Phone);
         page.Fact("tier", a.RequestedTier);
         page.Fact("applied", who.Day(a.SubmittedAtUtc));
+        page.Fact("waitingDays", ApplicationStatuses.ToDecide.Contains(a.Status) ? LookText.DaysSince(a.SubmittedAtUtc, who.Zone) : null);
         page.Fact("decided", who.Day(a.ReviewedAtUtc));
         page.Fact("decidedBy", await NameAsync(a.ReviewedByUserId, ct));
         page.Fact("language", a.Language);
@@ -206,10 +213,13 @@ public sealed partial class AssistantRecords
             page.Relate(LookKinds.PrivateEvent, e.Id, e.Title, LookText.Join(", ", who.Time(e.StartAtUtc), LookText.Count(e.GuestCount, "guest", "guests"), LookText.Words(e.Status)), e.StartAtUtc);
     }
 
-    private async Task BookingsAsync(Page page, Expression<Func<ClubReservation, bool>> which, Asker who, CancellationToken ct)
+    private async Task BookingsAsync(Page page, Expression<Func<ClubReservation, bool>> which, Asker who, CancellationToken ct, bool sayNext = false)
     {
-        foreach (var b in await _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == who.Org).Where(which)
-            .Select(b => new { b.Id, b.ResourceName, b.MemberName, b.StartAtUtc, b.PartySize, b.Status }).ToListAsync(ct))
+        var bookings = await _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == who.Org).Where(which).OrderBy(b => b.StartAtUtc)
+            .Select(b => new { b.Id, b.ResourceName, b.MemberName, b.StartAtUtc, b.PartySize, b.Status }).ToListAsync(ct);
+        if (sayNext && bookings.FirstOrDefault() is { } next)
+            page.Fact("nextBooking", new { bookingId = next.Id, space = next.ResourceName, starts = LookText.Utc(next.StartAtUtc), people = next.PartySize, state = LookText.Words(next.Status) });
+        foreach (var b in bookings)
             page.Relate(LookKinds.Booking, b.Id, LookText.Join(", ", b.ResourceName, b.MemberName) ?? "",
                 LookText.Join(", ", who.Time(b.StartAtUtc), LookText.Count(b.PartySize, "person", "people"), LookText.Words(b.Status)), b.StartAtUtc);
     }
