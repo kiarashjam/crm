@@ -76,11 +76,15 @@ public sealed class LookWords
     }
 
     /// <summary>What there is to say about those that <see cref="AreIn"/> left out of a list, which has <paramref name="found"/>.</summary>
-    public string? Left(int found) => LookText.Join(" ",
-    [
-        _near.Count == 0 ? null : $"Not in this list, because they are only spelt nearly like it: {string.Join(", ", _near.OrderByDescending(n => n.Value).ThenBy(n => n.Key, StringComparer.Ordinal).Take(5).Select(n => $"\"{n.Key}\" ({n.Value})"))}. If one of these can be meant, ask again with that spelling.",
-        .. _wordings.Where(w => found == 0 && w.Asked.Count > 1 && w.Alone.Count > 0).Select(w => $"Nothing has all of these words. Alone: {string.Join(", ", w.Asked.Select(a => $"\"{a.Said}\" {w.Alone.GetValueOrDefault(a.Said)}"))}."),
-    ]);
+    public string? Left(int found)
+    {
+        var alone = _wordings.Where(w => found == 0 && w.Asked.Count > 1 && w.Alone.Count > 0).Select(w => string.Join(", ", w.Asked.Select(a => $"\"{a.Said}\" {w.Alone.GetValueOrDefault(a.Said)}"))).ToList();
+        return LookText.Join(" ",
+        [
+            _near.Count == 0 ? null : $"Not in this list, because they are only spelt nearly like it: {string.Join(", ", _near.OrderByDescending(n => n.Value).ThenBy(n => n.Key, StringComparer.Ordinal).Take(5).Select(n => $"\"{n.Key}\" ({n.Value})"))}. If one of these can be meant, ask again with that spelling.",
+            alone.Count == 0 ? null : $"Nothing has all {(_wordings.Count > 1 ? "the words of one wording" : "of these words")}. Alone: {string.Join("; ", alone)}.",
+        ]);
+    }
 
     /// <summary>The words of a text as they are compared: "Müller" is "Mueller" and "Zoë" is "ZOE".</summary>
     public static string[] Compared(string? text) => Texts.Words(text ?? "").Select(w => new Word(w).Fold).ToArray();

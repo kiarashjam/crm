@@ -149,7 +149,7 @@ public sealed partial class AssistantWorkReads
         if (found.Count == 0)
         {
             if (inCurrency != null || reasons is { Count: > 0 }) asked.Say($"There are deals {(reasons is { Count: > 0 } ? "that were lost for this reason" : "in this currency")}, but none that the other filters leave.");
-            if (!await _db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).AnyAsync(DealVisibility.SeesAllDeals, ct))
+            if (owner != "me" && !await _db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).AnyAsync(DealVisibility.SeesAllDeals, ct))
                 asked.Say("A deal that a colleague marked as private is never shown or counted here.");
         }
         // Whoever asks about a month in which nothing closes wants to know when something does.

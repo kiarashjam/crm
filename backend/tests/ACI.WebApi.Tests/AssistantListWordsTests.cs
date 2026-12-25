@@ -65,6 +65,10 @@ public class AssistantListWordsTests
             .Should().Equal("Company membership Keller", "Firmenmitgliedschaft Bianchi", "Adhesion entreprise Dubois", "Firmenmitgliedschaften");
         words.Left(4).Should().BeNull();
         LookWords.OneOf(["Dupont", "Keller"]).AreIn("Yves Dupond").Should().BeFalse();
+
+        var none = LookWords.OneOf(["family office", "bureau de famille", "Kanzlei"]);
+        new[] { "Rossi family membership", "Office manager", "Fondation de Bellerive" }.Where(name => none.AreIn(name)).Should().BeEmpty();
+        none.Left(0).Should().Be("Nothing has all the words of one wording. Alone: \"family\" 1, \"office\" 1; \"bureau\" 0, \"de\" 1, \"famille\" 0.");
     }
 
     [Fact]
