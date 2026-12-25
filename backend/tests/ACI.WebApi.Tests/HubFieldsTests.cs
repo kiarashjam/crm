@@ -310,6 +310,7 @@ public class HubFieldsTests
         var lead = await Sends("POST /api/leads", new { name = "Otto Oberli", email = "otto@example.com", phone = "1", status = "New", source = "Website", companyId = company.GetProperty("id"), description = "Sails", jobTitle = "Director", language = "de" }, "id version");
         lead = await Sends(At("leads", lead), new { pipelineState = "{\"outreachStatus\":\"contacted\"}", status = "New", version = lead.GetProperty("version") }, "isConverted");
         await Sends(At("leads", lead) + "/assign", new { assignedToUserId = team.OwnerId }, "assignedToName");
+        await Sends("POST /api/assistant/leads/owners", new { groups = new[] { new { to = team.RepId, ids = new[] { lead.GetProperty("id").GetGuid() } } } }, "changed left before.to before.ids", back: false);
         var deal = await Sends("POST /api/deals", new { name = "Otto's membership", amount = 25000, currency = "CHF", pipelineId = pipeline, dealStageId = stage, companyId = company.GetProperty("id"), contactId = contact.GetProperty("id"), assigneeId = team.OwnerId, expectedCloseDateUtc = day, description = "Gold" }, "id version");
         await Sends(At("deals", deal), new { isWon = true, closedReason = "The terrace", closedReasonCategory = "Other", version = deal.GetProperty("version") }, "dealStageId dealStageName closedAtUtc");
         var task = await Sends("POST /api/tasks", new { title = "Call Otto", dueDateUtc = day, leadId = lead.GetProperty("id") });

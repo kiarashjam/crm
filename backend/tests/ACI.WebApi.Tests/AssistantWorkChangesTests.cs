@@ -298,6 +298,68 @@ public class AssistantWorkChangesTests
         (await TagAsync(await team.App.ClaudeAsync(team.Owner, team.Org, "change"), "member", member, "VIP")).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // ── many leads at once ───────────────────────────────────────────────────
+
+    private static Task<HttpResponseMessage> HandOverAsync(HttpClient who, params (Guid? To, Guid[] Ids)[] groups) =>
+        who.PostAsync("/api/assistant/leads/owners", Body(new { groups = groups.Select(g => new { to = g.To, ids = g.Ids }) }));
+
+    private static Task<List<string>> OwnersAsync(ClubTeam team) => team.App.Services.Read(db => db.Leads.OrderBy(l => l.Name)
+        .Select(l => l.Name + ": " + (l.AssignedToUserId == null ? "nobody" : db.Users.Single(u => u.Id == l.AssignedToUserId).Name)).ToList());
+
+    private static async Task ManyLeadsAreHandedOver(ClubTeam team)
+    {
+        var (anna, beat, carla, dora) = (await LeadAsync(team, "Anna"), await LeadAsync(team, "Beat"), await LeadAsync(team, "Carla"), await LeadAsync(team, "Dora"));
+        await team.App.ChangeAsync(db =>
+        {
+            db.Leads.Single(l => l.Id == anna).AssignedToUserId = null;
+            db.Leads.Single(l => l.Id == beat).AssignedToUserId = team.OwnerId;
+            db.Leads.Single(l => l.Id == dora).IsConverted = true;
+        });
+        var claude = await team.App.ClaudeAsync(team.Rep, team.Org, "change");
+
+        var gone = Guid.NewGuid();
+        var answer = await SaidAsync(HandOverAsync(claude, (team.OwnerId, [anna, beat, dora, gone]), (team.RepId, [carla])));
+
+        (answer.GetProperty("changed").GetInt32(), answer.GetProperty("left").EnumerateArray().Select(id => id.GetGuid()).ToList()).Should().BeEquivalentTo((1, new[] { dora, gone }), "the others were theirs already");
+        (await OwnersAsync(team)).Should().Equal("Anna: Olga Owner", "Beat: Olga Owner", "Carla: René Rep", "Dora: René Rep");
+        (await HistoryAsync(team, anna)).Should().Contain("René Rep (Claude): Assigned to Olga Owner");
+        (await team.App.Services.Read(db => db.Notifications.Where(n => n.UserId == team.OwnerId).Select(n => n.Title).ToList())).Should().ContainSingle("one line for all of them").Which.Should().Contain("assigned you");
+
+        // What it says of before gives them back, also to nobody.
+        var before = answer.GetProperty("before").EnumerateArray().Select(g => (To: g.GetProperty("to") is { ValueKind: JsonValueKind.String } to ? to.GetGuid() : (Guid?)null, Ids: g.GetProperty("ids").EnumerateArray().Select(id => id.GetGuid()).ToArray())).ToArray();
+        (await SaidAsync(HandOverAsync(claude, before))).GetProperty("changed").GetInt32().Should().Be(1);
+        (await OwnersAsync(team)).Should().Equal("Anna: nobody", "Beat: Olga Owner", "Carla: René Rep", "Dora: René Rep");
+    }
+
+    [Fact]
+    public async Task ManyLeadsAreHandedOverAtOnce_AndTheAnswerGivesThemBack()
+    {
+        await using var team = await OpenAsync();
+        await ManyLeadsAreHandedOver(team);
+    }
+
+    [SqlServerFact]
+    public Task ManyLeadsAreHandedOver_OnSqlServer() => OnSqlServerAsync(ManyLeadsAreHandedOver);
+
+    [Fact]
+    public async Task ManyLeadsGoOnlyToColleagues_EachToOne_AndNotMoreThanTwoHundred()
+    {
+        await using var team = await OpenAsync();
+        var lead = await LeadAsync(team, "Anna");
+        var claude = await team.App.ClaudeAsync(team.Rep, team.Org, "change");
+
+        await (await HandOverAsync(claude, (team.OwnerId, [lead]), (Guid.NewGuid(), [Guid.NewGuid()]))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+        await (await HandOverAsync(claude, (team.OwnerId, [lead]), (team.RepId, [lead]))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+        await (await HandOverAsync(claude, (team.OwnerId, Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToArray()))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+        await (await HandOverAsync(claude)).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+        // Forgetting to say to whom is not the same as saying to nobody.
+        (await claude.PostAsync("/api/assistant/leads/owners", Body(new { groups = new[] { new { ids = new[] { lead } } } }))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await HandOverAsync(await team.App.ClaudeAsync(team.Reader, team.Org, "change"), (team.OwnerId, [lead]))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await HandOverAsync(await team.App.ClaudeAsync(team.Rep, team.Org), (team.OwnerId, [lead]))).StatusCode.Should().Be(HttpStatusCode.Forbidden, "it is only to look things up");
+
+        (await OwnersAsync(team)).Should().Equal("Anna: René Rep");
+    }
+
     // ── who may ──────────────────────────────────────────────────────────────
 
     [Fact]

@@ -80,6 +80,7 @@ public static class AssistantAddresses
         "POST /api/leads",
         "PUT /api/leads/{id:guid}",
         "PUT /api/leads/{id:guid}/assign",
+        "POST /api/assistant/leads/owners",
         "POST /api/leads/meetings/{id:guid}/approve",
         "POST /api/leads/meetings/{id:guid}/decline",
         "PATCH /api/sequences/enrollments/{id:guid}",
