@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using ACI.Application.Common;
 using ACI.Application.Services;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 using ACI.Infrastructure.Services.Retention;
@@ -8,7 +9,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ACI.Infrastructure.Services.Assistant;
 
-/// <summary>The records of the Club module, without amounts, notes and how to reach a member.</summary>
+/// <summary>
+/// The records of the Club module, without amounts, notes and how to reach a member. Where somebody would take
+/// silence for "none" (a guest's e-mail, a fee, a menu, why a company does not renew), it is said that the app has one.
+/// </summary>
 public sealed partial class AssistantRecords
 {
     private IQueryable<ClubMember> MembersIn(Asker who) =>
@@ -24,7 +28,12 @@ public sealed partial class AssistantRecords
         page.Fact("starts", m.StartUndetermined ? "still to be decided" : who.Day(m.StartsOnUtc));
         // Of a membership that is over, the day it would have been renewed says nothing.
         if (m.Status is not ("Lapsed" or "Cancelled"))
-            page.Fact("renews", RenewalMarks.Renews(who.Day(m.RenewsAtUtc), await MembersIn(who).Where(x => x.Id == id).NotMarkedNotRenewing(_db).AnyAsync(ct)));
+            page.Fact("renews", RenewalMarks.Renews(m.RenewsAtUtc, await MembersIn(who).Where(x => x.Id == id).NotMarkedNotRenewing(_db).AnyAsync(ct), who.Zone));
+        // Who is at risk is for whoever looks after members, as the list of them is.
+        if (m.Status == "Active")
+            page.Fact("riskOfLeaving", (await _permissions.PermissionsAsync(who.UserId, who.Org, ct)).Contains(MemberPermissions.ClubMembers)
+                ? LookText.Words(await _db.ClubMemberRisks.AsNoTracking().Where(r => r.OrganizationId == who.Org && r.MemberId == id && (r.Level == RiskLevels.AtRisk || r.Level == RiskLevels.Watch)).Select(r => r.Level).FirstOrDefaultAsync(ct))
+                : "not shown to this person");
         page.Fact("language", m.PreferredLanguage);
         page.Fact("circles", await CirclesAsync(id, who, ct));
         page.KeepInTheApp(m.Email, m.Phone);
@@ -116,7 +125,8 @@ public sealed partial class AssistantRecords
         if (e == null) return null;
         var signUps = await _db.ClubEventRegistrations.AsNoTracking()
             .Where(r => r.OrganizationId == who.Org && r.EventId == id && r.Status != RegistrationStatuses.Cancelled)
-            .Select(r => new { r.MemberId, r.Name, r.Status, r.RegisteredAtUtc }).ToListAsync(ct);
+            .OrderBy(r => r.RegisteredAtUtc).ThenBy(r => r.CreatedAtUtc).ThenBy(r => r.Id)
+            .Select(r => new { r.MemberId, r.Name, r.Status, r.RegisteredAtUtc, r.HostName, HasEmail = r.Email != null && r.Email != "" }).ToListAsync(ct);
         var taken = signUps.Count(r => RegistrationStatuses.HoldsSeat(r.Status)) + e.UnnamedSeats;
         var page = new Page(LookKinds.Event, id, e.Name, LookText.Words(e.Status));
         page.Fact("starts", e.StartAtUtc);
@@ -129,8 +139,16 @@ public sealed partial class AssistantRecords
         page.Fact("free", e.Capacity == 0 ? null : Math.Max(0, e.Capacity - taken));
         page.Fact("waiting", signUps.Count(r => r.Status == RegistrationStatuses.Waitlisted) + e.UnnamedWaitlist);
         if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", signUps.Count(r => r.Status == RegistrationStatuses.CheckedIn));
+        // The waiting list is served in the order people signed up. Guests have no page of their own: what there is to say of them stands here.
+        var place = 0;
+        var guests = new List<string>();
         foreach (var r in signUps)
-            if (r.MemberId is Guid member) page.Relate(LookKinds.Member, member, r.Name, LookText.Words(r.Status), r.RegisteredAtUtc);
+        {
+            var stands = r.Status == RegistrationStatuses.Waitlisted ? $"number {++place} on the waiting list" : LookText.Words(r.Status);
+            if (r.MemberId is Guid member) page.Relate(LookKinds.Member, member, r.Name, stands, r.RegisteredAtUtc);
+            else guests.Add(LookText.Join(", ", r.Name, stands, r.HostName == null ? null : $"guest of {r.HostName}", r.HasEmail ? null : "no e-mail entered")!);
+        }
+        page.List("guests", guests);
         return page;
     }
 
@@ -139,13 +157,24 @@ public sealed partial class AssistantRecords
         var e = await _db.ClubPrivateEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == who.Org, ct);
         if (e == null) return null;
         var guests = await _db.ClubPrivateEventGuests.AsNoTracking().Where(g => g.OrganizationId == who.Org && g.PrivateEventId == id)
-            .Select(g => g.CheckedInAtUtc).ToListAsync(ct);
+            .OrderBy(g => g.Name).Select(g => new { g.Name, g.CheckedInAtUtc }).ToListAsync(ct);
         var page = new Page(LookKinds.PrivateEvent, id, e.Title, LookText.Words(e.Status));
         page.Fact("starts", e.StartAtUtc);
         page.Fact("ends", e.EndAtUtc);
         page.Fact("guests", e.GuestCount);
         page.Fact("onTheList", guests.Count);
-        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", guests.Count(at => at != null));
+        if (e.StartAtUtc <= DateTime.UtcNow) page.Fact("came", guests.Count(g => g.CheckedInAtUtc != null));
+        page.List("named", guests.Select(g => g.CheckedInAtUtc == null ? g.Name : $"{g.Name}, has come").ToList());
+        var rooms = await (
+            from b in _db.ClubReservations.AsNoTracking()
+            join s in _db.ClubResources.AsNoTracking() on b.ResourceId equals s.Id
+            where b.OrganizationId == who.Org && b.PrivateEventId == id && b.Status != ReservationStatuses.Cancelled
+            select new { s.Id, s.Name, s.Capacity }).Distinct().ToListAsync(ct);
+        page.List("rooms", rooms.Select(s => $"{s.Name}, holds {s.Capacity}").Order(StringComparer.Ordinal).ToList());
+        if (rooms.Count > 0 && rooms.Sum(s => s.Capacity) is var holds && holds < e.GuestCount) page.Fact("careful", $"{e.GuestCount} guests are expected, and the rooms hold {holds}");
+        page.Fact("menuEntered", await _db.ClubPrivateEventLines.AsNoTracking().AnyAsync(l => l.PrivateEventId == id, ct));
+        page.Fact("depositAskedFor", e.DepositChargeId != null);
+        page.Fact("remarkWritten", !string.IsNullOrWhiteSpace(e.Notes));
         page.Fact("created", who.Day(e.CreatedAtUtc));
         page.Fact("createdBy", e.CreatedByName);
         page.Fact("confirmed", who.Day(e.ConfirmedAtUtc));
@@ -235,13 +264,14 @@ public sealed partial class AssistantRecords
         if (!who.Club) return;
         var membership = await _db.ClubCorporateMemberships.AsNoTracking().Where(c => c.OrganizationId == who.Org && c.CompanyId == companyId)
             .OrderByDescending(c => c.Status == CorporateMembershipStatuses.Active).ThenByDescending(c => c.StartsAtUtc)
-            .Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc, c.NotRenewing, c.EndedAtUtc }).FirstOrDefaultAsync(ct);
+            .Select(c => new { c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc, c.NotRenewing, Why = c.NotRenewing && c.NotRenewingReason != null && c.NotRenewingReason != "", c.EndedAtUtc, Fee = c.DuesSubscriptionId != null }).FirstOrDefaultAsync(ct);
         if (membership == null) return;
         var people = await _db.ClubCorporateNominees.AsNoTracking()
             .Where(n => n.OrganizationId == who.Org && n.CorporateMembershipId == membership.Id && n.RemovedAtUtc == null)
             .Select(n => new { n.MemberId, n.MemberName, n.AddedAtUtc }).ToListAsync(ct);
         page.Fact("clubMembership", membership.Status == CorporateMembershipStatuses.Active
-            ? LookText.Join(", ", membership.Name, membership.Status, $"{people.Count} of {membership.Seats} seats taken", $"renews: {RenewalMarks.Renews(who.Day(membership.RenewsAtUtc), !membership.NotRenewing)}")
+            ? LookText.Join(", ", membership.Name, membership.Status, $"{people.Count} of {membership.Seats} seats taken", $"renews: {RenewalMarks.Renews(membership.RenewsAtUtc, !membership.NotRenewing, who.Zone)}",
+                membership.Why ? "why stands on the company's page" : null, membership.Fee ? "the fee stands on the company's page" : "no fee is entered")
             : LookText.Join(" ", $"{membership.Name}, {membership.Status}", membership.EndedAtUtc is DateTime ended ? $"on {who.Day(ended)}" : null));
         foreach (var p in people) page.Relate(LookKinds.Member, p.MemberId, p.MemberName, "member through the company", p.AddedAtUtc);
     }

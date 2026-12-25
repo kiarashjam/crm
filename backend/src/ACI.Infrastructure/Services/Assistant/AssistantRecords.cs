@@ -38,11 +38,12 @@ public sealed partial class AssistantRecords : IAssistantRecords
     private readonly ICustomFieldRepository _fields;
     private readonly IWorkspaceRecords _records;
     private readonly IContactRepository _contactRepository;
+    private readonly IPermissionService _permissions;
 
     public AssistantRecords(
         AppDbContext db, IWorkspaceModules modules, IAssistantWorkspace workspace, ILeadService leads, IDealService deals,
         IDealLineItemService lines, IContactService contacts, IContactRelationshipService relationships, ICompanyService companies,
-        ITaskService tasks, ICustomFieldRepository fields, IWorkspaceRecords records, IContactRepository contactRepository)
+        ITaskService tasks, ICustomFieldRepository fields, IWorkspaceRecords records, IContactRepository contactRepository, IPermissionService permissions)
     {
         _db = db;
         _modules = modules;
@@ -57,6 +58,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         _fields = fields;
         _records = records;
         _contactRepository = contactRepository;
+        _permissions = permissions;
     }
 
     /// <summary>Who is asking, in which workspace, and how it counts its days.</summary>
@@ -558,6 +560,10 @@ public sealed partial class AssistantRecords : IAssistantRecords
         {
             if (value is not (null or "" or System.Collections.ICollection { Count: 0 })) _facts[name] = value is DateTime at ? LookText.Utc(at) : value;
         }
+
+        /// <summary>As many as are related at most, and that there are more.</summary>
+        public void List(string name, IReadOnlyList<string> all) =>
+            Fact(name, all.Take(MaxRelated).Concat(all.Count > MaxRelated ? [$"and {all.Count - MaxRelated} more"] : []).ToList());
 
         public void Stranger(string name, string? text)
         {

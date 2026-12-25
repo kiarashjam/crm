@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 
@@ -20,6 +21,25 @@ internal static class RenewalMarks
             && r.Source == RenewalSources.Membership && r.SubscriptionId == null
             && r.EndsAtUtc == m.RenewsAtUtc && r.Stage == RenewalStages.Lapsed));
 
-    /// <summary>The day a membership renews, or that it does not: the date alone would say the opposite of what was decided.</summary>
-    public static string Renews(string day, bool renews) => renews ? day : $"no, it ends on {day}";
+    /// <summary>
+    /// The day a membership renews, or that it does not: the date alone would say the opposite of what was decided.
+    /// Within thirty days, and once it is past, it also says how far off that is.
+    /// </summary>
+    public static string Renews(DateTime endsAtUtc, bool renews, TimeZoneInfo zone)
+    {
+        var (day, ago) = (LookText.Day(endsAtUtc, zone), LookText.DaysSince(endsAtUtc, zone));
+        var said = ago switch
+        {
+            < -SoonDays => day,
+            < -1 => $"{day}, in {-ago} days",
+            -1 => $"{day}, tomorrow",
+            0 => $"{day}, today",
+            1 => $"{day}, yesterday",
+            _ => $"{day}, {ago} days ago",
+        };
+        return renews ? said : $"no, it {(ago > 0 ? "ended" : "ends")} on {said}";
+    }
+
+    /// <summary>How soon a renewal is one coming up, as for the morning brief and the recap.</summary>
+    public const int SoonDays = 30;
 }

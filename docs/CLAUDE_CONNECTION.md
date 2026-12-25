@@ -46,10 +46,12 @@ because in the task that the club's rules make for a member at risk it says what
 under `/api/assistant/look/` never read such things in the first place.
 
 **Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
-members, applications and private events, and whether there are any; a member's own address, phone and
-email (the linked contact shows them, where the person may see that contact) and their tags; passwords,
-keys and the text of a contract. A member's record does say which of phone and email are entered
-(`onlyInTheApp`), so that nobody takes a number that is not shown for one that is missing.
+members and applications, and whether there are any; a member's own address, phone and email (the linked
+contact shows them, where the person may see that contact) and their tags; passwords, keys and the text of a
+contract. **Said to be there, but not shown**, because silence would be taken for "none": which of phone and
+email a member has (`onlyInTheApp`), whether a guest of an event has an email, whether a fee is entered for a
+company's membership and whether somebody wrote why it does not renew, and whether a private event has a menu,
+a note, or was asked for a deposit. Whether a member is at risk is shown to whoever may see the list of them.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".
@@ -60,11 +62,11 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 
 | Question | Address |
 |---|---|
-| Find somebody or something, also when a name is spelt as it was heard | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
+| Find somebody or something, also when a name is spelt as it was heard. A member comes with the last visit, what they come for next and a renewal within 30 days, and the one who fits best with where their phone number stands (`MemberGlance`); a guest of an event, who has no page, is found as the event | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
 | One record with everything that belongs to it | `GET record/{kind}/{id}` |
 | Leads and deals, filtered, added up, in groups, page by page | `leads`, `deals` |
 | What there is to do: tasks, the next step of each lead, meeting requests, contracts sent out, emails of sequences that still go out | `work` |
-| The club: members in numbers, who has not been here for a while, anniversaries, events and who comes, spaces, when they are free and what comes before and after, bookings, renewals, applications and how long they wait, visits | `club` |
+| The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events and who comes, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, renewals, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
 | Calls, notes and emails; who changed what | `activity`, `changes` |
@@ -93,7 +95,7 @@ The same words mean the same in all of them, and what is not known is said to be
   through the service of the app's own bulk change, and the answer says who had them before)
 - deals: make, correct, move, win, lose; contacts and companies: make, correct; tags
 - answer a meeting request; stop or continue the emails of a sequence
-- book, move or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
+- book, move, confirm or cancel a space; sign somebody up for an event or off; mark a renewal as contacted or at risk
 - check a member in, with the number of guests. The loyalty points follow, as in the app. Whoever may delete
   records can take a check-in back for a day (`POST /api/visits/{id}/take-back`), and the points go with it
 

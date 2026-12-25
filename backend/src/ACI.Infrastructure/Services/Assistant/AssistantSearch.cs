@@ -22,7 +22,8 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <para>
 /// Never read here, so it cannot come out: what members owe, notes about members and applicants,
 /// a member's tags, the text of a contract, and a task's description and notes (a rule writes there
-/// what a member owes). A member's e-mail and phone find them and are not shown.
+/// what a member owes). A member's e-mail and phone find them and are not shown. A guest of an event has no page
+/// of their own: their name finds the event, and a member's name finds the member.
 /// </para>
 /// </remarks>
 public sealed class AssistantSearch : IAssistantSearch
@@ -68,7 +69,8 @@ public sealed class AssistantSearch : IAssistantSearch
             [LookKinds.Contact] = await LastTalks.OfContactsAsync(_db, Of(LookKinds.Contact), userId, organizationId, ct),
             [LookKinds.Deal] = await LastTalks.OfDealsAsync(_db, Of(LookKinds.Deal), userId, organizationId, ct),
         };
-        string? Detail(SearchHit h) => !talks.TryGetValue(h.Kind, out var last) ? h.Detail
+        var members = await MemberGlance.OfAsync(_db, organizationId, Of(LookKinds.Member), zone, ct);
+        string? Detail(SearchHit h) => h.Kind == LookKinds.Member ? LookText.Join(", ", h.Detail, members.GetValueOrDefault(Guid.Parse(h.Id))) : !talks.TryGetValue(h.Kind, out var last) ? h.Detail
             : LookText.Join(", ", h.Detail, $"last contact {(last.TryGetValue(Guid.Parse(h.Id), out var at) ? LookText.Day(at, zone) : "never")}");
         return new LookFoundDto(
             answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, Detail(h), h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
@@ -195,12 +197,17 @@ public sealed class AssistantSearch : IAssistantSearch
             Add(LookKinds.Applicant, a.Id, name, Say(a.RequestedTier, LookText.Words(a.Status)), a.SubmittedAtUtc,
                 [new("name", name, 1), new("", a.Email, 0.9), new("job", a.Occupation, 0.75), new("introduced by", a.ReferredByName, 0.75), new("reason", a.ReasonForJoining, 0.6)], [a.Phone]);
         }
+        const string onTheList = "on the guest list", waits = "on the waiting list";
+        var guests = (await _db.ClubEventRegistrations.AsNoTracking().Where(r => r.OrganizationId == org && r.MemberId == null && r.Status != RegistrationStatuses.Cancelled)
+            .Select(r => new { r.EventId, r.Name, Waits = r.Status == RegistrationStatuses.Waitlisted }).ToListAsync(ct)).ToLookup(r => r.EventId, r => new SearchField(r.Waits ? waits : onTheList, r.Name, 0.9));
         foreach (var e in await _db.ClubEvents.AsNoTracking().Where(e => e.OrganizationId == org).Select(e => new { e.Id, e.Name, e.Location, e.Description, e.Status, e.StartAtUtc }).ToListAsync(ct))
-            Add(LookKinds.Event, e.Id, e.Name, Say(e.Location, LookText.Words(e.Status)), e.StartAtUtc, [new("name", e.Name, 0.95), new("place", e.Location, 0.75), new("about", e.Description, 0.6)]);
+            Add(LookKinds.Event, e.Id, e.Name, Say(e.Location, LookText.Words(e.Status)), e.StartAtUtc, [new("name", e.Name, 0.95), new("place", e.Location, 0.75), new("about", e.Description, 0.6), .. guests[e.Id]]);
+        var invited = (await _db.ClubPrivateEventGuests.AsNoTracking().Where(g => g.OrganizationId == org && g.MemberId == null)
+            .Select(g => new { g.PrivateEventId, g.Name }).ToListAsync(ct)).ToLookup(g => g.PrivateEventId, g => new SearchField(onTheList, g.Name, 0.9));
         foreach (var e in await _db.ClubPrivateEvents.AsNoTracking().Where(e => e.OrganizationId == org).Select(e => new { e.Id, e.Title, e.CompanyId, e.ContactId, e.Status, e.StartAtUtc }).ToListAsync(ct))
         {
             var (company, contact) = (NameOf(companyNames, e.CompanyId), NameOf(contactNames, e.ContactId));
-            Add(LookKinds.PrivateEvent, e.Id, e.Title, Say(company, contact, LookText.Words(e.Status)), e.StartAtUtc, [new("title", e.Title, 0.95), new("company", company, 0.9), new("contact", contact, 0.9)]);
+            Add(LookKinds.PrivateEvent, e.Id, e.Title, Say(company, contact, LookText.Words(e.Status)), e.StartAtUtc, [new("title", e.Title, 0.95), new("company", company, 0.9), new("contact", contact, 0.9), .. invited[e.Id]]);
         }
         var since = DateTime.UtcNow.AddDays(-DaysBack);
         foreach (var b in await _db.ClubReservations.AsNoTracking().Where(b => b.OrganizationId == org && b.StartAtUtc > since)

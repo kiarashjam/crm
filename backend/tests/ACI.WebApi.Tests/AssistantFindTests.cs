@@ -217,7 +217,7 @@ public class AssistantFindTests
 
         member.GetProperty("emails").GetArrayLength().Should().Be(0);
         member.GetProperty("phones").GetArrayLength().Should().Be(0);
-        member.GetProperty("facts").EnumerateObject().Select(f => f.Name).Should().Equal("tier", "joined", "renews", "circles", "onlyInTheApp", "nextBooking", "nextEvents", "lastVisit");
+        member.GetProperty("facts").EnumerateObject().Select(f => f.Name).Should().Equal("tier", "joined", "renews", "riskOfLeaving", "circles", "onlyInTheApp", "nextBooking", "nextEvents", "lastVisit");
         Fact(member, "onlyInTheApp").Should().Be("""["phone","email"]""");
         member.GetProperty("facts").GetProperty("nextBooking").GetProperty("space").GetString().Should().Be("Salon Bleu");
         member.GetProperty("facts").GetProperty("nextBooking").GetProperty("bookingId").GetGuid().Should().Be(world.Ids["booking"]);
@@ -226,6 +226,38 @@ public class AssistantFindTests
         member.GetProperty("facts").GetProperty("circles").EnumerateArray().Select(c => c.GetString()).Should().Equal("Sailing", "Wine");
         Related(member).Should().Equal(("event", "Summer concert"), ("booking", "Salon Bleu, Bruno Aebi"), ("contact", "Käthi Keller"));
         History(member).Should().Equal("Bar, with 2 guests");
+    }
+
+    [Fact]
+    public async Task ThatAMemberIsAtRiskIsSaidToWhoeverMaySeeTheListOfThem_AndNeverWhy()
+    {
+        await using var world = await OpenAsync((w, db) => db.ClubMemberRisks.Add(new ClubMemberRisk
+        {
+            Id = Guid.NewGuid(), OrganizationId = w.Club, MemberId = w.Ids["member"], Score = 71, Level = RiskLevels.AtRisk, ComputedAtUtc = Now, FactorsJson = $$"""[{"key":"overdue","label":"{{Secret}}","points":40}]""",
+        }));
+        async Task<string?> RiskAsync(HttpClient client) => Fact(await world.RecordAsync(client, "member"), "riskOfLeaving");
+
+        (await RiskAsync(world.Olivia.Client)).Should().Be("At risk");
+        (await RiskAsync(world.Vera.Client)).Should().Be("not shown to this person", "silence would say that they are not");
+
+        await world.App.ChangeAsync(db => db.ClubMemberRisks.Single().Level = RiskLevels.Low);
+        (await RiskAsync(world.Olivia.Client)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task APrivateEventSaysWhetherItFitsItsRooms_AndWhatStandsOnlyInTheApp()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            db.ClubPrivateEventLines.Add(new ClubPrivateEventLine { Id = Guid.NewGuid(), OrganizationId = w.Club, PrivateEventId = w.Ids["private_event"], Name = Secret, Quantity = 60, UnitPrice = SecretAmount });
+            db.ClubPrivateEventGuests.Add(new ClubPrivateEventGuest { Id = Guid.NewGuid(), OrganizationId = w.Club, PrivateEventId = w.Ids["private_event"], Name = "Tilda Nyffeler", Email = $"{Secret}@example.com", Notes = Secret, AddedAtUtc = Now });
+        });
+
+        var wedding = await world.RecordAsync(world.Vera.Client, "private_event");
+
+        (Fact(wedding, "guests"), Fact(wedding, "named"), Fact(wedding, "rooms")).Should().Be(("60", """["Tilda Nyffeler"]""", """["Salon Bleu, holds 24"]"""));
+        Fact(wedding, "careful").Should().Be("60 guests are expected, and the rooms hold 24");
+        (Fact(wedding, "menuEntered"), Fact(wedding, "depositAskedFor"), Fact(wedding, "remarkWritten")).Should().Be(("True", "False", "True"));
     }
 
     [Fact]
@@ -313,6 +345,15 @@ public class AssistantFindTests
         Fact(concert, "free").Should().Be("36").And.Be(page.RootElement.GetProperty("seatsLeft").ToString());
         Fact(concert, "waiting").Should().Be("1").And.Be(page.RootElement.GetProperty("waitlistCount").ToString());
         Fact(concert, "came").Should().BeNull("it has not begun, and nobody stayed away");
+        Fact(concert, "guests").Should().Be("""["Guest of Bruno, number 1 on the waiting list"]""", "guests have no record of their own; members stand under what belongs to it");
+        await world.App.ChangeAsync(db =>
+        {
+            db.ClubEventRegistrations.Single(r => r.Status == RegistrationStatuses.Waitlisted).Email = null;
+            for (var i = 0; i < 31; i++)
+                db.ClubEventRegistrations.Add(new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = world.Club, EventId = world.Ids["event"], Name = $"Guest {i}", HostName = "Bruno Aebi", Email = "guest@example.com", Status = RegistrationStatuses.Reserved, RegisteredAtUtc = Now.AddMinutes(1 + i) });
+        });
+        var guests = (await world.RecordAsync(world.Anna.Client, "event")).GetProperty("facts").GetProperty("guests").EnumerateArray().Select(g => g.GetString()).ToList();
+        guests.Take(2).Append(guests[^1]).Should().Equal("Guest of Bruno, number 1 on the waiting list, no e-mail entered", "Guest 0, Reserved, guest of Bruno Aebi", "and 2 more");
     }
 
     [Fact]

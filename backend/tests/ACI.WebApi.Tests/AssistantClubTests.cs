@@ -221,6 +221,8 @@ public class AssistantClubTests
             "Anna Keller: Reserved", "Beat Keller: Reserved", "Gast: Reserved", "Carla Keller: Waitlisted", "Dora Keller: Declined", "Emil Keller: No answer", "Fritz Keller: Cancelled");
         Groups(answer).Should().Be("Reserved 3, Cancelled 1, Declined 1, No answer 1, Waitlisted 1");
         Items(answer)[2].GetProperty("broughtBy").GetString().Should().Be("Anna Keller");
+        Items(answer).Select(p => p.GetProperty("reachable").ValueKind).Distinct().Should().Equal(JsonValueKind.Null, JsonValueKind.True);
+        answer.GetRawText().Should().NotContain("@", "that the event's page says how to write to a guest is said, and not how");
         Items(answer)[3].GetProperty("waitingPlace").GetInt32().Should().Be(1);
         answer.GetProperty("invited").GetInt32().Should().Be(3);
         var ev = answer.GetProperty("event");
@@ -287,6 +289,41 @@ public class AssistantClubTests
             (await LookAsync(await ColleagueAsync(app, owner, club, preset), new { what = "bookings" })).GetProperty("mayChange").GetBoolean().Should().Be(may, preset);
     }
 
+    [Fact]
+    public async Task TheBookingsOfAMonthAreAddedUpByDay_MealsApart_WithTheEventsBesideThem()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, _) = await ClubAsync(app);
+        var (dining, court, salon) = (await SpaceAsync(owner, "Dining room", 60, "Shared"), await SpaceAsync(owner, "Court", 4), await SpaceAsync(owner, "Salon", 80));
+        await app.ChangeAsync(db => (db.ClubResources.Single(s => s.Id == dining).Kind, db.ClubResources.Single(s => s.Id == court).Kind) = ("Dining", "Court"));
+        var anna = await MemberAsync(owner, "Anna");
+        foreach (var (day, hour, people, status) in new[] { (1, 8, 2, "Confirmed"), (1, 11, 5, "Confirmed"), (1, 15.5, 1, "Pending"), (1, 16, 4, "Confirmed"), (1, 20, 7, "Cancelled"), (1, 21, 9, "NoShow"), (2, 23, 3, "Pending") })
+        {
+            var booking = await IdAsync(BookAsync(owner, dining, Day(day, hour), Day(day, hour + 0.75), people));
+            await app.ChangeAsync(db => db.ClubReservations.Single(b => b.Id == booking).Status = status);
+        }
+        await AnswerAsync(await BookAsync(owner, court, Day(1, 9), Day(1, 10), 2, anna));
+        var gala = await IdAsync(owner.PostAsync("/api/events", Body(new { name = "Gala", startAtUtc = Day(2, 19), endAtUtc = Day(2, 23), capacity = 1, status = "Published" })));
+        foreach (var name in new[] { "Beat", "Carla" }) await AnswerAsync(await owner.PostAsync($"/api/events/{gala}/attendees", Body(new { memberId = await MemberAsync(owner, name) })));
+        await IdAsync(owner.PostAsync("/api/events", Body(new { name = "Not yet public", startAtUtc = Day(2, 19), endAtUtc = Day(2, 23), status = "Draft" })));
+        await IdAsync(owner.PostAsync("/api/private-events", Body(new
+        {
+            title = "Wedding", contactId = await IdAsync(owner.PostAsync("/api/contacts", Body(new { name = "Nora Moser", email = "nora@example.com" }))), startAtUtc = Day(4, 18), endAtUtc = Day(4, 23), guestCount = 40, resourceIds = new[] { salon, court },
+        })));
+        async Task<JsonElement> BookingsAsync(object asked) => await LookAsync(owner, asked);
+
+        var answer = await BookingsAsync(new { what = "bookings", from = Named(1), to = Named(31) });
+
+        answer.GetProperty("days").EnumerateArray().Select(d => $"{d.GetProperty("day")}: {d.GetProperty("morning")}, {d.GetProperty("lunch")}, {d.GetProperty("dinner")}, {d.GetProperty("notConfirmed")} not confirmed"
+                + string.Concat(d.GetProperty("elsewhere").EnumerateArray().Select(e => $"; {e.GetProperty("key")} {e.GetProperty("count")}"))
+                + string.Concat(d.GetProperty("events").EnumerateArray().Select(e => $"; {e.GetProperty("name")} {e.GetProperty("people")}, {e.GetProperty("waiting")} waiting, {e.GetProperty("state")}")))
+            .Should().Equal($"{Named(1)}: 2, 6, 4, 1 not confirmed; Court 2", $"{Named(2)}: 0, 0, 3, 3 not confirmed; Gala 1, 1 waiting, Published", $"{Named(4)}: 0, 0, 0, 0 not confirmed; Wedding 40, 0 waiting, Enquiry");
+        Items(answer).Where(b => b.GetProperty("name").GetString()!.Contains("Wedding")).Select(b => b.GetProperty("people").GetInt32()).Should().Equal([40, 40], "as many as are expected, not as many as each space holds");
+        foreach (var asked in new object[] { new { what = "bookings" }, new { what = "bookings", from = Named(1), to = Named(32) }, new { what = "bookings", from = Named(1), to = Named(3), member = anna } })
+            (await BookingsAsync(asked)).GetProperty("days").ValueKind.Should().Be(JsonValueKind.Null, JsonSerializer.Serialize(asked));
+        (await BookingsAsync(new { what = "bookings", from = Named(2), to = Named(2), space = "court" })).GetProperty("days").GetArrayLength().Should().Be(0, "the gala is not on the court");
+    }
+
     // ── renewals ─────────────────────────────────────────────────────────────
 
     [Fact]
@@ -314,6 +351,11 @@ public class AssistantClubTests
         board.GetProperty("columns").EnumerateArray().Where(c => c.GetProperty("stage").GetString() == over.GetProperty("stage").GetString()!.ToLowerInvariant())
             .Should().ContainSingle("the words are the board's own");
         await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "renewals", to = Named(500) }))).ShouldSayAsync(HttpStatusCode.BadRequest, "365 days");
+
+        // The app saves the day that was typed as its midnight in UTC, which is over all day long.
+        await app.ChangeAsync(db => db.ClubMembers.Single(m => m.FirstName == "Beat").RenewsAtUtc = WorkspaceToday);
+        var last = Items(await LookAsync(owner, new { what = "renewals" }))[0];
+        $"{last.GetProperty("name")}, {last.GetProperty("ends")}, {last.GetProperty("daysLeft")}, {last.GetProperty("stage")}".Should().Be($"Beat Keller, {Named(0)}, 0, Upcoming");
     }
 
     // ── members ──────────────────────────────────────────────────────────────
@@ -407,13 +449,13 @@ public class AssistantClubTests
 
         var answer = await LookAsync(owner, new { what = "not_seen" });
 
-        string carla = $"Carla Keller, never, , renews {Named(10)}", ines = $"Ines Keller, {Named(-45)}, booking: Dining room, {Named(-1)}, renews {Named(60)}", anna = $"Anna Keller, {Named(-50)}, event: Concert, {Named(-9)}, renews {Named(90)}";
+        string carla = $"Carla Keller, never, , renews {Named(10)}, in 10 days", ines = $"Ines Keller, {Named(-45)}, booking: Dining room, {Named(-1)}, renews {Named(60)}", anna = $"Anna Keller, {Named(-50)}, event: Concert, {Named(-9)}, renews {Named(90)}";
         Said(answer).Should().Equal([carla, ines, anna], "nobody came to a booking that was cancelled, missed or never marked");
         Groups(answer).Should().Be("No event and no booking either 1, Came to an event or a booking 2");
         answer.GetProperty("from").GetDateTime().Should().Be(RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(Zurich, Now).AddMonths(-1), Zurich), "left out, it is a month");
         answer.GetRawText().Should().NotContainAny("bad mood", "example.com");
         var later = await LookAsync(owner, new { what = "not_seen", since = Named(-19) });
-        Said(later).Should().Equal([carla, $"Dora Keller, {Named(-20)}, , renews {Named(30)}", ines, anna], "an event before the last visit, or a booking of the same day, says nothing new");
+        Said(later).Should().Equal([carla, $"Dora Keller, {Named(-20)}, , renews {Named(30)}, in 30 days", ines, anna], "an event before the last visit, or a booking of the same day, says nothing new");
         Groups(later).Should().Be("No event and no booking either 2, Came to an event or a booking 2");
         var lately = await LookAsync(owner, new { what = "not_seen", since = Named(-2) });
         Names(lately).Should().Equal(["Fritz Keller", "Gina Keller", "Carla Keller", "Beat Keller", "Dora Keller", "Ines Keller", "Anna Keller"], "they were members by then");
@@ -428,8 +470,8 @@ public class AssistantClubTests
             ClubRenewal NotRenewing(string first, int day) => new() { Id = Guid.NewGuid(), OrganizationId = club, MemberId = db.ClubMembers.Single(m => m.FirstName == first).Id, EndsAtUtc = Day(day, 12), Stage = RenewalStages.Lapsed, CreatedAtUtc = Now };
             db.ClubRenewals.AddRange(NotRenewing("Carla", 10), NotRenewing("Ines", -305));
         });
-        Items(await LookAsync(owner, new { what = "not_seen" })).Select(m => m.GetProperty("renews").GetString()).Should().Equal($"no, it ends on {Named(10)}", Named(60), Named(90));
-        (await MemberPageAsync("Carla")).GetProperty("renews").GetString().Should().Be($"no, it ends on {Named(10)}");
+        Items(await LookAsync(owner, new { what = "not_seen" })).Select(m => m.GetProperty("renews").GetString()).Should().Equal($"no, it ends on {Named(10)}, in 10 days", Named(60), Named(90));
+        (await MemberPageAsync("Carla")).GetProperty("renews").GetString().Should().Be($"no, it ends on {Named(10)}, in 10 days");
         (await MemberPageAsync("Ines")).GetProperty("renews").GetString().Should().Be(Named(60));
         await app.ChangeAsync(db => db.ClubMembers.Single(m => m.FirstName == "Ines").Status = "Cancelled");
         (await MemberPageAsync("Ines")).TryGetProperty("renews", out _).Should().BeFalse("what is over is not renewed");
@@ -605,14 +647,22 @@ public class AssistantClubTests
         (held.GetProperty("company").GetString(), held.GetProperty("seats").GetInt32(), held.GetProperty("seatsTaken").GetInt32(), held.GetProperty("renews").GetBoolean()).Should().Be(("Acme", 3, 1, true));
         held.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Should().Equal("Anna Keller");
         held.GetProperty("since").GetString().Should().Be(Named(-30));
+        (held.GetProperty("feeEntered").GetBoolean(), held.GetProperty("whyWritten").GetBoolean()).Should().Be((false, false));
         answer.GetRawText().Should().NotContainAny("Quarrel", "Pays late", "accounts@");
         Names(await LookAsync(owner, new { what = "company_memberships", state = "ended" })).Should().Equal("Over");
         Names(await LookAsync(owner, new { what = "company_memberships", from = Named(0), to = Named(366) })).Should().Equal("Seats");
 
         // The company's own page says the same, of the one that runs, and never "renews" of one that does not.
-        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}$");
-        await app.ChangeAsync(db => db.ClubCorporateMemberships.Single(m => m.Id == seats).NotRenewing = true);
-        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}$");
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}, no fee is entered$");
+        await app.ChangeAsync(db =>
+        {
+            var ending = db.ClubCorporateMemberships.Single(m => m.Id == seats);
+            (ending.NotRenewing, ending.NotRenewingReason, ending.DuesSubscriptionId) = (true, "They move to Basel", Guid.NewGuid());
+        });
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}, why stands on the company's page, the fee stands on the company's page$");
+        var ends = await LookAsync(owner, new { what = "company_memberships", state = "active" });
+        (Items(ends)[0].GetProperty("feeEntered").GetBoolean(), Items(ends)[0].GetProperty("whyWritten").GetBoolean()).Should().Be((true, true));
+        ends.GetRawText().Should().NotContain("Basel");
         await app.ChangeAsync(db => db.ClubCorporateMemberships.Remove(db.ClubCorporateMemberships.Single(m => m.Id == seats)));
         (await OnThePageAsync()).Should().Be($"Over, Ended on {Named(0)}");
 
@@ -641,7 +691,16 @@ public class AssistantClubTests
         Items(answer).Select(e => $"{e.GetProperty("title")} for {e.GetProperty("for")}: {e.GetProperty("people")} people, {e.GetProperty("named")} named, {string.Join(" and ", e.GetProperty("spaces").EnumerateArray())}")
             .Should().Equal("Summer party for Acme: 40 people, 1 named, Salon and Terrace", "Wedding for Nora Moser: 40 people, 0 named, Salon");
         Groups(answer).Should().Be("Enquiry 2");
-        answer.GetRawText().Should().NotContainAny("123", "4938", "brothers", "example.com");
+        Items(answer).Select(e => $"holds {e.GetProperty("holds")}, menu {e.GetProperty("menuEntered")}, deposit {e.GetProperty("depositAsked")}, remark {e.GetProperty("remarkWritten")}")
+            .Should().Equal("holds 160, menu True, deposit False, remark True", "holds 80, menu True, deposit False, remark True");
+        answer.GetRawText().Should().NotContainAny("123.45", "4938.0", "brothers", "example.com");
+        await app.ChangeAsync(db =>
+        {
+            db.ClubReservations.Single(b => b.PrivateEventId == party && b.ResourceId == terrace).Status = "Cancelled";
+            db.ClubPrivateEvents.Single(e => e.Id == party).DepositChargeId = Guid.NewGuid();
+        });
+        var left = Items(await LookAsync(owner, new { what = "private_events" }))[0];
+        $"{string.Join(" and ", left.GetProperty("spaces").EnumerateArray())}, holds {left.GetProperty("holds")}, deposit {left.GetProperty("depositAsked")}".Should().Be("Salon, holds 80, deposit True");
         Names(await LookAsync(owner, new { what = "private_events", from = Named(8) }), "title").Should().Equal("Wedding");
         (await LookAsync(owner, new { what = "private_events", state = "Confirmed" })).GetProperty("total").GetInt32().Should().Be(0);
     }
@@ -692,6 +751,12 @@ public class AssistantClubTests
         answer.GetProperty("months").EnumerateArray().Select(m => $"{m.GetProperty("month").GetString()}: {m.GetProperty("joined")} joined, {m.GetProperty("left")} left")
             .Should().Equal($"{Name(-2)}: 2 joined, 1 left", $"{Name(-1)}: 1 joined, 1 left", $"{Name(0)}: 1 joined, 0 left");
         answer.GetProperty("leftUnknownWhen").GetInt32().Should().Be(1);
+        string On(JsonElement counts, string when) => $"{counts.GetProperty(when).GetProperty("day")}: {counts.GetProperty(when).GetProperty("members")}, perhaps {counts.GetProperty(when).GetProperty("perhapsMore")} more";
+        On(answer, "start").Should().Be($"{firstOfMonth.AddMonths(-2):yyyy-MM-dd}: 3, perhaps 1 more", "one who is still here, and two who left since");
+        On(answer, "end").Should().Be($"{Named(0)}: 4, perhaps 0 more");
+        Said("beginLater").Should().Be($"{firstOfMonth:yyyy-MM-dd} 1", "who has not begun is no member yet");
+        On(await LookAsync(owner, new { what = "counts", from = Month(-2).ToString("O"), to = $"{firstOfMonth.AddMonths(-1).AddDays(-1):yyyy-MM-dd}" }), "end")
+            .Should().Be($"{firstOfMonth.AddMonths(-1).AddDays(-1):yyyy-MM-dd}: 4, perhaps 1 more", "on the last day of the period, also of one that is over");
         (await LookAsync(owner, new { what = "counts" })).GetProperty("months").GetArrayLength().Should().Be(12);
         await (await owner.PostAsync("/api/assistant/look/club", Body(new { what = "counts", from = "2010-01-01" }))).ShouldSayAsync(HttpStatusCode.BadRequest, "three years");
     }
