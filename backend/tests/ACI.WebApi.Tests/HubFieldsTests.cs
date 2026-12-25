@@ -129,6 +129,22 @@ public class HubFieldsTests
         missing.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Every_field_of_the_club_the_news_and_the_figures_is_still_there()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, club) = await LookWorld.ClubAsync(app);
+        var missing = new List<string>();
+
+        foreach (var (address, question, fields) in await LookWorld.FillAsync(app, owner, club))
+        {
+            using var answer = await ClaudeDoor.JsonAsync(await owner.PostAsync(address, Body(question)));
+            missing.AddRange(fields.Split(' ').Where(field => !Has(answer.RootElement, field)).Select(field => $"{address} {JsonSerializer.Serialize(question)}: {field}"));
+        }
+
+        missing.Should().BeEmpty();
+    }
+
     /// <summary>
     /// A name can stay while its word changes. These are the words that Claude's side sends as a filter or
     /// compares with. The CRM takes one it does not know without a complaint: the answer is only another one.
