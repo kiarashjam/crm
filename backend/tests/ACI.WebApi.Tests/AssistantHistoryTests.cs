@@ -102,6 +102,47 @@ public class AssistantHistoryTests
         (await Asked(new { words = Private })).Should().BeEmpty();
     }
 
+    /// <summary>On both hosts: the same request in three languages, and each person once with how much there is of them.</summary>
+    private static async Task PeopleAsync(FindWorld world)
+    {
+        await world.App.ChangeAsync(db =>
+        {
+            var other = new Lead { Id = Guid.NewGuid(), UserId = world.Anna.Id, OrganizationId = world.Club, Name = "Urs Aebi", Email = "urs@example.com", Status = "New", CreatedAtUtc = Now };
+            db.Leads.Add(other);
+            Note("Er fragt nach einem Bootssteg.", 9, a => a.LeadId = other.Id);
+            Note("Un ponton pour son bateau.", 3, a => a.LeadId = other.Id);
+            Note("Again about the boat dock.", 1, a => a.LeadId = world.Ids["lead"]);
+
+            void Note(string text, int daysAgo, Action<Activity> on)
+            {
+                var note = new Activity { Id = Guid.NewGuid(), UserId = world.Ben.Id, OrganizationId = world.Club, Type = "note", Body = text, OccurredAtUtc = Now.AddDays(-daysAgo), CreatedAtUtc = Now };
+                on(note);
+                db.Activities.Add(note);
+            }
+        });
+        var words = new[] { "boat dock", "Bootssteg", "ponton", "of the" };
+
+        Texts(await AskAsync(world.Vera.Client, "activity", new { words })).Should().BeEquivalentTo(
+            ["Again about the boat dock.", "Un ponton pour son bateau.", "note. Asked about the boat dock.", "Er fragt nach einem Bootssteg."], "of several wordings one is enough");
+        Total(await AskAsync(world.Vera.Client, "activity", new { words = "boat dock" })).Should().Be(2);
+
+        var people = await AskAsync(world.Vera.Client, "activity", new { words, perPerson = true });
+        (Total(people), people.GetProperty("entries").GetInt32()).Should().Be((2, 4));
+        people.GetProperty("items").EnumerateArray().Select(p => $"{p.GetProperty("on")[0].GetProperty("name")} {p.GetProperty("entries")}: {p.GetProperty("text")}")
+            .Should().Equal(["Käthi Keller 2: Again about the boat dock.", "Urs Aebi 2: Un ponton pour son bateau."], "the older note is on the contact the lead became: that is one person");
+        Texts(await AskAsync(world.Vera.Client, "activity", new { words, perPerson = true, take = 1, page = 2 })).Should().Equal("Un ponton pour son bateau.");
+    }
+
+    [Fact]
+    public async Task WhoSpokeOfSomethingIsFoundInEveryLanguage_AndEachPersonOnce()
+    {
+        await using var world = await OpenAsync();
+        await PeopleAsync(world);
+    }
+
+    [SqlServerFact]
+    public Task WhoSpokeOfSomethingIsFoundInEveryLanguage_AndEachPersonOnce_OnSqlServer() => OnSqlServerAsync(PeopleAsync);
+
     [Fact]
     public async Task EntriesOfTheSameMinuteAreOnOnePageOnly()
     {
@@ -169,8 +210,54 @@ public class AssistantHistoryTests
 
         var rows = await EveryPageAsync(world.Olivia.Client, "changes", 3);
 
-        rows.Should().HaveCount(page.RootElement.EnumerateArray().Count(e => kinds.Contains(e.GetProperty("entityType").GetString())));
+        rows.Should().HaveCount(page.RootElement.EnumerateArray().Where(e => kinds.Contains(e.GetProperty("entityType").GetString()))
+            .DistinctBy(e => (e.GetProperty("entityId").GetString(), e.GetProperty("actorName").GetString(), e.GetProperty("createdAtUtc").GetString()![..16])).Count());
     }
+
+    /// <summary>On both hosts: what one person saved on one record in one minute is one line, whatever the app wrote down of it.</summary>
+    private static async Task SavedAsync(FindWorld world)
+    {
+        var (lead, at) = (world.Ids["lead"], new DateTime(2026, 3, 2, 10, 15, 20, DateTimeKind.Utc));
+        await world.App.ChangeAsync(db =>
+        {
+            Line(0, world.Ben.Id, "status_changed", "Status changed from New to Lost", """[{"field":"status","from":"New","to":"Lost"}]""");
+            Line(0, world.Ben.Id, "updated", "Updated pipeline progress", """[{"field":"pipeline.meetingAttended","to":"true"}]""");
+            Line(3, world.Ben.Id, "updated", "Updated pipeline progress", """[{"field":"pipeline.dropoutReason","to":"other"},{"field":"description","to":"They wrote it"}]""");
+            Line(5, world.Anna.Id, "updated", "Updated details", null);
+            Line(60, world.Ben.Id, "updated", "Updated details", null);
+
+            void Line(int seconds, Guid who, string action, string summary, string? changes) => db.AuditEvents.Add(new AuditEvent
+            {
+                Id = Guid.NewGuid(), OrganizationId = world.Club, OwnerUserId = world.Anna.Id, EntityType = "lead", EntityId = lead, EntityLabel = "Käthi Keller", Action = action, Summary = summary, Changes = changes,
+                ActorUserId = who, ActorName = who == world.Ben.Id ? "Ben" : "Anna", CreatedAtUtc = at.AddSeconds(seconds),
+            });
+        });
+        var asked = new { record = new { kind = "lead", id = lead }, from = "2026-03-02", to = "2026-03-02" };
+
+        var changes = await AskAsync(world.Vera.Client, "changes", asked);
+
+        Total(changes).Should().Be(3);
+        changes.GetProperty("items").EnumerateArray().Select(c => $"{c.GetProperty("who")}: {c.GetProperty("text")}").First().Should().Be("Ben: Updated details");
+        var saved = changes.GetProperty("items").EnumerateArray().Single(c => c.GetProperty("fields").GetArrayLength() > 0);
+        saved.GetProperty("text").GetString()!.Split("; ").Should().BeEquivalentTo("Status changed from New to Lost", "Updated pipeline progress");
+        saved.GetProperty("fields").EnumerateArray().Select(f => $"{f.GetProperty("field")} {f.GetProperty("to")}").Should().BeEquivalentTo("status Lost", "pipeline.meetingAttended true", "pipeline.dropoutReason other");
+        (saved.GetProperty("when").GetDateTime(), saved.GetProperty("who").GetString()).Should().Be((at.AddSeconds(3), "Ben"));
+
+        var pages = new List<string>();
+        for (var page = 1; page <= 3; page++) pages.AddRange((await AskAsync(world.Vera.Client, "changes", new { asked.record, asked.from, asked.to, take = 1, page })).GetProperty("items").EnumerateArray().Select(c => c.GetRawText()));
+        pages.Should().Equal(changes.GetProperty("items").EnumerateArray().Select(c => c.GetRawText()), "a page neither skips nor repeats one");
+        Total(await AskAsync(world.Vera.Client, "changes", new { asked.record, asked.from, asked.to, words = new[] { "Lost", "verloren" } })).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task WhatWasSavedOnOneRecordInOneMinuteIsOneLine()
+    {
+        await using var world = await OpenAsync();
+        await SavedAsync(world);
+    }
+
+    [SqlServerFact]
+    public Task WhatWasSavedOnOneRecordInOneMinuteIsOneLine_OnSqlServer() => OnSqlServerAsync(SavedAsync);
 
     [Fact]
     public async Task AChangeSaysWhoAndWhatItWasBefore()
