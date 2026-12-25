@@ -2,10 +2,12 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ACI.Application.Common;
+using ACI.Application.Configuration;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Domain.Common;
 using ACI.Domain.Entities;
+using Microsoft.Extensions.Options;
 
 namespace ACI.Application.Services;
 
@@ -33,8 +35,9 @@ public sealed record AssistantEffectsQuery
 /// <param name="StatusBefore">The lead's status, the deal's stage; null for something new.</param>
 /// <param name="Tells">The colleagues whose bell rings.</param>
 /// <param name="Also">What else follows: a deposit, an email of the website's.</param>
+/// <param name="SendsEmail">Whether email goes out from here at all. If not, what the rules write waits, and nobody has it.</param>
 public sealed record AssistantEffectsAnswer(
-    string? StatusBefore, string? StatusAfter, IReadOnlyList<AutomationForecast> Rules, IReadOnlyList<string> Tells, IReadOnlyList<AlsoForeseen> Also);
+    string? StatusBefore, string? StatusAfter, IReadOnlyList<AutomationForecast> Rules, IReadOnlyList<string> Tells, IReadOnlyList<AlsoForeseen> Also, bool SendsEmail);
 
 /// <inheritdoc cref="IAssistantEffects"/>
 public sealed class AssistantEffects : IAssistantEffects
@@ -69,10 +72,11 @@ public sealed class AssistantEffects : IAssistantEffects
     private readonly IWorkspaceModules _modules;
     private readonly IPermissionService _permissions;
     private readonly IOrganizationRepository _organizations;
+    private readonly EmailSettings _email;
 
     public AssistantEffects(
         ILeadService leads, IDealService deals, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, IClubService club, ITaskService tasks,
-        IAutomationEngine rules, IWorkspaceModules modules, IPermissionService permissions, IOrganizationRepository organizations)
+        IAutomationEngine rules, IWorkspaceModules modules, IPermissionService permissions, IOrganizationRepository organizations, IOptions<EmailSettings> email)
     {
         _leads = leads;
         _deals = deals;
@@ -85,6 +89,7 @@ public sealed class AssistantEffects : IAssistantEffects
         _modules = modules;
         _permissions = permissions;
         _organizations = organizations;
+        _email = email.Value;
     }
 
     public async Task<Result<AssistantEffectsAnswer>> OfAsync(Guid userId, Guid organizationId, AssistantEffectsQuery query, JsonSerializerOptions json, CancellationToken ct = default)
@@ -140,7 +145,7 @@ public sealed class AssistantEffects : IAssistantEffects
         var posted = foreseen.Value.Posted && !string.IsNullOrWhiteSpace((await _organizations.GetByIdAsync(organizationId, ct))?.OutboundWebhookUrl);
         return new AssistantEffectsAnswer(
             foreseen.Value.Before, foreseen.Value.After, rules, told == null ? [] : [told],
-            posted ? [.. foreseen.Value.Also, new("webhook")] : foreseen.Value.Also);
+            posted ? [.. foreseen.Value.Also, new("webhook")] : foreseen.Value.Also, _email.CanSend);
     }
 
     /// <summary>What the change's own address refuses to Claude, it is refused when it asks as well (AssistantWorkChanges, AssistantClubChanges).</summary>

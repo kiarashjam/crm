@@ -87,8 +87,9 @@ The same words mean the same in all of them, and what is not known is said to be
 - **Last contact** is the last thing that the team really did (`LastTalks`): a call, also one that nobody answered, a
   meeting that took place, an email that somebody wrote, on the person or on a deal of theirs, or an answer in the
   tracker with a day. It says what it was and who did it. What they wrote themselves and the last note stand beside
-  it, told apart, the note with its title: many a call is only written down in one. No contact is a status without a day, an email that the workspace sent by itself, and a meeting
-  that they missed, that was cancelled or that is still to come.
+  it, told apart, the note with its title: many a call is only written down in one. No contact is a status without a
+  day, an email that the workspace sent by itself, and a meeting that they missed, that was cancelled or that is still
+  to come.
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
 - **Left alone since** is the day of the last contact, or else the day a lead came.
 - **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, then who asked for
@@ -113,7 +114,9 @@ The same words mean the same in all of them, and what is not known is said to be
 
 **What a change sets off.** A lead that moves can wake the workspace's rules, and a rule can write to a
 customer. So the hub first asks `effects`, which works out a change without saving it and names every
-rule, email, task, charge and message that would follow. The person reads that in the question. A change
+rule, email, task, charge and message that would follow. The person reads that in the question. It says too
+when such an email names neither a day nor a time (a rule has no placeholder for them, so only its own words
+could), and whether email goes out at all: without a mail server it waits in the outbox. A change
 that starts no rule (a booking moved, somebody signed off, a renewal marked, a tag on a member) is asked
 about there too: what the person's role or Claude may not do is refused before anybody is asked.
 

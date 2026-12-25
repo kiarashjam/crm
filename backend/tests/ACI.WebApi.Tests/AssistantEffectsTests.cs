@@ -229,7 +229,7 @@ public class AssistantEffectsTests
     private async Task SignUpAsync(ClubTeam team)
     {
         await RulesAsync(team,
-            Rule("A seat", "event.registered", If("placeStatus", "is", "Reserved"), Email("See you there", "service"), ToDo("Print the badge")),
+            Rule("A seat", "event.registered", If("placeStatus", "is", "Reserved"), Email("See you there", "service"), Email("Doors open at 19:00", "service"), Email("À samedi", "service"), ToDo("Print the badge")),
             Rule("No seat", "event.registered", If("placeStatus", "is", "Waitlisted"), ToDo("Offer another date")));
         var (first, second) = (await MemberAsync("David"), await MemberAsync("Eva"));
         var start = DateTime.UtcNow.AddDays(7);
@@ -239,7 +239,9 @@ public class AssistantEffectsTests
         })));
 
         var seat = await ComesTrueAsync(team, team.Owner, "event_signup", tasting, new { memberId = first });
-        Rules(seat).Should().Equal("A seat: email See you there > David Keller; task Print the badge > Olga Owner");
+        Rules(seat).Should().Equal("A seat: email See you there > David Keller; email Doors open at 19:00 > David Keller; email À samedi > David Keller; task Print the badge > Olga Owner");
+        Steps(seat.GetProperty("rules")[0]).Select(s => s.GetProperty("namesDay").ToString()).Should().Equal(["False", "", "", ""], "a number or a weekday can say when it is, and without one nobody reads it there");
+        seat.GetProperty("sendsEmail").GetBoolean().Should().BeFalse("this server has no mail server");
         Also(seat).Should().Equal("charge David Keller 25 CHF");
 
         var waiting = await ComesTrueAsync(team, team.Owner, "event_signup", tasting, new { memberId = second });
@@ -468,7 +470,7 @@ public class AssistantEffectsTests
                 refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, change);
                 (await refused.Content.ReadAsStringAsync()).Should().Contain("Your role here does not let you");
             }
-            (await EffectsAsync(claude, change, id, values)).ToString().Should().Be("""{"statusBefore":null,"statusAfter":null,"rules":[],"tells":[],"also":[]}""");
+            (await EffectsAsync(claude, change, id, values)).ToString().Should().Be("""{"statusBefore":null,"statusAfter":null,"rules":[],"tells":[],"also":[],"sendsEmail":false}""");
         }
     }
 
