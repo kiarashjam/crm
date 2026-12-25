@@ -54,7 +54,8 @@ public sealed partial class AssistantFigures
                 .OrderBy(c => c.ChangedAtUtc).Select(c => new { c.DealId, c.FromStageName, c.ToStageName, c.ChangedAtUtc }).ToListAsync(ct)).Where(c => !closed.ContainsKey(c.DealId)).ToLookup(c => c.DealId);
             AddDeals("deals_won", id => closed.TryGetValue(id, out var d) && d.IsWon == true ? d.ClosedAtUtc : null);
             AddDeals("deals_lost", id => closed.TryGetValue(id, out var d) && d.IsWon == false ? d.ClosedAtUtc : null);
-            AddDeals("deals_moved", id => moves[id].LastOrDefault()?.ChangedAtUtc, id => $"from {moves[id].First().FromStageName} to {moves[id].Last().ToStageName}", id => moves[id].Last().ToStageName ?? "no stage");
+            string Into(Guid id) => moves[id].Last().ToStageName ?? "no stage";
+            AddDeals("deals_moved", id => moves[id].LastOrDefault()?.ChangedAtUtc, id => $"from {moves[id].First().FromStageName} to {Into(id)}", Into);
             var opened = deals.Where(d => d.Maker == who && d.CreatedAtUtc >= start && d.CreatedAtUtc < end).ToDictionary(d => d.Id, d => (DateTime?)d.CreatedAtUtc);
             AddDeals("deals_opened", opened.GetValueOrDefault);
 

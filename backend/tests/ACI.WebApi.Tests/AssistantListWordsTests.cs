@@ -18,6 +18,19 @@ public class AssistantListWordsTests
     public void AWordIsThereHoweverItIsWritten(string words, string text) => new LookWords(words).AreIn(null, text).Should().BeTrue();
 
     [Fact]
+    public void ATownIsTheSameOneInEveryLanguage_AndNoPartOfAnotherWord()
+    {
+        string[] Of(string town) => new[] { "Adhésion entreprise Keller", "Hôtel du Lac Sion", "Weinhandlung Sitten", "Bernard Favre", "Garage Perret, Bern", "Schweizerische Weinbörse" }.Where(text => new LookWords(town).AreIn(text)).ToArray();
+
+        Of("Sion").Should().Equal("Hôtel du Lac Sion", "Weinhandlung Sitten");
+        Of("Berne").Should().Equal("Garage Perret, Bern");
+        Of("Schweiz").Should().Equal("Schweizerische Weinbörse");
+        new LookWords("Favre Genf").AreIn("Yves Favre", "Genève").Should().BeTrue();
+
+        (LookWords.IsSameTown("Geneva", " Genève"), LookWords.IsSameTown("Zuerich", "Zürich"), LookWords.IsSameTown("Lausanne", "1003 Lausanne")).Should().Be((true, true, false));
+    }
+
+    [Fact]
     public void WhatOnlySoundsLikeIt_IsNotInTheListAndIsTold()
     {
         var words = new LookWords("Yves Dupont");
@@ -65,6 +78,10 @@ public class AssistantListWordsTests
             .Should().Equal("Company membership Keller", "Firmenmitgliedschaft Bianchi", "Adhesion entreprise Dubois", "Firmenmitgliedschaften");
         words.Left(4).Should().BeNull();
         LookWords.OneOf(["Dupont", "Keller"]).AreIn("Yves Dupond").Should().BeFalse();
+
+        var none = LookWords.OneOf(["family office", "bureau de famille", "Kanzlei"]);
+        new[] { "Rossi family membership", "Office manager", "Fondation de Bellerive" }.Where(name => none.AreIn(name)).Should().BeEmpty();
+        none.Left(0).Should().Be("Nothing has all the words of one wording. Alone: \"family\" 1, \"office\" 1; \"bureau\" 0, \"de\" 1, \"famille\" 0.");
     }
 
     [Fact]

@@ -126,6 +126,16 @@ public class AssistantDealsTests
     }
 
     [Fact]
+    public async Task TheGroupsWithTheMostMoneyCanComeFirst()
+    {
+        await using var team = await OpenAsync();
+        await SeedAsync(team);
+
+        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage" })).Should().Equal("Enquiry", "No stage", "Proposal", "Tour");
+        Keys(await LookAsync(team.Owner, "deals", new { groupBy = "stage", sort = "amount" })).Should().Equal("Enquiry", "Proposal", "Tour", "No stage");
+    }
+
+    [Fact]
     public async Task AStageThatClosesADealIsNotSaidToBeEmpty()
     {
         await using var team = await OpenAsync();
@@ -325,6 +335,7 @@ public class AssistantDealsTests
         // The same sentence whether there is one or not, or it would tell that there is.
         (await Note(team.Rep, new { words = "secret" })).Should().Be(hidden);
         (await Note(team.Rep, new { words = "nothing of the kind" })).Should().EndWith(hidden);
+        (await Note(team.Rep, new { words = "secret", owner = "me" })).Should().BeNull("one's own are never hidden from oneself");
         (await Note(team.Rep, new { })).Should().BeNull();
         (await Note(team.Owner, new { words = "sauna" })).Should().BeNull("the owner sees all of them");
         // A currency there is, which the other filters leave nobody with, is not one that nobody knows.

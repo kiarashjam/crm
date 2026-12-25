@@ -92,9 +92,12 @@ public sealed partial class AssistantWorkReads
         var elsewhere = open.Count - judged.Count;
         return PageOf(asked, scope, found, inOrder, l =>
         {
-            var (ours, theirs) = words(talks[l.Lead.Id]);
+            var talk = talks[l.Lead.Id];
+            var (ours, theirs) = words(talk);
+            // That nothing is written down is said once: these two reasons say it already.
+            var isSaid = l.Reason.Group is WaitForAnswer or NeverContacted && talk.Note == null;
             return new AssistantCallRow(l.Lead.Id, l.Lead.Name, l.Lead.Company, l.Lead.Phone, string.IsNullOrWhiteSpace(l.Lead.Phone) ? l.Lead.Email : null, l.Reason.Why, l.Lead.Status, l.Lead.Owner,
-                talks[l.Lead.Id].At == null && talks[l.Lead.Id].Note == null ? null : talks[l.Lead.Id].In(here.Zone), ours, theirs);
+                isSaid ? null : talk.In(here.Zone), ours, theirs);
         }) with
         {
             Order = CallOrder,
