@@ -141,7 +141,7 @@ public class AssistantFiguresTests
         }
         await LoseAsync("Too expensive", 1000.10m);
         await LoseAsync("too expensive ", 2000.20m, from: second);
-        await LoseAsync("They bought a boat", 50, "EUR", category: "Competitor");
+        await LoseAsync("They bought a boat", 50.25m, "EUR", category: "Competitor");
         await LoseAsync(null, null);
         await LoseAsync("A secret", 99999, isPrivate: true);
 
@@ -150,10 +150,114 @@ public class AssistantFiguresTests
         (answer.GetProperty("total").GetInt32(), answer.GetProperty("withoutReason").GetInt32(), answer.GetProperty("withoutAmount").GetInt32()).Should().Be((4, 1, 1));
         Reasons(answer).Select(r => r.ToLowerInvariant()).Should().Equal("too expensive 2", "competitor 1");
         Items(answer)[1].GetProperty("said")[0].GetString().Should().Be("They bought a boat");
-        answer.GetProperty("sum").EnumerateObject().Select(s => (s.Name, s.Value.GetDecimal())).Should().Equal(("CHF", 3000.30m), ("EUR", 50m));
+        Items(answer).Select(i => i.GetProperty("sum").GetRawText()).Should().Equal("""{"CHF":3000.30}""", """{"EUR":50.25}""");
+        answer.GetProperty("withoutReasonSum").ValueKind.Should().Be(JsonValueKind.Null, "nobody knows what it was worth");
+        answer.GetProperty("groups")[1].GetProperty("sum").GetRawText().Should().Be("""{"CHF":2000.20}""");
+        answer.GetProperty("sum").EnumerateObject().Select(s => (s.Name, s.Value.GetDecimal())).Should().Equal(("CHF", 3000.30m), ("EUR", 50.25m));
         Groups(answer).Select(g => g[..g.IndexOf(':')]).Should().Equal("Qualified 3, 1 without", "Proposal 1, 0 without");
         (await AnswerAsync(await AskAsync(owner, "reasons", new { of = "deals", from = Named(0) }))).GetProperty("total").GetInt32().Should().Be(5, "the owner sees every deal");
     }
+
+    // ── what one colleague did ───────────────────────────────────────────────
+
+    private static async Task<JsonElement> DidAsync(HttpClient person, Guid? who, string from, string? to = null)
+    {
+        var answer = await AnswerAsync(await AskAsync(person, "colleague", new { who, from, to }));
+        // The newest first, each time.
+        foreach (var item in Items(answer)) item.GetProperty("latest").EnumerateArray().Select(r => r.GetProperty("when").GetDateTime()).Should().BeInDescendingOrder();
+        return answer;
+    }
+
+    /// <summary>One line a sort: "deals_won 1 {"CHF":900}: Villa (CHF 900)".</summary>
+    private static List<string> Did(JsonElement answer) => Items(answer).Select(i =>
+        $"{i.GetProperty("what")} {i.GetProperty("count")}{(i.GetProperty("sum") is { ValueKind: JsonValueKind.Object } sum ? $" {sum.GetRawText()}" : "")}: "
+        + string.Join("; ", i.GetProperty("latest").EnumerateArray().Select(r => $"{r.GetProperty("title")}{(r.GetProperty("detail").GetString() is { } detail ? $" ({detail})" : "")}"))).ToList();
+
+    private static async Task WhatAColleagueDid(ClubTeam team)
+    {
+        var (nora, otto, pia) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await team.App.ChangeAsync(db =>
+        {
+            foreach (var (id, name) in new[] { (nora, "Nora Novak"), (otto, "Otto Oberli"), (pia, "Pia Pfister") })
+                db.Leads.Add(new Lead { Id = id, OrganizationId = team.Org, UserId = team.OwnerId, Name = name, Status = "New", Source = "Website", CreatedAtUtc = Day(-30) });
+            void Moved(Guid lead, string from, string to, double at, Guid by) =>
+                db.LeadStatusEvents.Add(new LeadStatusEvent { Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = lead, FromStatus = from, ToStatus = to, ChangedByUserId = by, ChangedAtUtc = Day(-3, at) });
+            Moved(nora, "New", "Contacted", 9, team.RepId);
+            Moved(nora, "Contacted", "Connected", 10, team.RepId);
+            Moved(otto, "Contacted", "Lost / Not Interested", 11, team.RepId);
+            Moved(pia, "New", "Contacted", 12, team.OwnerId);
+            db.AuditEvents.Add(new AuditEvent { Id = Guid.NewGuid(), OrganizationId = team.Org, OwnerUserId = team.RepId, EntityType = "lead", EntityId = pia, Action = "created", Summary = "Lead created", ActorUserId = team.RepId, CreatedAtUtc = Day(-3, 8) });
+
+            Guid Deal(string name, decimal? amount, Guid maker, Guid? owner = null, bool? won = null, int made = -30, int closed = -3, bool isPrivate = false, string currency = "CHF")
+            {
+                var deal = new Deal
+                {
+                    Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = maker, AssigneeId = owner, Name = name, Value = amount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", Amount = amount, Currency = currency, IsWon = won,
+                    IsPrivate = isPrivate, CreatedAtUtc = Day(made, 8), ClosedAtUtc = won == null ? null : Day(closed, 9),
+                };
+                db.Deals.Add(deal);
+                return deal.Id;
+            }
+            void Step(Guid deal, string? from, string to, double at, Guid by) =>
+                db.DealStageChanges.Add(new DealStageChange { Id = Guid.NewGuid(), DealId = deal, FromStageName = from, ToStageName = to, ChangedByUserId = by, ChangedAtUtc = Day(-3, at) });
+            Step(Deal("Villa", 900.50m, team.OwnerId, team.RepId, won: true), "Offer sent", "Won", 9, team.OwnerId);
+            Deal("Made by him", 100.50m, team.RepId, won: true, currency: "EUR");
+            Deal("Not his", 5000, team.RepId, team.OwnerId, won: true);
+            Deal("Long ago", 5000, team.RepId, won: true, closed: -20);
+            Deal("Barn", null, team.RepId, won: false);
+            var loft = Deal("Loft", 700.50m, team.OwnerId);
+            Step(loft, "Enquiry", "Visit", 9, team.RepId);
+            Step(loft, "Visit", "Offer sent", 10, team.RepId);
+            Step(Deal("New one", 300.50m, team.RepId, made: -3), null, "Enquiry", 8, team.RepId);
+            Step(Deal("Secret", 99999, team.OwnerId, isPrivate: true, made: -3), "Enquiry", "Visit", 9, team.OwnerId);
+
+            void Entry(string type, string subject, int days, Guid? lead = null, Guid? deal = null, string? direction = null, Guid? by = null) => db.Activities.Add(new Activity
+            {
+                Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = by ?? team.RepId, Type = type, Subject = subject, Direction = direction, LeadId = lead, DealId = deal, OccurredAtUtc = Day(days, 12), CreatedAtUtc = Day(-3, 12),
+            });
+            Entry("call", "Rang her", -3, lead: nora);
+            Entry("demo", "Showed the club", -3, deal: loft);
+            Entry("meeting", "Next week", 7, lead: nora);
+            Entry("email", "Our offer", -3, lead: nora);
+            Entry("email", "Re: Our offer", -3, lead: nora, direction: "inbound");
+            Entry("note", "Likes the lake", -3, lead: nora);
+            Entry("note", "Not his", -3, lead: nora, by: team.OwnerId);
+            Entry("system", "The app's own", -3, lead: nora);
+            db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, AssigneeId = team.RepId, Title = "Order wine", Status = Domain.Enums.TaskStatus.Completed, Completed = true, CompletedAtUtc = Day(-3, 12), CreatedAtUtc = Day(-9) });
+            db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), OrganizationId = team.Org, UserId = team.OwnerId, AssigneeId = team.RepId, Title = "Still open", CreatedAtUtc = Day(-3) });
+        });
+
+        var answer = await DidAsync(team.Owner, team.RepId, Named(-3), Named(-2));
+
+        answer.GetProperty("who").GetProperty("name").GetString().Should().Be("René Rep");
+        Did(answer).Should().Equal(
+            """deals_won 2 {"CHF":900.50,"EUR":100.50}: """ + string.Join("; ", Order(answer, "deals_won")), "deals_lost 1: Barn", """deals_moved 1 {"CHF":700.50}: Loft (from Enquiry to Offer sent, CHF 700.50)""",
+            """deals_opened 1 {"CHF":300.50}: New one (CHF 300.50)""", "leads_added 1: Pia Pfister (Website)", "leads_moved 1: Nora Novak (from New to Connected)",
+            "leads_lost 1: Otto Oberli (from Contacted to Lost / Not Interested)", "calls 1: Nora Novak (Rang her)", "meetings 1: Loft (Showed the club)", "emails 1: Nora Novak (Our offer)",
+            "notes 1: Nora Novak (Likes the lake)", "tasks_finished 1: Order wine");
+        Order(answer, "deals_won").Should().BeEquivalentTo("Villa (CHF 900.50)", "Made by him (EUR 100.50)");
+        Did(await DidAsync(team.Rep, team.OwnerId, Named(-3), Named(-2))).Should().NotContain(d => d.Contains("Secret"), "a private deal is nobody else's business");
+        Did(await DidAsync(team.Owner, team.OwnerId, Named(-3), Named(-2))).Should().Contain(d => d.Contains("Secret"));
+        Did(await DidAsync(team.Rep, null, Named(0))).Should().BeEmpty("he did nothing today");
+
+        static List<string> Order(JsonElement answer, string what) => Items(answer).Single(i => i.GetProperty("what").GetString() == what).GetProperty("latest").EnumerateArray()
+            .Select(r => $"{r.GetProperty("title")} ({r.GetProperty("detail")})").ToList();
+    }
+
+    [Fact]
+    public async Task WhatAColleagueDidIsTheirDealsThatWereClosed_AndWhateverElseTheyDidThemselves()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        await WhatAColleagueDid(team);
+
+        (await ClubTeam.RefusedAsync(team.Rep, "colleague", new { who = Guid.NewGuid(), from = Named(0) })).Should().Contain("Olga Owner, René Rep, Rita Reader");
+        (await ClubTeam.RefusedAsync(team.Rep, "colleague", new { }, "invalid")).Should().Contain("Say \"from\"");
+        await team.App.ChangeAsync(db => db.Organizations.Single(o => o.Id == team.Org).SalesModuleOff = true);
+        Did(await DidAsync(team.Owner, team.RepId, Named(-3))).Should().Equal("calls 1: Call (Rang her)", "meetings 1: Meeting (Showed the club)", "emails 1: Email (Our offer)", "notes 1: Note (Likes the lake)", "tasks_finished 1: Order wine");
+    }
+
+    [SqlServerFact]
+    public Task WhatAColleagueDid_OnSqlServer() => ClubTeam.OnSqlServerAsync(WhatAColleagueDid);
 
     [Theory]
     [InlineData("""{ "of": "people", "from": "2026-01-01" }""", "unknown_choice", "There is: Leads, Deals.")]

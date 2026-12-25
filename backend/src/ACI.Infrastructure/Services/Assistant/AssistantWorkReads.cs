@@ -15,9 +15,6 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
 {
     private const int MaxGroups = 50;
 
-    /// <summary>Speaking with somebody, as the first answer to a lead counts it.</summary>
-    private static readonly string[] ContactTypes = ["call", "meeting", "email", "video", "demo"];
-
     private readonly AppDbContext _db;
     private readonly IWorkspaceModules _modules;
     private readonly IWorkspaceRecords _records;
@@ -29,18 +26,20 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
         _records = records;
     }
 
-    /// <summary>The workspace's currency, and its calendar, which days and months are counted on.</summary>
-    private sealed record Place(string Currency, TimeZoneInfo Zone, DateTime Now)
+    /// <summary>The workspace's currency, its calendar, which days and months are counted on, and after how many days its deals go quiet.</summary>
+    private sealed record Place(string Currency, TimeZoneInfo Zone, DateTime Now, int QuietDays)
     {
         public DateOnly DayOf(DateTime utc) => RegionalSettings.TodayIn(Zone, utc);
         public DateTime Start(DateOnly day) => RegionalSettings.StartOfDayUtc(day, Zone);
-        public int DaysSince(DateTime utc) => (int)(Now - utc).TotalDays;
+
+        /// <summary>By the calendar, as people count how long somebody waits: who came yesterday evening has waited one day.</summary>
+        public int DaysSince(DateTime utc) => DayOf(Now).DayNumber - DayOf(utc).DayNumber;
     }
 
     private async Task<Place> PlaceAsync(Guid organizationId, CancellationToken ct)
     {
-        var org = await _db.Organizations.AsNoTracking().Where(o => o.Id == organizationId).Select(o => new { o.Currency, o.TimeZone }).FirstAsync(ct);
-        return new Place(RegionalSettings.TryCurrency(org.Currency, out var code) ? code : RegionalSettings.DefaultCurrency, RegionalSettings.ZoneOf(org.TimeZone), DateTime.UtcNow);
+        var org = await _db.Organizations.AsNoTracking().Where(o => o.Id == organizationId).Select(o => new { o.Currency, o.TimeZone, o.StaleDealDays }).FirstAsync(ct);
+        return new Place(RegionalSettings.TryCurrency(org.Currency, out var code) ? code : RegionalSettings.DefaultCurrency, RegionalSettings.ZoneOf(org.TimeZone), DateTime.UtcNow, org.StaleDealDays);
     }
 
     /// <summary>Reads what somebody asked for, and keeps the first thing that cannot be asked here.</summary>
@@ -52,14 +51,23 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
         {
             Take = Math.Clamp(query.Take ?? 20, 1, 100);
             Page = Math.Clamp(query.Page ?? 1, 1, 100_000);
+            ListsRows = query.Take != null || query is AssistantToDoQuery;
             if (query.Words?.Length > MaxLetters) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Use at most {MaxLetters} letters for the words."));
-            else Words = MatchKeys.Fold(query.Words).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            else Words = new LookWords(query.Words);
         }
 
         public Error? Refusal { get; private set; }
+
+        /// <summary>What there is to say when a filter had nothing to choose from.</summary>
+        public string? Note { get; private set; }
+
         public int Take { get; }
         public int Page { get; }
-        private string[] Words { get; } = [];
+
+        /// <summary>Whether a question for groups wants the list too. Then the page is the list's, and else the groups'.</summary>
+        public bool ListsRows { get; }
+
+        public LookWords Words { get; } = new(null);
 
         public void Refuse(Error why) => Refusal ??= why;
 
@@ -67,14 +75,6 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
         public void InOrder<T>(string from, T? first, string to, T? last) where T : struct, IComparable<T>
         {
             if (first is T start && last is T end && end.CompareTo(start) < 0) Refuse(DomainErrors.AssistantDoor.Unanswerable($"\"{from}\" and \"{to}\" are the wrong way round."));
-        }
-
-        /// <summary>Whether every word is somewhere in these texts.</summary>
-        public bool WordsAreIn(params string?[] texts)
-        {
-            if (Words.Length == 0) return true;
-            var all = MatchKeys.Fold(string.Join('\n', texts));
-            return Words.All(all.Contains);
         }
 
         /// <summary>Which of <paramref name="there"/> goes by this id or name, whatever its capitals and accents; null when nothing was asked.</summary>
@@ -99,11 +99,18 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
             return asked.SelectMany(one => Pick(what, one, there, t => t) ?? []).Select(MatchKeys.Fold).ToHashSet();
         }
 
-        /// <summary>Of what people typed by hand, folded: just this, else all that hold it.</summary>
-        public IReadOnlySet<string>? PickTyped(string what, string? asked, IReadOnlyCollection<string> there)
+        /// <summary>Of what people typed by hand, folded: just this, else all that hold it. An unknown word is refused; when nobody typed anything there is no word to know.</summary>
+        /// <param name="without">How those without any are called.</param>
+        /// <param name="nobody">What to say when all are without.</param>
+        public IReadOnlySet<string>? PickTyped(string what, string? asked, IReadOnlyCollection<string> there, string without, string nobody)
         {
             var wanted = MatchKeys.Fold(asked);
             if (wanted.Length == 0) return null;
+            if (wanted != MatchKeys.Fold(without) && there.All(t => t == without))
+            {
+                Note ??= nobody;
+                return new HashSet<string>();
+            }
             var holding = there.Select(MatchKeys.Fold).Where(t => t.Contains(wanted)).ToHashSet();
             if (holding.Count == 0) Pick(what, asked, there, t => t);
             return holding.Contains(wanted) ? new HashSet<string> { wanted } : holding;
@@ -126,17 +133,22 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
         return null;
     }
 
-    /// <summary>How many there are of each, by the spelling most of them have, the most first; months in their own order, the newest kept.</summary>
+    /// <summary>
+    /// How many there are of each, by the spelling most of them have, the most first; months in their own order, the newest
+    /// on the first page. More: how many come after this page.
+    /// </summary>
+    /// <param name="tell">What else there is to say about a group, from its rows.</param>
     private static (IReadOnlyList<AssistantWorkGroup> Groups, int? More) Grouped<T>(
-        IEnumerable<T> rows, Func<T, (Guid? Id, string Key)> by, bool months, Func<IEnumerable<T>, IReadOnlyDictionary<string, decimal>>? sum = null)
+        Asked asked, IEnumerable<T> rows, Func<T, (Guid? Id, string Key)> by, bool months = false, Func<AssistantWorkGroup, List<T>, AssistantWorkGroup>? tell = null)
     {
         var groups = rows.GroupBy(r => (by(r).Id, Key: MatchKeys.Fold(by(r).Key)))
-            .Select(g => new AssistantWorkGroup(
-                g.GroupBy(r => by(r).Key).OrderByDescending(s => s.Count()).ThenBy(s => s.Key, StringComparer.Ordinal).First().Key, g.Count(), sum?.Invoke(g), g.Key.Id))
-            .OrderByDescending(g => months ? 0 : g.Count).ThenBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => (Group: new AssistantWorkGroup(
+                g.GroupBy(r => by(r).Key).OrderByDescending(s => s.Count()).ThenBy(s => s.Key, StringComparer.Ordinal).First().Key, g.Count(), Id: g.Key.Id), Rows: g.ToList()))
+            .OrderByDescending(g => months ? 0 : g.Group.Count).ThenBy(g => g.Group.Key, StringComparer.Ordinal)
             .ToList();
-        var shown = months ? groups.TakeLast(MaxGroups).ToList() : groups.Take(MaxGroups).ToList();
-        return (shown, groups.Count > shown.Count ? groups.Count - shown.Count : null);
+        var before = asked.ListsRows ? 0 : (asked.Page - 1) * MaxGroups;
+        var shown = months ? groups.SkipLast(before).TakeLast(MaxGroups) : groups.Skip(before).Take(MaxGroups);
+        return (shown.Select(g => tell == null ? g.Group : tell(g.Group, g.Rows)).ToList(), groups.Count - before > MaxGroups ? groups.Count - before - MaxGroups : null);
     }
 
     private static string MonthOf(DateOnly? day) => day is DateOnly d ? $"{d:yyyy-MM}" : "No day";

@@ -132,7 +132,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("queue", l.QueueName);
         page.Fact("score", l.LeadScore);
         page.Fact("created", who.Day(l.CreatedAtUtc));
-        page.Fact("lastContact", who.Day(l.LastContactedAt));
+        page.Fact("lastContact", (await LastTalks.OfLeadsAsync(_db, [id], who.UserId, who.Org, ct)).TryGetValue(id, out var spoken) ? who.Day(spoken) : null);
         page.Fact("converted", who.Day(l.ConvertedAtUtc));
         page.Fact("tracker", LeadTracker.Describe(l.PipelineState));
         // Where it stands, or was lost. The tracker of one lost by its status alone is empty, and would say to call them for the first time.
@@ -173,6 +173,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("pipeline", d.PipelineName);
         page.Fact("probability", d.Probability);
         page.Fact("owner", d.AssigneeName);
+        page.Fact("madeBy", d.AssigneeId != null ? null : await _db.Deals.Where(x => x.Id == id).Select(x => x.User.Name).FirstOrDefaultAsync(ct));
         page.Fact("company", d.CompanyName);
         page.Fact("contact", d.ContactName);
         page.Fact("private", d.IsPrivate ? true : null);
@@ -183,7 +184,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("closedOn", d.IsWon == null ? null : who.Day(d.ClosedAtUtc));
         // A deal opened again keeps the reason it was once lost for.
         page.Fact("lossReason", d.IsWon == false ? LookText.Join(": ", d.ClosedReasonCategory, d.ClosedReason) : null);
-        page.Fact("lastContact", who.Day(d.LastActivityAtUtc));
+        page.Fact("lastContact", (await LastTalks.OfDealsAsync(_db, [id], who.UserId, who.Org, ct)).TryGetValue(id, out var spoken) ? who.Day(spoken) : null);
         page.Fact("quietSince", d.IsStale ? who.Day(d.IdleSinceUtc) : null);
 
         var moves = await _deals.GetStageHistoryAsync(id, who.UserId, who.Org, ct);
@@ -223,7 +224,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("prefers", c.PreferredContactMethod);
         page.Fact("about", LookText.Clip(c.Description));
         page.Fact("created", who.Day(c.CreatedAtUtc));
-        page.Fact("lastContact", who.Day(c.LastActivityAtUtc));
+        page.Fact("lastContact", (await LastTalks.OfContactsAsync(_db, [id], who.UserId, who.Org, ct)).TryGetValue(id, out var spoken) ? who.Day(spoken) : null);
         page.Fact("emailSequence", await SequenceAsync("contact", id, who, ct));
         await FlexAsync(page, RecordTypes.Contact, who, ct);
 
@@ -254,6 +255,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("place", c.Location);
         page.Fact("about", LookText.Clip(c.Description));
         page.Fact("created", who.Day(c.CreatedAtUtc));
+        page.Fact("lastContact", who.Day(await LastTalks.OfCompanyAsync(_db, id, who.UserId, who.Org, ct)));
         await FlexAsync(page, RecordTypes.Company, who, ct);
 
         await PeopleAsync(page, id, who, ct);
@@ -278,6 +280,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("reminder", t.ReminderDateUtc);
         page.Fact("priority", t.Priority == "none" ? null : t.Priority);
         page.Fact("owner", t.AssigneeName);
+        page.Fact("madeBy", t.AssigneeId != null ? null : await _db.TaskItems.Where(x => x.Id == id).Select(x => x.User.Name).FirstOrDefaultAsync(ct));
         page.Fact("repeats", t.Recurrence);
         page.Fact("created", who.Day(t.CreatedAtUtc));
         page.Fact("doneOn", who.Day(t.CompletedAtUtc));
@@ -311,7 +314,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("opened", who.Day(c.FirstViewedAtUtc));
         page.Fact("signedByThem", who.Day(c.ClientSignedAtUtc));
         page.Fact("signedByUs", who.Day(c.CounterSignedAtUtc));
-        page.Fact("waitingDays", c.Status == ContractStatuses.Sent && c.SentAtUtc is DateTime sent ? (int)(DateTime.UtcNow - sent).TotalDays : null);
+        page.Fact("waitingDays", c.Status == ContractStatuses.Sent && c.SentAtUtc is DateTime sent ? who.Today.DayNumber - RegionalSettings.TodayIn(who.Zone, sent).DayNumber : null);
         await LeadsAsync(page, l => l.Id == c.LeadId, who, ct);
         await DealsAsync(page, d => d.Id == c.DealId, who, ct);
         return page;
@@ -367,7 +370,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("type", LookText.Words(a.Type));
         page.Fact("by", theirs ? null : a.Who);
         page.Fact("minutes", a.DurationMinutes);
-        page.Fact("direction", a.Direction);
+        page.Fact("direction", ActivityFacts.HasDirection(a.Type) ? a.Direction ?? LookHistoryDto.NotKnown : null);
         page.Fact("participants", a.Participants);
         if (theirs) page.Stranger("text", a.Body);
         else page.Fact("text", LookText.Clip(a.Body, LookText.WholeText));
@@ -435,9 +438,9 @@ public sealed partial class AssistantRecords : IAssistantRecords
     {
         foreach (var t in await _db.TaskItems.AsNoTracking().VisibleTo(_db, who.UserId, who.Org)
             .Where(t => !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled).Where(which)
-            .Select(t => new { t.Id, t.Title, t.DueDateUtc, Owner = t.Assignee != null ? t.Assignee.Name : null }).ToListAsync(ct))
+            .Select(t => new { t.Id, t.Title, t.DueDateUtc, Owner = t.Assignee != null ? t.Assignee.Name : null, Maker = t.User.Name }).ToListAsync(ct))
             page.Relate(LookKinds.Task, t.Id, t.Title,
-                LookText.Join(", ", t.DueDateUtc == null ? "no day" : who.IsLate(t.DueDateUtc) ? "late" : "due", t.Owner), t.DueDateUtc);
+                LookText.Join(", ", t.DueDateUtc == null ? "no day" : who.IsLate(t.DueDateUtc) ? "late" : "due", t.Owner ?? $"given to nobody, made by {t.Maker}"), t.DueDateUtc);
     }
 
     /// <summary>A contract is as hidden as the private deal it belongs to.</summary>

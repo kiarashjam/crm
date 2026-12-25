@@ -32,8 +32,17 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
     /// <summary>Whose work it is, which a question may leave open: me, team, or the colleague's id.</summary>
     public string? Who { get; init; }
 
+    /// <summary>Beside the open ones: how many more the filters leave in the other states.</summary>
+    public IReadOnlyDictionary<string, int>? OtherStates { get; init; }
+
     /// <summary>How many of the total are given to nobody, and count as the work of whoever made them.</summary>
     public int? GivenToNobody { get; init; }
+
+    /// <summary>After how long each pipeline marks a deal as quiet, when those were asked for.</summary>
+    public IReadOnlyDictionary<string, string>? QuietAfter { get; init; }
+
+    /// <summary>Why the list is empty, when it is not that none fits: there is nothing to choose from.</summary>
+    public string? Note { get; init; }
 
     /// <summary>Money by currency, never added across them.</summary>
     public IReadOnlyDictionary<string, decimal>? Sum { get; init; }
@@ -51,7 +60,19 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
 }
 
 /// <param name="Id">The colleague, stage, pipeline, company or tag the group is.</param>
-public sealed record AssistantWorkGroup(string Key, int Count, IReadOnlyDictionary<string, decimal>? Sum = null, Guid? Id = null);
+public sealed record AssistantWorkGroup(string Key, int Count, IReadOnlyDictionary<string, decimal>? Sum = null, Guid? Id = null)
+{
+    /// <summary>Of a colleague's deals: how many are given to nobody, and theirs because they made them.</summary>
+    public int? GivenToNobody { get; init; }
+
+    /// <summary>What became of the leads that came, when those who became customers are counted too.</summary>
+    public AssistantLeadOutcome? Outcome { get; init; }
+}
+
+/// <param name="Qualified">How many were found to fit, or got further than that.</param>
+/// <param name="Converted">How many became customers.</param>
+/// <param name="Won">How many deals with them were won, and for how much.</param>
+public sealed record AssistantLeadOutcome(int Qualified, int Converted, int Won, IReadOnlyDictionary<string, decimal> WonSum);
 
 /// <summary>What every one of these lists takes.</summary>
 public abstract record AssistantWorkQuery
@@ -73,7 +94,7 @@ public sealed record AssistantDealQuery : AssistantWorkQuery
     /// <summary>open, won, lost or all.</summary>
     public string? State { get; init; }
 
-    /// <summary>me, nobody, or a colleague's id.</summary>
+    /// <summary>me, nobody, or a colleague's id. Somebody's are those given to them, and those they made and gave to nobody (WorkScope).</summary>
     public string? Owner { get; init; }
 
     /// <summary>A pipeline, a stage or a company, by id or by name.</summary>
@@ -83,6 +104,10 @@ public sealed record AssistantDealQuery : AssistantWorkQuery
 
     public decimal? AmountFrom { get; init; }
     public decimal? AmountTo { get; init; }
+
+    /// <summary>Only deals in this currency.</summary>
+    public string? Currency { get; init; }
+
     public DateOnly? ClosesFrom { get; init; }
     public DateOnly? ClosesTo { get; init; }
     public DateOnly? ClosedFrom { get; init; }
@@ -90,7 +115,10 @@ public sealed record AssistantDealQuery : AssistantWorkQuery
     public DateOnly? CreatedFrom { get; init; }
     public DateOnly? CreatedTo { get; init; }
 
-    /// <summary>Only deals nothing has happened to since that day, as the board counts it.</summary>
+    /// <summary>Only open deals that the board marks as quiet, each after the days of its own pipeline; with false, only the others.</summary>
+    public bool? Quiet { get; init; }
+
+    /// <summary>Only deals nothing has happened to since that day.</summary>
     public DateOnly? QuietSince { get; init; }
 
     public string? LossReason { get; init; }
@@ -98,16 +126,17 @@ public sealed record AssistantDealQuery : AssistantWorkQuery
     /// <summary>stage, pipeline, state, owner, company, loss_reason or month.</summary>
     public string? GroupBy { get; init; }
 
-    /// <summary>closing, amount, newest, oldest or quiet.</summary>
+    /// <summary>closing, amount (one currency after the other), newest, oldest or quiet.</summary>
     public string? Sort { get; init; }
 }
 
+/// <param name="MadeBy">Whose it is while it is given to nobody.</param>
 /// <param name="Closes">The day it is expected to close.</param>
 /// <param name="DaysInStage">Of an open deal; null when nobody wrote down when it came there.</param>
-/// <param name="LastContact">The last call, meeting or e-mail on it.</param>
+/// <param name="LastContact">The last call, meeting or e-mail on it, with its contact, or with the lead it came from.</param>
 /// <param name="QuietSince">The last time anything happened to it.</param>
 public sealed record AssistantDealRow(
-    Guid Id, string Name, string? Company, string? Contact, decimal? Amount, string Currency, string? Stage, string? Pipeline, string State, string? Owner,
+    Guid Id, string Name, string? Company, string? Contact, decimal? Amount, string Currency, string? Stage, string? Pipeline, string State, string? Owner, string? MadeBy,
     DateOnly? Closes, DateOnly? ClosedOn, DateOnly Created, int? DaysInStage, DateOnly? LastContact, DateOnly QuietSince, string? LossReason);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -135,8 +164,11 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     /// <summary>Only those who came before that day and whom nobody has spoken to since.</summary>
     public DateOnly? QuietSince { get; init; }
 
-    /// <summary>Only those still waiting for a first answer.</summary>
+    /// <summary>Only those still waiting for a first answer, of whatever kind.</summary>
     public bool? WaitingOnly { get; init; }
+
+    /// <summary>Only those nobody has phoned or tried to reach yet; an e-mail may have gone out.</summary>
+    public bool? NotCalled { get; init; }
 
     public string? LossReason { get; init; }
     public string? Town { get; init; }
@@ -151,12 +183,14 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     public string? Sort { get; init; }
 }
 
+/// <param name="Phone">Of a place, its contact person's.</param>
 /// <param name="Step">Where it is on the tracker; of a lost one, where it was lost.</param>
 /// <param name="NextStep">What the tracker says to do next.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
+/// <param name="LastContact">When the team last spoke or wrote to them. This tells whether they were contacted, and not the status, which somebody can leave as it was.</param>
 /// <param name="DoNotContact">They have asked not to be contacted, whatever there is to do next.</param>
 public sealed record AssistantLeadRow(
-    Guid Id, string Name, string? Company, string? Town, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
+    Guid Id, string Name, string? Company, string? Town, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
     DateOnly Came, int? WaitingDays, DateOnly? LastContact, int? Score, string? LossReason, bool DoNotContact);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -165,7 +199,10 @@ public sealed record AssistantToDoQuery : AssistantWorkQuery
     /// <summary>tasks, next_steps, meeting_requests, contracts_out or sequences.</summary>
     public string? What { get; init; }
 
-    /// <summary>me, team, or a colleague's id. Left out, tasks and next steps are one's own and the others the team's.</summary>
+    /// <summary>
+    /// me, team, or a colleague's id. Left out, tasks and next steps are one's own, unless certain ones are looked for by words
+    /// or by a record: those can be anybody's, as everything on the other lists.
+    /// </summary>
     public string? Who { get; init; }
 
     /// <summary>The days tasks are due (of finished ones, were finished), meetings are asked for, or contracts were sent.</summary>
@@ -181,6 +218,9 @@ public sealed record AssistantToDoQuery : AssistantWorkQuery
     /// <summary>Of tasks: none, low, medium or high.</summary>
     public string? Priority { get; init; }
 
+    /// <summary>Only the tasks whose title says to phone somebody, and the next steps that are a call; with false only the others.</summary>
+    public bool? Calls { get; init; }
+
     /// <summary>Only what is on this lead, deal, contact or company.</summary>
     public AssistantRecordRef? Record { get; init; }
 }
@@ -190,17 +230,21 @@ public sealed record AssistantRecordRef(string? Kind, Guid Id);
 
 public sealed record AssistantRecordName(string Kind, Guid Id, string Name);
 
-/// <param name="Due">The day, or the moment for a task that is due at a time of day.</param>
-/// <param name="About">The lead, deal and contact it is on.</param>
+/// <param name="Due">The day, or the moment for a task that somebody gave a time of day.</param>
+/// <param name="MadeBy">Whose it is while it is given to nobody.</param>
+/// <param name="About">The lead, deal and contact it is on, and the contact of the deal.</param>
+/// <param name="Phone">Of the person it is about.</param>
+/// <param name="LastContact">When the team last spoke or wrote to them.</param>
 /// <param name="Repeats">daily, weekly or monthly: finishing it makes the next one.</param>
 public sealed record AssistantTaskRow(
-    Guid Id, string Title, string Status, string Priority, string? Due, bool Late, string? Assignee, IReadOnlyList<AssistantRecordName> About,
-    string? Repeats, DateOnly Created, DateOnly? Finished);
+    Guid Id, string Title, string Status, string Priority, string? Due, bool Late, string? Assignee, string? MadeBy, IReadOnlyList<AssistantRecordName> About,
+    string? Phone, DateOnly? LastContact, string? Repeats, DateOnly Created, DateOnly? Finished);
 
 /// <param name="Id">The lead.</param>
 /// <param name="Step">What kind of step it is, in two or three words.</param>
+/// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
 public sealed record AssistantNextStepRow(
-    Guid Id, string Name, string? Company, string Status, string Step, string Action, string Because, string? Owner, DateOnly? LastContact, bool DoNotContact);
+    Guid Id, string Name, string? Company, string? Phone, string Status, string Step, string Action, string Because, string? Owner, int? WaitingDays, DateOnly? LastContact, bool DoNotContact);
 
 /// <param name="How">video, address, hotel, in person or phone.</param>
 /// <param name="Place">What the person typed on the website.</param>
@@ -208,9 +252,12 @@ public sealed record AssistantNextStepRow(
 public sealed record AssistantMeetingRequestRow(
     Guid Id, Guid LeadId, string Name, DateTime StartsAt, int? Minutes, string? How, string? Place, bool Past, DateOnly Asked, int WaitingDays, string? Owner);
 
+/// <param name="Person">Who signs it for the other side.</param>
 /// <param name="WaitsFor">"them" to sign, or "us" to countersign.</param>
+/// <param name="Since">The day it was sent, or the day they signed.</param>
+/// <param name="Amount">Of the deal it is for; what the contract itself asks for is not told.</param>
 public sealed record AssistantContractRow(
-    Guid Id, string Title, string Person, string WaitsFor, int WaitingDays, DateOnly? Sent, string? SentBy, Guid? LeadId, Guid? DealId);
+    Guid Id, string Title, string Person, string WaitsFor, DateOnly Since, int WaitingDays, DateOnly? Sent, string? SentBy, decimal? Amount, string? Currency, Guid? LeadId, Guid? DealId);
 
 /// <summary>Somebody to whom a sequence writes.</summary>
 /// <param name="Status">active or paused.</param>

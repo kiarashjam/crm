@@ -45,6 +45,8 @@ public class AssistantFindOnSqlServerTests
             ("activity", w => new { who = w.Ben.Id, from = "2020-01-01", to = "2050-01-01", types = new[] { "note", "call", "meeting" }, words = "Keller", take = 2, page = 2 }),
             ("activity", _ => new { who = "me", direction = "inbound" }),
             ("changes", w => new { who = w.Ben.Id, from = "2020-01-01T00:00:00Z", to = "2050-01-01" }),
+            ("changes", _ => new { words = "Keller membership" }),
+            ("known", _ => new { people = new object[] { new { name = "Käthi Keller" }, new { emails = new[] { "KAETHI@example.com" } } } }),
         };
         questions.AddRange(new[] { "lead", "contact", "company", "deal" }.Select(kind => ("activity", (Func<FindWorld, object>)(w => new { record = record(w, kind) }))));
         questions.AddRange(new[] { "lead", "contact", "company", "deal", "task" }.Select(kind => ("changes", (Func<FindWorld, object>)(w => new { record = record(w, kind) }))));

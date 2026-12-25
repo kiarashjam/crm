@@ -73,7 +73,7 @@ public class EndpointModuleTests
         ["PlatformController"] = "the platform above every workspace: whether the caller is one of the people who run it",
         ["RecapsController"] = "the recap emails hold both modules' figures, each part following its own module",
         ["MyRecapsController"] = "the caller's own recap emails, which hold both modules' figures",
-        ["AssistantNewsController"] = "what changed since somebody last looked, and the recap's figures: each part follows its own module",
+        ["AssistantNewsController"] = "what changed since somebody last looked, the recap's figures and what one colleague did: each part follows its own module",
         ["AssistantFindController"] = "finds and opens records of both modules, and asks for each kind whether its module is on",
         ["AssistantWorkController"] = "tasks belong to both; what is only of one module is refused with that module off (the service checks)",
     };

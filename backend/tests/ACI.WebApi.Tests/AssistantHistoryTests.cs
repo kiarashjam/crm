@@ -57,6 +57,26 @@ public class AssistantHistoryTests
         reply.GetProperty("on").EnumerateArray().Select(o => (o.GetProperty("kind").GetString(), o.GetProperty("id").GetGuid(), o.GetProperty("name").GetString()))
             .Should().Equal(("lead", world.Ids["lead"], "Käthi Keller"));
         await RecordAsync(world.Anna.Client, reply.GetProperty("kind").GetString()!, reply.GetProperty("id").GetGuid());
+        annas.GetProperty("items")[2].GetProperty("on").EnumerateArray().Select(o => (o.GetProperty("kind").GetString(), o.GetProperty("name").GetString()))
+            .Should().Equal([("deal", "Company membership"), ("contact", "Käthi Keller")], "a deal's name does not say with whom the call was");
+    }
+
+    [Fact]
+    public async Task AnEntryWithoutADirectionIsInBoth_AndSaysThatItIsNotKnown()
+    {
+        await using var world = await OpenAsync((w, db) => db.Activities.Add(new Activity
+        {
+            Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Type = "email", Subject = "Our visit", Body = "It was lovely.", LeadId = w.Ids["lead"], OccurredAtUtc = Now.AddDays(-1), CreatedAtUtc = Now,
+        }));
+
+        foreach (var (direction, entries) in new[] { ("inbound", new[] { "email: not known", "email: inbound", "call: not known" }), ("outbound", ["email: not known", "call: not known"]) })
+        {
+            var answer = await AskAsync(world.Ben.Client, "activity", new { direction });
+            answer.GetProperty("items").EnumerateArray().Select(i => $"{i.GetProperty("what")}: {i.GetProperty("direction")}").Should().Equal(entries, direction);
+            answer.GetProperty("directionNotKnown").GetInt32().Should().Be(2);
+            answer.GetProperty("items")[0].GetProperty("who").GetString().Should().Be("Anna Meier", "she wrote it down");
+        }
+        (await AskAsync(world.Ben.Client, "activity", new { })).GetProperty("directionNotKnown").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -67,7 +87,7 @@ public class AssistantHistoryTests
 
         (await Asked(new { who = world.Ben.Id })).Should().Equal(["meeting", "call", "note"], "the e-mail is a customer's answer to him");
         (await Asked(new { who = "me" })).Should().BeEmpty();
-        (await Asked(new { who = world.Ben.Id, direction = "inbound" })).Should().Equal("email");
+        (await Asked(new { who = world.Ben.Id, direction = "inbound" })).Should().Equal(["email", "call"], "of the call nobody said who rang whom");
         (await Asked(new { types = new[] { "call", "email" } })).Should().Equal("email", "call");
         (await Asked(new { from = Day(-6), to = Day(-3) })).Should().Equal(["email", "call"], "the last day counts whole");
         (await Asked(new { to = Day(-7) })).Should().Equal("note");
@@ -76,6 +96,9 @@ public class AssistantHistoryTests
         (await Asked(new { record = new { kind = "company", id = world.Ids["company"] } })).Should().Equal("meeting", "email", "call", "note");
         (await Asked(new { words = "boat docks" })).Should().Equal(["note"], "words mean here what they mean in the search");
         (await Asked(new { words = "Kaethi Keller", types = new[] { "note" } })).Should().Equal("note");
+        (await Asked(new { words = "keller january" })).Should().Equal(["call"], "it is on the deal with her");
+        (await Asked(new { words = "Käthi's call in January" })).Should().Equal(["call"], "little words are not looked for");
+        (await Asked(new { words = "visit January 25" })).Should().BeEmpty("every word has to be there");
         (await Asked(new { words = Private })).Should().BeEmpty();
     }
 
@@ -168,6 +191,26 @@ public class AssistantHistoryTests
         change.GetRawText().Should().NotContain("They wrote it");
         Total(await AskAsync(world.Anna.Client, "changes", new { record = new { kind = "lead", id = world.Ids["lead"] }, who = world.Vera.Id })).Should().Be(0);
         Total(await AskAsync(world.Anna.Client, "changes", new { from = Day(1) })).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ChangesAreFoundByWhoTheyAreAbout_AlsoWhenTheRecordIsGone()
+    {
+        await using var world = await OpenAsync((w, db) => db.Leads.Add(new Lead { Id = Guid.NewGuid(), UserId = w.Anna.Id, OrganizationId = w.Club, Name = "Zara Dupont", Email = "zara@example.com", Status = "New", CreatedAtUtc = Now }));
+        async Task<IEnumerable<string>> Asked(object question, HttpClient? by = null) =>
+            (await AskAsync(by ?? world.Anna.Client, "changes", question)).GetProperty("items").EnumerateArray().Select(c => $"{c.GetProperty("kind")} {c.GetProperty("title")}").Distinct();
+
+        (await Asked(new { words = "dupont" })).Should().Equal("lead Zara Dupont");
+        (await Asked(new { words = "Kaethi Keller" })).Should().BeEquivalentTo(["lead Käthi Keller", "contact Käthi Keller", "deal Company membership", "task Send the offer"], "what is hers has not always her name");
+        (await Asked(new { words = "dupont vevey" })).Should().BeEmpty();
+        (await Asked(new { words = "berth" })).Should().BeEmpty("she wrote it, and it does not name her");
+        (await Asked(new { words = Private })).Should().BeEmpty();
+        (await Asked(new { words = Private }, world.Ben.Client)).Should().Contain($"deal {Private} of the year");
+
+        await world.App.ChangeAsync(db => db.Leads.Remove(db.Leads.Single(l => l.Name == "Zara Dupont")));
+        (await Asked(new { words = "Dupont" })).Should().Equal("lead Zara Dupont");
+        var res = await world.Anna.Client.PostAsync("/api/assistant/look/changes", Workspaces.Body(new { words = new string('a', 101) }));
+        await res.ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
     }
 
     [Fact]

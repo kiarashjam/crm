@@ -39,3 +39,28 @@ public class AssistantSalesController : ControllerBase
     public async Task<ActionResult<AssistantWorkList<AssistantLeadRow>>> Leads([FromBody] AssistantLeadQuery query, CancellationToken ct) =>
         (await _work.LeadsAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, query, ct)).ToActionResult();
 }
+
+/// <summary>Hands many leads to colleagues, for Claude: only who has them, and at most 200 at once (IAssistantLeadOwners).</summary>
+[ApiController]
+[Route("api/assistant/leads")]
+[Authorize]
+[Produces("application/json")]
+[InModule(WorkspaceModules.Sales)]
+[WorkspaceRequired]
+public class AssistantLeadsController : ControllerBase
+{
+    private readonly IAssistantLeadOwners _owners;
+    private readonly ICurrentUserService _currentUser;
+
+    public AssistantLeadsController(IAssistantLeadOwners owners, ICurrentUserService currentUser)
+    {
+        _owners = owners;
+        _currentUser = currentUser;
+    }
+
+    /// <summary>Says for each colleague which leads go to them. The answer says who had them, which gives them back when it is asked for.</summary>
+    [HttpPost("owners")]
+    [Requires(MemberPermissions.EditRecords)]
+    public async Task<ActionResult<AssistantLeadOwnersAnswer>> Owners([FromBody] AssistantLeadOwnersChange change, CancellationToken ct) =>
+        (await _owners.ChangeAsync(_currentUser.UserId!.Value, _currentUser.CurrentOrganizationId!.Value, change, ct)).ToActionResult();
+}

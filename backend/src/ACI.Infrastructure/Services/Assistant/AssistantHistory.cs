@@ -40,7 +40,6 @@ public sealed class AssistantHistory : IAssistantHistory
         var (who, from, to, skip, take, page) = asked.Value;
         if (Unknown("type", query.Types, ActivityService.ValidActivityTypes) is { } noType) return noType;
         if (Unknown("direction", query.Direction == null ? null : [query.Direction], ActivityFacts.Directions) is { } noDirection) return noDirection;
-        if (query.Words?.Length > MaxLetters) return DomainErrors.AssistantFind.Invalid($"Say in at most {MaxLetters} letters what to look for.");
 
         var entries = _db.TimelineOf(userId, organizationId);
         if (query.Record is { } record)
@@ -53,16 +52,20 @@ public sealed class AssistantHistory : IAssistantHistory
         entries = entries.Where(a => types.Contains(a.Type));
         if (from != null) entries = entries.Where(a => a.OccurredAtUtc >= from);
         if (to != null) entries = entries.Where(a => a.OccurredAtUtc < to);
-        if (query.Direction != null) entries = entries.Where(a => a.Direction == query.Direction);
+        // Left out, an e-mail that nobody gave a direction would read as "nobody wrote": it is in both, and says that it is not known.
+        if (query.Direction != null) entries = entries.Where(a => a.Direction == query.Direction || (a.Direction == null && (a.Type == "email" || a.Type == "call")));
         // A customer's answer is kept under the colleague they answered: that is whose answers it is, not what the colleague did.
         if (who != null) entries = entries.Where(a => a.UserId == who && (query.Direction == ActivityFacts.Inbound || a.Type != "email" || a.Direction != ActivityFacts.Inbound));
         if (!string.IsNullOrWhiteSpace(query.Words))
         {
             if (types.Any(t => LookKinds.OfActivity(t) == null)) return DomainErrors.AssistantFind.Invalid("The updates that the app writes itself (system) are not searched by words.");
-            var fitting = await _search.IdsAsync(query.Words, [LookKinds.Note, LookKinds.Call, LookKinds.Email, LookKinds.Meeting], userId, organizationId, ct);
-            entries = entries.Where(a => fitting.Contains(a.Id));
+            foreach (var word in await _search.EachWordAsync(query.Words, [LookKinds.Note, LookKinds.Call, LookKinds.Email, LookKinds.Meeting], userId, organizationId, ct: ct))
+                entries = entries.Where(a => word.In.Contains(a.Id));
         }
-        return new LookListDto<LookHistoryDto>(await entries.CountAsync(ct), page, await entries.ReadAsync(_db, organizationId, skip, take, sales, null, ct));
+        return new LookListDto<LookHistoryDto>(await entries.CountAsync(ct), page, await entries.ReadAsync(_db, organizationId, skip, take, sales, null, ct))
+        {
+            DirectionNotKnown = query.Direction == null ? null : await entries.CountAsync(a => a.Direction == null, ct),
+        };
     }
 
     public async Task<Result<LookListDto<LookChangeDto>>> ChangesAsync(LookChangesQuery query, Guid userId, Guid organizationId, CancellationToken ct = default)
@@ -89,6 +92,10 @@ public sealed class AssistantHistory : IAssistantHistory
             lines = lines.Where(e => e.EntityType == record.Kind && e.EntityId == record.Id);
             if (!await lines.AnyAsync(ct) && await UnknownRecordAsync(record, kinds, userId, organizationId, ct) is { } noRecord) return noRecord;
         }
+        // Whoever asks about a name means the record, whatever it is called by now, and one that is gone is known by its name alone.
+        if (!string.IsNullOrWhiteSpace(query.Words))
+            foreach (var word in await _search.EachWordAsync(query.Words, kinds, userId, organizationId, inNames: true, ct))
+                lines = lines.Where(e => (e.EntityId != null && word.In.Contains(e.EntityId.Value)) || e.EntityLabel!.Contains(word.Word) || e.Summary.Contains(word.Word) || e.ActorName!.Contains(word.Word));
         if (who != null) lines = lines.Where(e => e.ActorUserId == who);
         if (from != null) lines = lines.Where(e => e.CreatedAtUtc >= from);
         if (to != null) lines = lines.Where(e => e.CreatedAtUtc < to);
@@ -111,6 +118,7 @@ public sealed class AssistantHistory : IAssistantHistory
             who = query.Who == "me" ? userId : Guid.TryParse(query.Who, out var id) && people.Any(p => p.Id == id) ? id : null;
             if (who == null) return DomainErrors.AssistantFind.UnknownChoice("colleague", query.Who, people.Select(p => p.Name));
         }
+        if (query.Words?.Length > MaxLetters) return DomainErrors.AssistantFind.Invalid($"Say in at most {MaxLetters} letters what to look for.");
         var zone = await _workspace.ZoneAsync(organizationId, ct);
         if (!TryMoment(query.From, zone, 0, out var from) || !TryMoment(query.To, zone, 1, out var to))
             return DomainErrors.AssistantFind.Invalid("A day is written 2026-11-02, and a moment with its zone: 2026-11-02T14:00:00Z.");

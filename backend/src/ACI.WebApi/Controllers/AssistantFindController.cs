@@ -26,15 +26,17 @@ public class AssistantFindController : ControllerBase
     private readonly IAssistantWorkspace _workspace;
     private readonly IAssistantSearch _search;
     private readonly IAssistantHistory _history;
+    private readonly IAssistantKnown _known;
     private readonly ICurrentUserService _user;
 
     public AssistantFindController(
-        IAssistantRecords records, IAssistantWorkspace workspace, IAssistantSearch search, IAssistantHistory history, ICurrentUserService user)
+        IAssistantRecords records, IAssistantWorkspace workspace, IAssistantSearch search, IAssistantHistory history, IAssistantKnown known, ICurrentUserService user)
     {
         _records = records;
         _workspace = workspace;
         _search = search;
         _history = history;
+        _known = known;
         _user = user;
     }
 
@@ -63,6 +65,12 @@ public class AssistantFindController : ControllerBase
     [HttpPost("search")]
     public async Task<ActionResult<LookFoundDto>> Search([FromBody] LookSearchQuery query, CancellationToken ct) =>
         Answer(await _search.FindAsync(query, Asker.UserId, Asker.Org, ct));
+
+    /// <summary>Whom of a list from somewhere else this workspace knows: by e-mail or phone, or somebody of the same name.</summary>
+    /// <response code="400">There is no such kind (errorType unknown_choice), or nobody or too many to look for (invalid).</response>
+    [HttpPost("known")]
+    public async Task<ActionResult<LookKnownDto>> Known([FromBody] LookKnownQuery query, CancellationToken ct) =>
+        Answer(await _known.KnownAsync(query, Asker.UserId, Asker.Org, ct));
 
     /// <summary>What the team did, and what customers answered: a page of it, newest first.</summary>
     /// <response code="400">A filter names something there is not (errorType unknown_choice), or cannot be read (invalid).</response>

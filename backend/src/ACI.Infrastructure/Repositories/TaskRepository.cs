@@ -121,7 +121,7 @@ public sealed class TaskRepository : ITaskRepository
         var query = FilterByUserAndOrg(_db.TaskItems.AsNoTracking(), userId, organizationId)
             .Where(t => t.DueDateUtc >= fromUtc && t.DueDateUtc < toUtc && t.Status != Domain.Enums.TaskStatus.Cancelled);
         if (mineOnly) query = query.Where(WorkScope.TaskOf(userId));
-        return await IncludeRelations(query).OrderBy(t => t.DueDateUtc).ThenBy(t => t.Id).Take(take).ToListAsync(ct);
+        return await IncludeRelations(query).Include(t => t.User).OrderBy(t => t.DueDateUtc).ThenBy(t => t.Id).Take(take).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<TaskItem>> GetByUserIdAsync(Guid userId, Guid? organizationId, bool? overdueOnly, CancellationToken ct = default)

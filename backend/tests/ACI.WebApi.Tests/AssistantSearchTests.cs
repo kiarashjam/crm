@@ -123,6 +123,14 @@ public class AssistantSearchTests
     }
 
     [Fact]
+    public async Task AMemberWhoWasErasedIsNotFound()
+    {
+        await using var world = await OpenAsync((w, db) => db.ClubMembers.Single(m => m.Id == w.Ids["member"]).ErasedAtUtc = Now);
+
+        Counts(await SearchAsync(world.Vera.Client, "Bruno Aebi", "member")).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task WhatWasJustSavedIsFoundByItsNewName()
     {
         await using var world = await OpenAsync();

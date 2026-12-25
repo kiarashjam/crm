@@ -31,6 +31,7 @@ public sealed class AssistantSearch : IAssistantSearch
     private const int MaxLetters = 100;
     private const int Long = 2000; // of a longer text its beginning is enough
     private const int DaysBack = 400; // older bookings are not what anybody means
+    private const int FirstWords = 100; // of an e-mail, to know it again
 
     private readonly AppDbContext _db;
     private readonly IWorkspaceModules _modules;
@@ -57,15 +58,31 @@ public sealed class AssistantSearch : IAssistantSearch
 
         var (index, visible, looked) = await OpenAsync(query.Kinds, userId, organizationId, ct);
         var answer = index.Find(words, Math.Clamp(query.Take ?? 10, 1, 100), visible);
+
+        // Whether they were contacted is asked for now and for this person: the copy is the whole team's, and a talk can be on a private deal.
+        var zone = await _workspace.ZoneAsync(organizationId, ct);
+        List<Guid> Of(string kind) => answer.Found.Where(h => h.Kind == kind).Select(h => Guid.Parse(h.Id)).ToList();
+        var talks = new Dictionary<string, IReadOnlyDictionary<Guid, DateTime>>
+        {
+            [LookKinds.Lead] = await LastTalks.OfLeadsAsync(_db, Of(LookKinds.Lead), userId, organizationId, ct),
+            [LookKinds.Contact] = await LastTalks.OfContactsAsync(_db, Of(LookKinds.Contact), userId, organizationId, ct),
+            [LookKinds.Deal] = await LastTalks.OfDealsAsync(_db, Of(LookKinds.Deal), userId, organizationId, ct),
+        };
+        string? Detail(SearchHit h) => !talks.TryGetValue(h.Kind, out var last) ? h.Detail
+            : LookText.Join(", ", h.Detail, $"last contact {(last.TryGetValue(Guid.Parse(h.Id), out var at) ? LookText.Day(at, zone) : "never")}");
         return new LookFoundDto(
-            answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, h.Detail, h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
+            answer.Found.Select(h => new LookHitDto(h.Kind, Guid.Parse(h.Id), h.Title, Detail(h), h.Date?.ToString("yyyy-MM-dd"), h.Fit, h.Score, h.Matched, h.Quote)).ToList(),
             answer.Counts, answer.Words, looked);
     }
 
-    public async Task<IReadOnlyList<Guid>> IdsAsync(string words, IReadOnlyList<string> kinds, Guid userId, Guid organizationId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<LookWordDto>> EachWordAsync(string words, IReadOnlyList<string> kinds, Guid userId, Guid organizationId, bool inNames = false, CancellationToken ct = default)
     {
         var (index, visible, _) = await OpenAsync(kinds, userId, organizationId, ct);
-        return index.Fitting([words], visible).Select(Guid.Parse).ToList();
+        return LookText.Telling(words).Select(w =>
+        {
+            var word = new LookWords(w);
+            return new LookWordDto(w, index.Fitting([w], r => visible(r) && (!inNames || word.Name(r))).Select(Guid.Parse).ToList());
+        }).ToList();
     }
 
     /// <summary>The workspace's copy, and what of it this person may see now.</summary>
@@ -109,6 +126,7 @@ public sealed class AssistantSearch : IAssistantSearch
         var contactNames = contacts.ToDictionary(c => c.Id, c => c.Name);
         var leadNames = sales ? leads.ToDictionary(l => l.Id, l => l.Name) : [];
         var dealNames = sales ? deals.ToDictionary(d => d.Id, d => d.Name) : [];
+        var dealContacts = sales ? deals.ToDictionary(d => d.Id, d => d.ContactId) : [];
         static string? NameOf(Dictionary<Guid, string> names, Guid? id) => id is Guid known ? names.GetValueOrDefault(known) : null;
 
         var tags = (await _db.RecordTags.AsNoTracking().Where(t => t.OrganizationId == org && t.EntityType != RecordTypes.Member).Select(t => new { t.RecordId, t.Tag.Name }).ToListAsync(ct)).ToLookup(t => t.RecordId, t => t.Name);
@@ -143,18 +161,20 @@ public sealed class AssistantSearch : IAssistantSearch
         }
 
         // The app's own updates would only repeat names, and an entry on no record is what a deleted one left behind, perhaps a private deal.
+        var booked = (await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == org).Select(m => m.Id).ToListAsync(ct)).ToHashSet();
         foreach (var a in await _db.Activities.AsNoTracking().Where(a => a.OrganizationId == org && a.Type != "system" && (a.LeadId != null || a.ContactId != null || a.DealId != null))
-            .Select(a => new { a.Id, a.Type, a.Subject, Body = a.Body!.Length > Long ? a.Body.Substring(0, Long) : a.Body, a.LeadId, a.ContactId, a.DealId, a.Participants, a.Outcome, a.OccurredAtUtc }).ToListAsync(ct))
+            .Select(a => new { a.Id, a.Type, a.Subject, Body = a.Body!.Length > Long ? a.Body.Substring(0, Long) : a.Body, a.LeadId, a.ContactId, a.DealId, a.Participants, a.Outcome, a.Direction, a.OccurredAtUtc, Who = a.User.Name }).ToListAsync(ct))
         {
-            var (lead, contact, deal) = (NameOf(leadNames, a.LeadId), NameOf(contactNames, a.ContactId), NameOf(dealNames, a.DealId));
-            Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal), a.OccurredAtUtc,
+            var (lead, contact, deal) = (NameOf(leadNames, a.LeadId), NameOf(contactNames, a.ContactId ?? (a.DealId is Guid of ? dealContacts.GetValueOrDefault(of) : null)), NameOf(dealNames, a.DealId));
+            var by = AssistantTimeline.IsReply(a.Type, a.Direction) || booked.Contains(a.Id) ? "from them" : ActivityFacts.HasDirection(a.Type) && a.Direction == null ? $"entered by {a.Who}, direction not known" : $"by {a.Who}";
+            Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal, by, a.Type == "email" ? LookText.Clip(a.Body, FirstWords) : null), a.OccurredAtUtc,
                 [new("subject", a.Subject, 0.75), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9), new("text", a.Body, 0.6), new("with", a.Participants, 0.75), new("outcome", LookText.Words(a.Outcome), 0.6)], deal: a.DealId);
         }
         foreach (var t in await _db.TaskItems.AsNoTracking().Where(t => t.OrganizationId == org)
-            .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.DueDateUtc, t.CreatedAtUtc }).ToListAsync(ct))
+            .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.DueDateUtc }).ToListAsync(ct))
         {
             var (lead, contact, deal) = (NameOf(leadNames, t.LeadId), NameOf(contactNames, t.ContactId), NameOf(dealNames, t.DealId));
-            Add(LookKinds.Task, t.Id, t.Title, Say(lead, contact, deal, t.Completed ? "done" : null), t.DueDateUtc ?? t.CreatedAtUtc,
+            Add(LookKinds.Task, t.Id, t.Title, Say(lead, contact, deal, t.Completed ? "done" : t.DueDateUtc == null ? "without a day" : null), t.DueDateUtc,
                 [new("title", t.Title, 0.85), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9)], deal: t.DealId);
         }
         foreach (var c in await _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == org)

@@ -153,12 +153,13 @@ public static class LookWorld
             (look + "club", new { what = "private_events" }, page + groups + period + Each("items.", "id title state starts ends for companyId contactId people spaces named arrived")),
             (look + "club", new { what = "counts" }, "from to members.key members.count activeByTier.key activeByTier.count months.month months.joined months.left leftUnknownWhen"
                 + Each("events.", "events limitedEvents capacity seatsTaken fillRate ended checkedIn noShows notMarked noShowRate") + " visits.checkIns visits.byVenue.name visits.byVenue.count"),
-            (look + "news", new { since = Named(0) }, "since counts.new_bookings counts.deals_lost" + Each("items.", "when what kind id title detail who fromOutside")),
+            (look + "news", new { since = Named(0) }, "since until counts.new_bookings counts.deals_lost mine.new_bookings" + Each("items.", "when what kind id title detail who fromOutside text")),
+            (look + "colleague", new { from = Named(-1) }, "who.id who.name from to" + Each("items.", "what count sum latest.when latest.kind latest.id latest.title latest.detail")),
             (look + "recap", new { every = "day", from = Named(0) }, "every from to beforeFrom beforeTo stillRunning openLeads.key openLeads.count newMembers.now newMembers.before"
                 + Each("sales.", "newLeads.now newLeads.before sources otherSources referred referrers lost invitations meetingsBooked meetingsHeld meetingsCancelled contractsSent contractsSigned deposits depositAmounts converted won wonValue wonWithoutValue")
                 + Each("club.", "visits.now events.now attendance.now atRiskNow renewalsDue")),
-            (look + "reasons", new { of = "leads", from = Named(0), groupBy = "step" }, "of from to total withoutReason groups.key groups.count groups.withoutReason groups.items.reason moreGroups" + Each("items.", "reason byUs count said")),
-            (look + "reasons", new { of = "deals", from = Named(0), groupBy = "month" }, "total sum.CHF withoutAmount groups.key items.reason"),
+            (look + "reasons", new { of = "leads", from = Named(0), groupBy = "step" }, "of from to total withoutReason withoutReasonSum groups.key groups.count groups.withoutReason groups.items.reason groups.id moreGroups" + Each("items.", "reason byUs count said")),
+            (look + "reasons", new { of = "deals", from = Named(0), groupBy = "month" }, "total sum.CHF withoutAmount groups.key groups.sum.CHF items.reason items.sum.CHF"),
         ];
     }
 }
