@@ -15,13 +15,15 @@ public class TaskService : ITaskService
     private readonly ITaskRepository _repository;
     private readonly IWorkspaceRecords _records;
     private readonly ICollaborationNotifier _notifier;
+    private readonly IOrganizationRepository _organizations;
     private readonly ILogger<TaskService> _logger;
 
-    public TaskService(ITaskRepository repository, IWorkspaceRecords records, ICollaborationNotifier notifier, ILogger<TaskService> logger)
+    public TaskService(ITaskRepository repository, IWorkspaceRecords records, ICollaborationNotifier notifier, IOrganizationRepository organizations, ILogger<TaskService> logger)
     {
         _repository = repository;
         _records = records;
         _notifier = notifier;
+        _organizations = organizations;
         _logger = logger;
     }
 
@@ -887,12 +889,8 @@ public class TaskService : ITaskService
         // The series carries on in the next task. Left on this one, reopening it and
         // completing it again opened a second copy of the next.
         completed.Recurrence = null;
-        var nextDue = recurrence switch
-        {
-            "daily" => completed.DueDateUtc.Value.AddDays(1),
-            "weekly" => completed.DueDateUtc.Value.AddDays(7),
-            _ => completed.DueDateUtc.Value.AddMonths(1),
-        };
+        var zone = RegionalSettings.ZoneOf(completed.OrganizationId is Guid org ? (await _organizations.GetByIdAsync(org, ct))?.TimeZone : null);
+        var nextDue = NextDue(completed.DueDateUtc.Value, recurrence, zone);
         await _repository.AddAsync(new TaskItem
         {
             Id = Guid.NewGuid(),
@@ -916,5 +914,19 @@ public class TaskService : ITaskService
             Recurrence = recurrence,
             CreatedAtUtc = DateTime.UtcNow,
         }, ct);
+    }
+
+    /// <summary>
+    /// The same time of day on the clock of the workspace, a day, a week or a month later: counted in UTC, a Friday's task
+    /// moved to the Saturday when summer time began. A day without a time is kept as its UTC midnight and goes on as that.
+    /// </summary>
+    internal static DateTime NextDue(DateTime dueUtc, string recurrence, TimeZoneInfo zone)
+    {
+        DateTime Later(DateTime from) => recurrence switch { "daily" => from.AddDays(1), "weekly" => from.AddDays(7), _ => from.AddMonths(1) };
+        if (dueUtc.TimeOfDay == TimeSpan.Zero) return Later(dueUtc);
+        var next = Later(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(dueUtc, DateTimeKind.Utc), zone));
+        // The hour that the clocks jump over in spring.
+        while (zone.IsInvalidTime(next)) next = next.AddMinutes(30);
+        return TimeZoneInfo.ConvertTimeToUtc(next, zone);
     }
 }
