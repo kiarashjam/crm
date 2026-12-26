@@ -203,7 +203,9 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("task_comment", "task",
             comments.Where(c => c.Mine || naming.Contains(c.Id)).Select(c => new Row { Id = c.Task, Of = c.Id, When = c.CreatedAtUtc, By = c.AuthorId, Title = c.Title, Wrote = c.Body }), _ => null);
 
-        var entries = _db.Activities.VisibleTo(_db, news.UserId, news.OrganizationId).Where(a => a.UserId != news.UserId && a.Type != "system" && a.Direction != ActivityFacts.Inbound);
+        // A meeting asked for on the website stands under the name of whoever has the lead, with the words that a stranger typed there: it is told as asked for, and never as what a colleague wrote.
+        var entries = _db.Activities.VisibleTo(_db, news.UserId, news.OrganizationId)
+            .Where(a => a.UserId != news.UserId && a.Type != "system" && a.Direction != ActivityFacts.Inbound && !_db.MeetingBookings.Any(m => m.Id == a.Id));
         var named = Naming((await entries.Where(a => a.CreatedAtUtc >= news.Since && a.CreatedAtUtc < news.Until && (a.Body!.Contains(called) || a.Subject!.Contains(called)))
             .Select(a => new { a.Id, a.Subject, a.Body }).ToListAsync(news.Ct)).Select(a => (a.Id, (string?)Mentions.TextOf(a.Subject, a.Body))));
         if (named.Count == 0) return;
@@ -320,11 +322,15 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("member_not_renewing", "member", Renewals(RenewalStages.Lapsed), _ => "will not renew");
         await news.AddAsync("membership_renewed", "member", Renewals(RenewalStages.Renewed), r => r.Ends == null ? "renewed" : $"renewed until {news.At(r.Ends, "d MMM yyyy")}");
 
-        // Who cancelled is kept by name only, with a mark behind it when it was done through Claude. A name that a colleague has too does not say which of them it was.
-        var me = await _db.Users.Where(u => u.Id == news.UserId).Select(u => u.Name).FirstAsync(news.Ct);
-        var alone = !await _db.OrganizationMembers.AnyAsync(m => m.OrganizationId == news.OrganizationId && m.UserId != news.UserId && m.User.Name == me, news.Ct);
         // A private event's hold on a space is no booking anybody made.
         var bookings = _db.ClubReservations.Where(b => b.OrganizationId == news.OrganizationId && b.PrivateEventId == null);
+        // Who cancelled is kept by name only, with a mark behind it when it was done through Claude. A name that a colleague has too, or had when they
+        // booked something here, does not say which of them it was, and then neither does the answer.
+        var me = await _db.Users.Where(u => u.Id == news.UserId).Select(u => u.Name).FirstAsync(news.Ct);
+        var throughClaude = $"{me} (Claude)";
+        var alone = !await _db.OrganizationMembers.AnyAsync(m => m.OrganizationId == news.OrganizationId && m.UserId != news.UserId && m.User.Name == me, news.Ct)
+            && !await bookings.AnyAsync(b => b.CreatedByUserId != null && b.CreatedByUserId != news.UserId && (b.CreatedByName == me || b.CreatedByName == throughClaude), news.Ct);
+        var oneOfThem = $"{me} (you or a colleague of the same name)";
         string Booking(Row r) =>
             $"{r.Text}, {news.At(r.Starts)} to {news.At(r.Ends, "HH:mm")}, {r.People} {(r.People == 1 ? "person" : "people")}{(r.State == ReservationStatuses.Cancelled ? ", cancelled" : "")}";
         await news.AddAsync("new_booking", "booking",
@@ -336,8 +342,8 @@ public sealed class AssistantNews : IAssistantNews
         await news.AddAsync("booking_cancelled", "booking",
             bookings.Select(b => new Row
             {
-                Id = b.Id, When = b.CancelledAtUtc, By = alone && (b.CancelledByName == me || b.CancelledByName == me + " (Claude)") ? news.UserId : null,
-                ByName = b.CancelledByName, Title = b.MemberName,
+                Id = b.Id, When = b.CancelledAtUtc, By = alone && (b.CancelledByName == me || b.CancelledByName == throughClaude) ? news.UserId : null,
+                ByName = !alone && (b.CancelledByName == me || b.CancelledByName == throughClaude) ? oneOfThem : b.CancelledByName, Title = b.MemberName,
                 Text = b.ResourceName, State = b.Status, Starts = b.StartAtUtc, Ends = b.EndAtUtc, People = b.PartySize,
             }), Booking);
 

@@ -24,12 +24,18 @@ internal sealed record ContractDays(Guid? LeadId, string Status, DateTime Create
 /// <param name="Since">As <see cref="ContractDays.Since"/>; null when the tracker names no day.</param>
 internal sealed record ContractStand(string Status, DateTime? Since, DateTime? Opened = null, bool ByTracker = false)
 {
-    /// <summary>The newest of these contracts, or else what the tracker says; null when there was none.</summary>
+    /// <summary>
+    /// The newest of these contracts, or else what the tracker says; null when there was none. When that one has ended
+    /// and the tracker names a later day, another one went out since, from somewhere else.
+    /// </summary>
     public static ContractStand? Of(IEnumerable<ContractDays> contracts, string? tracker, TimeZoneInfo zone)
     {
-        if (contracts.Where(c => c.Status != ContractStatuses.Draft).MaxBy(c => c.SentAtUtc ?? c.CreatedAtUtc) is { } newest) return new(newest.Status, newest.Since, newest.FirstViewedAtUtc);
-        return LeadTracker.Contract(tracker) is not { } said ? null
-            : new(said.Signed ? ContractStatuses.Countersigned : ContractStatuses.Sent, (said.Signed ? said.SignedOn : said.Sent) is DateOnly day ? RegionalSettings.StartOfDayUtc(day, zone) : null, ByTracker: true);
+        var newest = contracts.Where(c => c.Status != ContractStatuses.Draft).MaxBy(c => c.SentAtUtc ?? c.CreatedAtUtc);
+        var stand = newest == null ? null : new ContractStand(newest.Status, newest.Since, newest.FirstViewedAtUtc);
+        if (stand is { HasEnded: false } || LeadTracker.Contract(tracker) is not { } said) return stand;
+        var day = said.Signed ? said.SignedOn : said.Sent;
+        if (stand != null && !(day > RegionalSettings.TodayIn(zone, stand.Since!.Value))) return stand;
+        return new(said.Signed ? ContractStatuses.Countersigned : ContractStatuses.Sent, day is DateOnly on ? RegionalSettings.StartOfDayUtc(on, zone) : null, ByTracker: true);
     }
 
     /// <summary>The step of a tracker that nobody has begun.</summary>

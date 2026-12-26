@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using ACI.Application.Common;
+using ACI.Domain.Entities;
 
 namespace ACI.Application.Services;
 
@@ -79,8 +80,9 @@ public sealed record ClubEventLook(
 /// <param name="Expected">How many are likely to come, from each member's own past: an estimate, only until the event is over.</param>
 /// <param name="WithoutName">Of the seats taken, those held for nobody by name: they are not among <paramref name="Items"/>.</param>
 /// <param name="Invited">How many members were invited.</param>
+/// <param name="TellsThem">Whether the app can write to whoever gets a seat. If not, nobody hears of it unless somebody of the club tells them.</param>
 public sealed record ClubEventPeople(
-    int Total, int Page, IReadOnlyList<ClubGuestLook> Items, ClubEventLook Event, string? About, decimal? Expected, int WithoutName, int Invited)
+    int Total, int Page, IReadOnlyList<ClubGuestLook> Items, ClubEventLook Event, string? About, decimal? Expected, int WithoutName, int Invited, bool TellsThem)
     : LookPage<ClubGuestLook>(Total, Page, Items);
 
 /// <param name="Id">Their place on the guest list; none for somebody who was only invited.</param>
@@ -90,8 +92,16 @@ public sealed record ClubEventPeople(
 /// <param name="Reachable">For a guest: whether the event's page says how to write to them. The app tells nobody of a seat without that.</param>
 public sealed record ClubGuestLook(Guid? Id, string Name, Guid? MemberId, string State, string? BroughtBy, Guid? BroughtById, DateTime? Since, int? WaitingPlace, bool? Reachable = null)
 {
-    public static ClubGuestLook Of(EventRegistrationDto r) => new(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.HostMemberId, r.RsvpAtUtc, r.WaitlistPosition,
-        r.MemberId == null ? !string.IsNullOrWhiteSpace(r.Email) : null);
+    /// <summary>When a place was given back, and who entered it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTime? CancelledAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CancelledBy { get; init; }
+
+    public static ClubGuestLook Of(EventRegistrationDto r) => new ClubGuestLook(r.Id, r.MemberName, r.MemberId, LookInput.Plain(r.Status), r.HostName, r.HostMemberId, r.RsvpAtUtc, r.WaitlistPosition,
+        r.MemberId == null ? !string.IsNullOrWhiteSpace(r.Email) : null).GivenBack(r);
+
+    /// <summary>A place that is taken again keeps when it was once given back, which says nothing about now.</summary>
+    public ClubGuestLook GivenBack(EventRegistrationDto? place) =>
+        place?.Status == RegistrationStatuses.Cancelled ? this with { CancelledAt = place.CancelledAtUtc, CancelledBy = place.CancelledByName } : this;
 }
 
 /// <param name="Shared">Several bookings at a time, until it is full; otherwise one at a time.</param>

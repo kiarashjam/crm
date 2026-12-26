@@ -1,10 +1,12 @@
 using ACI.Application.Common;
+using ACI.Application.Configuration;
 using ACI.Application.Services;
 using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 using Assistant.Search;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ACI.Infrastructure.Services.Assistant;
 
@@ -51,10 +53,11 @@ public sealed partial class AssistantClub : IAssistantClub
     private readonly IClubCircles _circles;
     private readonly IClubReports _reports;
     private readonly IPermissionService _permissions;
+    private readonly EmailSettings _email;
 
     public AssistantClub(AppDbContext db, IClubAssistantReads club, IClubEvents events, IEventInvitations invitations,
         IClubReservations reservations, IClubRenewals renewals, IClubRetention retention, IClubApplications applications,
-        IClubCircles circles, IClubReports reports, IPermissionService permissions)
+        IClubCircles circles, IClubReports reports, IPermissionService permissions, IOptions<EmailSettings> email)
     {
         _db = db;
         _club = club;
@@ -67,6 +70,7 @@ public sealed partial class AssistantClub : IAssistantClub
         _circles = circles;
         _reports = reports;
         _permissions = permissions;
+        _email = email.Value;
     }
 
     public async Task<Result<object>> LookAsync(Guid organizationId, Guid userId, ClubQuestion question, CancellationToken ct = default)
@@ -138,21 +142,23 @@ public sealed partial class AssistantClub : IAssistantClub
         var ev = found.Value;
         var invited = (await _invitations.ListAsync(organizationId, id, ct)).Value.Invitations.ToDictionary(i => i.MemberId);
         var list = (await _events.RegistrationsAsync(organizationId, id, ct)).Value;
-        // A place a member gave back is told by the invitation, or by the place they took since.
+        // A place a member gave back is told by the invitation, or by the place they took since. The invitation does not say when.
         var elsewhere = list.Where(r => r.Status != RegistrationStatuses.Cancelled).Select(r => r.MemberId).OfType<Guid>().Concat(invited.Keys).ToHashSet();
+        var givenBack = list.Where(r => r.Status == RegistrationStatuses.Cancelled).ToLookup(r => r.MemberId);
         var people = list
             .Where(r => r.Status != RegistrationStatuses.Cancelled || r.MemberId is not Guid member || !elsewhere.Contains(member))
             .Select(ClubGuestLook.Of)
             .Concat(invited.Values
                 .Where(i => i.State is InvitationStates.Declined or InvitationStates.NoAnswer or InvitationStates.Cancelled)
-                .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, null, i.InvitedAtUtc, null)))
+                .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, null, i.InvitedAtUtc, null)
+                    .GivenBack(i.State == InvitationStates.Cancelled ? givenBack[i.MemberId].MaxBy(r => r.CancelledAtUtc) : null)))
             .Where(p => state == null || p.State == state)
             .OrderBy(p => Array.IndexOf(GuestStates, p.State)).ThenBy(p => p.WaitingPlace)
             .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id ?? p.MemberId).ToList();
         var over = ev.EndAtUtc <= DateTime.UtcNow || ev.Status is ClubEventStatuses.Cancelled or ClubEventStatuses.Completed;
         var expected = over ? null : (await _invitations.ExpectedAttendanceAsync(organizationId, id, ct)).GetValueOrDefault();
         var page = Page(question, people, p => p.State);
-        return new ClubEventPeople(page.Total, page.Page, page.Items, ToLook(ev) with { LocationHolds = await PlaceHoldsAsync(_db, organizationId, ev.Location, ct) }, Start(ev.Description, 600), expected?.Expected, ev.UnnamedSeats, invited.Count) { Groups = page.Groups };
+        return new ClubEventPeople(page.Total, page.Page, page.Items, ToLook(ev) with { LocationHolds = await PlaceHoldsAsync(_db, organizationId, ev.Location, ct) }, Start(ev.Description, 600), expected?.Expected, ev.UnnamedSeats, invited.Count, _email.CanSend) { Groups = page.Groups };
     }
 
     /// <summary>How many people the space holds that an event is in; null when that is none of the club's, or not clear.</summary>

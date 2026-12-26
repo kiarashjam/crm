@@ -601,6 +601,72 @@ public class AssistantToDoTests
     [SqlServerFact]
     public Task AContractThatIsOverIsNamedWhenSomebodyAsksForIt_OnSqlServer() => OnSqlServerAsync(ContractsAsync);
 
+    /// <summary>On both hosts: a contract that ended here, and a tracker that knows of another one since.</summary>
+    private static async Task WithdrawnAsync(ClubTeam team)
+    {
+        var ids = new Dictionary<string, Guid>();
+        await team.App.ChangeAsync(db =>
+        {
+            With("Paul Paper", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-4), contractSigned = "pending" });
+            With("Dora Declined", ContractStatuses.Declined, new { contractStatus = "yes", contractSentDate = Day(-3), contractSigned = "pending" });
+            With("Sina Signed", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-20), contractSigned = "yes", signatureDate = Day(-2) });
+            // The tracker still tells of the one that was withdrawn, or of a day that nobody put down.
+            With("Olaf Old", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-20), contractSigned = "pending" });
+            With("Tom Sameday", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-10), contractSigned = "pending" });
+            With("Nina Noday", ContractStatuses.Voided, new { contractStatus = "yes" });
+            With("Vera No", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-20), contractSigned = "no" });
+            // One that is out says more than any tracker.
+            With("Otto Out", ContractStatuses.Sent, new { contractStatus = "yes", contractSentDate = Day(-1), contractSigned = "no" });
+
+            void With(string name, string status, object tracker)
+            {
+                var lead = new Lead { Id = ids[name] = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, Name = name, Email = $"{Guid.NewGuid():N}@example.com", Status = "Awaiting Signature", PipelineState = JsonSerializer.Serialize(tracker, Json), CreatedAtUtc = Now };
+                db.Leads.Add(lead);
+                db.Contracts.Add(new Contract
+                {
+                    Id = Guid.NewGuid(), OrganizationId = team.Org, LeadId = lead.Id, Title = "Membership", CounterpartyName = name, CounterpartyEmail = "signer@example.com", Body = "The whole text", Status = status,
+                    SentAtUtc = Start(-20), CreatedByUserId = team.OwnerId, CreatedAtUtc = Now, UpdatedAtUtc = Start(-10), SigningTokenHash = $"{Guid.NewGuid():N}",
+                });
+            }
+        });
+
+        ByTracker(await LeavesAsync(team.Rep, "contracts_out", new { }, "person", "Otto Out")).Should().Equal(HasIt("Paul Paper", 4), HasIt("Dora Declined", 3));
+        ByTracker(await LeavesAsync(team.Rep, "contracts_out", new { status = "declined" }, "person", "Dora Declined")).Should().Equal(DidNotSign("Vera No", 20));
+
+        // Their page and the next step say the same as the list.
+        async Task<(string? Contract, string? Next)> PageAsync(string name)
+        {
+            var facts = (await AnswerOf(await team.Rep.GetAsync($"/api/assistant/look/record/lead/{ids[name]}"))).GetProperty("facts");
+            return (facts.GetProperty("contract").GetString(), facts.GetProperty("nextStep").GetString());
+        }
+        var (contract, next) = await PageAsync("Paul Paper");
+        contract.Should().Be($"has had our contract since {Day(-4)} (4 days), by the tracker, and has not signed");
+        next.Should().NotStartWith("Record the contract decision");
+        (await PageAsync("Sina Signed")).Contract.Should().Be($"signed on {Day(-2)}, by the tracker");
+        foreach (var name in new[] { "Olaf Old", "Tom Sameday", "Nina Noday", "Vera No" })
+        {
+            (contract, next) = await PageAsync(name);
+            contract.Should().Be($"voided on {Day(-10)}", name);
+            next.Should().StartWith(name == "Vera No" ? "Record why they dropped out" : "Record the contract decision", name);
+        }
+
+        static async Task<JsonElement> AnswerOf(HttpResponseMessage res)
+        {
+            res.StatusCode.Should().Be(HttpStatusCode.OK);
+            return JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.Clone();
+        }
+    }
+
+    [Fact]
+    public async Task AfterAContractThatEndedHere_TheTrackerCountsAgain_WhenItNamesALaterDay()
+    {
+        await using var team = await OpenAsync();
+        await WithdrawnAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task AfterAContractThatEndedHere_TheTrackerCountsAgain_WhenItNamesALaterDay_OnSqlServer() => OnSqlServerAsync(WithdrawnAsync);
+
     [Fact]
     public async Task ARequestThatCannotBeAnsweredHereSaysSo_AndHowToReachThem()
     {

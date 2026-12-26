@@ -188,6 +188,24 @@ public class AssistantSearchTests
         (await BothAsync("Bruna Aebi")).Should().HaveCount(2).And.HaveElementAt(0, "Bruna Aebi: Gold, Active, never checked in, neither a phone number nor an e-mail is entered").And.OnlyContain(h => h.StartsWith("Bruna") || !h.Contains("page"));
     }
 
+    [Theory]
+    [InlineData(MeetingBookingStatuses.Booked)]
+    [InlineData(MeetingBookingStatuses.Declined)]
+    [InlineData(MeetingBookingStatuses.Cancelled)]
+    public async Task ARequestThatWasAnswered_IsNotFoundAsOneThatWaits(string status)
+    {
+        await using var world = await OpenAsync();
+        Task<JsonElement> WaitsAsync() => SearchAsync(world.Anna.Client, "waits for an answer", "meeting");
+        // As the website's report was written until the text was put right with the answer.
+        await world.App.ChangeAsync(db => db.Activities.Single(a => a.Id == world.Ids["meeting"]).Body = "Requested on the website. It waits for an answer: approve or decline it on the lead.\nA walk through the harbour.");
+        Found(await WaitsAsync()).Should().Equal(("meeting", world.Ids["meeting"]));
+
+        await world.App.ChangeAsync(db => db.MeetingBookings.Single(m => m.Id == world.Ids["meeting"]).Status = status);
+
+        Found(await WaitsAsync()).Should().BeEmpty();
+        Found(await SearchAsync(world.Anna.Client, "a walk through the harbour", "meeting")).Should().Equal(("meeting", world.Ids["meeting"]));
+    }
+
     [Fact]
     public async Task WhatWasJustSavedIsFoundByItsNewName()
     {

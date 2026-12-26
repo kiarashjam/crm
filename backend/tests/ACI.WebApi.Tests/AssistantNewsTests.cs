@@ -334,12 +334,35 @@ public class AssistantNewsTests
         await team.App.ChangeAsync(db => db.Users.Where(u => u.Id == team.OwnerId || u.Id == team.RepId).ToList().ForEach(u => u.Name = "owner@example.com"));
         await AnswerAsync(await team.Owner.PutAsync($"/api/reservations/{await IdAsync(BookAsync(team.Owner, room, Day(1, 10), Day(1, 11), 2, anna))}", Body(new { status = "Cancelled" })));
 
-        foreach (var person in new[] { team.Owner, team.Rep })
+        async Task<string?> ByAsync(HttpClient person)
         {
             var news = await NewsAsync(person);
             Own(news).Should().BeEmpty();
-            Told(news).Should().ContainSingle(n => n.StartsWith("booking_cancelled Anna Keller")).Which.Should().EndWith("(owner)");
+            return Items(news).Single(n => n.GetProperty("what").GetString() == "booking_cancelled").GetProperty("who").GetString();
         }
+        foreach (var person in new[] { team.Owner, team.Rep }) (await ByAsync(person)).Should().Be("owner@example.com (you or a colleague of the same name)");
+        (await ByAsync(team.Reader)).Should().Be("owner@example.com", "it is not their name");
+    }
+
+    [Fact]
+    public async Task ABookingCancelledUnderTheNameOfOneWhoLeftIsNotSaidToBeMine()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var room = await SpaceAsync(team.Owner, "Boardroom", 10);
+        var desk = await ColleagueAsync((CustomWebApplicationFactory)team.App, team.Owner, team.Org, "front_desk");
+        var left = (await AnswerAsync(await desk.GetAsync("/api/auth/me"))).GetProperty("id").GetGuid();
+        await team.App.ChangeAsync(db => db.Users.Where(u => u.Id == team.OwnerId || u.Id == left).ToList().ForEach(u => u.Name = "Nina Same"));
+        // The name stands in the session they are signed in with.
+        desk = await team.App.SessionOfAsync(left, "password");
+        desk.In(team.Org);
+        var booking = await IdAsync(BookAsync(desk, room, Day(1, 10), Day(1, 11), 2, await MemberAsync(team.Owner, "Anna")));
+        await AnswerAsync(await desk.PutAsync($"/api/reservations/{booking}", Body(new { status = "Cancelled" })));
+        await team.App.ChangeAsync(db => db.OrganizationMembers.Remove(db.OrganizationMembers.Single(m => m.UserId == left)));
+
+        var news = await NewsAsync(team.Owner);
+
+        Own(news).Should().BeEmpty();
+        Items(news).Single(n => n.GetProperty("what").GetString() == "booking_cancelled").GetProperty("who").GetString().Should().Be("Nina Same (you or a colleague of the same name)");
     }
 
     [Fact]

@@ -85,7 +85,7 @@ public sealed class SearchFreshness : SaveChangesInterceptor, IDbTransactionInte
     /// <summary>What <see cref="AssistantSearch"/> reads.</summary>
     private static readonly HashSet<Type> Searched =
     [
-        typeof(Company), typeof(Contact), typeof(Lead), typeof(Deal), typeof(Activity), typeof(TaskItem), typeof(Contract), typeof(Tag), typeof(RecordTag), typeof(CustomFieldDefinition), typeof(CustomFieldEntry),
+        typeof(Company), typeof(Contact), typeof(Lead), typeof(Deal), typeof(Activity), typeof(MeetingBooking), typeof(TaskItem), typeof(Contract), typeof(Tag), typeof(RecordTag), typeof(CustomFieldDefinition), typeof(CustomFieldEntry),
         typeof(ClubMember), typeof(ClubApplication), typeof(ClubEvent), typeof(ClubEventRegistration), typeof(ClubPrivateEvent), typeof(ClubPrivateEventGuest), typeof(ClubReservation), typeof(ClubResource),
         typeof(OrganizationMember), typeof(SalesTeam),
     ];

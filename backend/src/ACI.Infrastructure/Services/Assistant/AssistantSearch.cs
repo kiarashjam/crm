@@ -181,14 +181,16 @@ public sealed class AssistantSearch : IAssistantSearch
         }
 
         // The app's own updates would only repeat names, and an entry on no record is what a deleted one left behind, perhaps a private deal.
-        var booked = (await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == org).Select(m => m.Id).ToListAsync(ct)).ToHashSet();
+        var booked = await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == org).ToDictionaryAsync(m => m.Id, m => m.Status, ct);
         foreach (var a in await _db.Activities.AsNoTracking().Where(a => a.OrganizationId == org && a.Type != "system" && (a.LeadId != null || a.ContactId != null || a.DealId != null))
             .Select(a => new { a.Id, a.Type, a.Subject, Body = a.Body!.Length > Long ? a.Body.Substring(0, Long) : a.Body, a.LeadId, a.ContactId, a.DealId, a.Participants, a.Outcome, a.Direction, a.OccurredAtUtc, Who = a.User.Name }).ToListAsync(ct))
         {
             var (lead, contact, deal) = (NameOf(leadNames, a.LeadId), NameOf(contactNames, a.ContactId ?? (a.DealId is Guid of ? dealContacts.GetValueOrDefault(of) : null)), NameOf(dealNames, a.DealId));
-            var by = AssistantTimeline.IsReply(a.Type, a.Direction) || booked.Contains(a.Id) ? "from them" : ActivityFacts.HasDirection(a.Type) && a.Direction == null ? $"entered by {a.Who}, direction not known" : $"by {a.Who}";
+            var by = AssistantTimeline.IsReply(a.Type, a.Direction) || booked.ContainsKey(a.Id) ? "from them" : ActivityFacts.HasDirection(a.Type) && a.Direction == null ? $"entered by {a.Who}, direction not known" : $"by {a.Who}";
+            // A request answered before its text was put right still says that it waits.
+            var text = booked.GetValueOrDefault(a.Id) is not (null or MeetingBookingStatuses.Requested) ? MeetingBookingService.Answered(a.Body) : a.Body;
             Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal, a.Type == "meeting" ? $"at {LookText.Time(a.OccurredAtUtc, zone)}" : null, by, a.Type == "email" ? LookText.Clip(a.Body, FirstWords) : null), a.OccurredAtUtc,
-                [new("subject", a.Subject, 0.75), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9), new("text", a.Body, 0.6), new("with", a.Participants, 0.75), new("outcome", LookText.Words(a.Outcome), 0.6)], deal: a.DealId);
+                [new("subject", a.Subject, 0.75), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9), new("text", text, 0.6), new("with", a.Participants, 0.75), new("outcome", LookText.Words(a.Outcome), 0.6)], deal: a.DealId);
         }
         foreach (var t in await _db.TaskItems.AsNoTracking().Where(t => t.OrganizationId == org)
             .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.Status, t.DueDateUtc, To = t.Assignee!.Name }).ToListAsync(ct))

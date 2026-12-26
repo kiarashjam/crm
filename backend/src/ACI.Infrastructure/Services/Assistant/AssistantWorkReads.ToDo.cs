@@ -354,8 +354,8 @@ public sealed partial class AssistantWorkReads
 
         var either = asked.Words.Any || scope.Record != null;
         var tracked = (await JudgedAsync(leads, here, scope.UserId, scope.OrganizationId, ct))
-            // One that did go out from here is in the list itself, and says more than the tracker.
-            .Where(l => l.Contract is null or { ByTracker: true })
+            // One that did go out from here is in the list itself, and says more than the tracker. One that was withdrawn here is in neither.
+            .Where(l => l.Contract is null or { ByTracker: true } or { Status: ContractStatuses.Voided })
             .Select(l => (Lead: l, NotSigned: LeadTracker.NotSigned(l.PipelineState, out var sent), Sent: sent))
             .Where(t => (t.NotSigned || (t.Lead.State != "lost" && t.Lead.Contract is { WaitsForThem: true })) && (either || t.NotSigned == declined)
                 // Without a day nobody knows whether it was in these days, which is said.
