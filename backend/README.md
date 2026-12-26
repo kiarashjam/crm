@@ -1146,7 +1146,8 @@ drafts are held to `Assistant:PersonalMonthlyLimit`.
 The **morning brief** (`MorningBriefService`, run every 15 minutes by
 `MorningBriefBackgroundService`) goes from 07:00 to noon on each workspace's calendar to each
 member whose workspace has briefs on and who has not turned theirs off: their tasks due and
-overdue, their open deals gone quiet (the board's stale days), and with the Club module on,
+overdue (as the task list shows them, so none on a private deal they may not open), their open
+deals gone quiet (the board's stale days), and with the Club module on,
 as their role allows, members past due (money or members), today's bookings and events (front
 desk or members) and renewals in the next 14 days (members or money), leaving out a membership
 marked "not renewing" on the renewals board. Erased members are left out. One per person,

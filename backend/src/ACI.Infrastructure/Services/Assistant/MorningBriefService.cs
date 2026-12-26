@@ -129,8 +129,8 @@ public sealed class MorningBriefService : IMorningBrief
     private async Task<MorningBriefSection?> TasksAsync(Guid org, Guid userId, DateTime dayStart, DateTime dayEnd, TimeZoneInfo zone, CancellationToken ct)
     {
         // Open as the task lists say it, and the person's own as My Work says it.
-        var due = _db.TaskItems.AsNoTracking()
-            .Where(t => t.OrganizationId == org && !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled
+        var due = _db.TaskItems.AsNoTracking().VisibleTo(_db, userId, org)
+            .Where(t => !t.Completed && t.Status != TaskStatus.Completed && t.Status != TaskStatus.Cancelled
                 && t.DueDateUtc != null && t.DueDateUtc < dayEnd)
             .Where(WorkScope.TaskOf(userId));
         var count = await due.CountAsync(ct);

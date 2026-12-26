@@ -200,6 +200,23 @@ public class MorningBriefTests
     }
 
     [Fact]
+    public async Task ATaskOnAPrivateDealIsInTheBriefOfWhoeverMaySeeTheDeal()
+    {
+        using var factory = new AssistantFactory();
+        var club = await WorkspaceAsync(factory, "pavillon");
+        var (rep, colleague) = (await MemberAsync(factory, club.Org, "rep", "sales_rep"), await MemberAsync(factory, club.Org, "colleague", "sales_rep"));
+        var deal = NewDeal(club.Org, club.OwnerId, "Lakeside lounge", Morning.AddDays(-2), assignee: colleague);
+        deal.IsPrivate = true;
+        // The rep was given theirs while the deal was an open one.
+        var (theirs, reps, own) = (NewTask(club.Org, club.OwnerId, "Send the offer", At(17)), NewTask(club.Org, club.OwnerId, "Check the figures", At(17)), NewTask(club.Org, rep, "Rep's own call", At(10)));
+        (theirs.DealId, theirs.AssigneeId, reps.DealId, reps.AssigneeId) = (deal.Id, colleague, deal.Id, rep);
+        await SaveAsync(factory, deal, theirs, reps, own);
+
+        Lines(await BuildAsync(factory, club.Org, colleague), "tasks").Should().ContainSingle().Which.Should().Contain("Send the offer");
+        Lines(await BuildAsync(factory, club.Org, rep), "tasks").Should().ContainSingle().Which.Should().Contain("Rep's own call");
+    }
+
+    [Fact]
     public async Task AMembershipThatEndsTodayIsStillInTheBrief_AndNotTheDayAfter()
     {
         using var factory = new AssistantFactory();
