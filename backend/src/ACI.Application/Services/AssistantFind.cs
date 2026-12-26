@@ -99,7 +99,7 @@ public interface IAssistantRecords
 /// <summary>Who works in the workspace, and the words it uses.</summary>
 public interface IAssistantWorkspace
 {
-    /// <summary>The colleagues, by name: nothing about them but their role and what it takes to hand them work.</summary>
+    /// <summary>The colleagues, by name: nothing about them but their role, what it takes to hand them work, and what tells two of one name apart.</summary>
     Task<IReadOnlyList<LookPersonDto>> PeopleAsync(Guid organizationId, CancellationToken ct = default);
 
     /// <summary>The words this workspace uses for its statuses, stages, tiers and so on.</summary>
@@ -117,8 +117,9 @@ public interface IAssistantWorkspace
 /// <param name="MayManageMembers">Whether they may work on memberships, applications and private events.</param>
 /// <param name="MayDelete">Whether they may delete records, of those that they may work on at all.</param>
 /// <param name="SeesAllDeals">Whether they see every deal, private ones too, as <c>DealVisibility.SeesAllDeals</c> decides it.</param>
+/// <param name="Email">Only where somebody else here has the same name; null for everybody else. The whole team sees it on the Team page.</param>
 public sealed record LookPersonDto(
-    Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo, bool MayRunFrontDesk, bool MayManageMembers, bool MayDelete, bool SeesAllDeals);
+    Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo, bool MayRunFrontDesk, bool MayManageMembers, bool MayDelete, bool SeesAllDeals, string? Email);
 
 /// <summary>What this workspace's records may hold, in its own words. The parts of a module that is off are null.</summary>
 public sealed record LookChoicesDto(

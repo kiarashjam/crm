@@ -33,20 +33,21 @@ public sealed class AssistantWorkspace : IAssistantWorkspace
             orderby t.Name
             select new { m.UserId, t.Name }).ToListAsync(ct)).ToLookup(t => t.UserId, t => t.Name);
         var members = await _db.OrganizationMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId)
-            .Select(m => new { Membership = m, m.User.Name }).ToListAsync(ct);
+            .Select(m => new { Membership = m, m.User.Name, m.User.Email }).ToListAsync(ct);
+        var named = members.ToLookup(m => MatchKeys.Fold(m.Name));
         return members.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ThenBy(m => m.Membership.UserId)
-            .Select(m => Person(m.Membership, m.Name, LookText.Join(", ", teams[m.Membership.UserId].ToArray())))
+            .Select(m => Person(m.Membership, m.Name, LookText.Join(", ", teams[m.Membership.UserId].ToArray()), named[MatchKeys.Fold(m.Name)].Count() > 1 ? m.Email : null))
             .ToList();
     }
 
-    private static LookPersonDto Person(OrganizationMember member, string name, string? team)
+    private static LookPersonDto Person(OrganizationMember member, string name, string? team, string? email)
     {
         var (preset, may) = (MemberPermissions.PresetOf(member.Role, member.PermissionPreset), MemberAccess.PermissionsOf(member));
         // What a role is for says nothing of somebody whose permissions the owner changed.
         var (role, does) = !MemberPermissions.IsCustomised(member.Role, member.PermissionPreset, member.Permissions) ? (preset.Label, preset.Description)
             : ($"{preset.Label}, changed", may.Count == 0 ? "Reads, and changes nothing." : $"May {string.Join(", ", MemberPermissions.All.Where(p => may.Contains(p.Key)).Select(p => MemberPermissions.Phrase(p.Key)))}.");
         return new(member.UserId, name, team, may.Contains(MemberPermissions.EditRecords), role, does, may.Contains(MemberPermissions.FrontDesk), may.Contains(MemberPermissions.ClubMembers),
-            may.Contains(MemberPermissions.DeleteRecords), may.Contains(MemberPermissions.SeeAllDeals));
+            may.Contains(MemberPermissions.DeleteRecords), may.Contains(MemberPermissions.SeeAllDeals), email);
     }
 
     public async Task<LookChoicesDto> ChoicesAsync(Guid userId, Guid organizationId, CancellationToken ct = default)

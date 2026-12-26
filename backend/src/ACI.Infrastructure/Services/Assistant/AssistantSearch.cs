@@ -23,8 +23,9 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <para>
 /// Never read here, so it cannot come out: what members owe, notes about members and applicants,
 /// a member's tags, the text of a contract, and a task's description and notes (a rule writes there
-/// what a member owes). A member's e-mail and phone find them and are not shown. A guest of an event has no page
-/// of their own: their name finds the event, and a member's name finds the member.
+/// what a member owes). A member's e-mail and phone find them and are not shown. So does a colleague's e-mail, which is
+/// shown only where two of them have one name. A guest of an event has no page of their own: their name finds the event,
+/// and a member's name finds the member.
 /// </para>
 /// </remarks>
 public sealed class AssistantSearch : IAssistantSearch
@@ -56,7 +57,7 @@ public sealed class AssistantSearch : IAssistantSearch
         if (query.Kinds?.FirstOrDefault(k => !SearchIndex.Kinds.Contains(k)) is { } unknown)
             return DomainErrors.AssistantFind.UnknownChoice("kind", unknown, LookKinds.All);
 
-        var (index, visible, looked) = await OpenAsync(query.Kinds, userId, organizationId, ct);
+        var (index, visible, looked) = await OpenAsync(words, query.Kinds, userId, organizationId, ct);
         var answer = index.Find(words, Math.Clamp(query.Take ?? 10, 1, 100), visible);
 
         // Whether they were contacted, and which task of theirs is late, is asked for now and for this person: the copy is the whole team's, and a talk can be on a private deal.
@@ -94,7 +95,7 @@ public sealed class AssistantSearch : IAssistantSearch
 
     public async Task<IReadOnlyList<LookWordDto>> EachWordAsync(string words, IReadOnlyList<string> kinds, Guid userId, Guid organizationId, bool inNames = false, CancellationToken ct = default)
     {
-        var (index, visible, _) = await OpenAsync(kinds, userId, organizationId, ct);
+        var (index, visible, _) = await OpenAsync([words], kinds, userId, organizationId, ct);
         return LookText.Telling(words).Select(w =>
         {
             var word = new LookWords(w);
@@ -109,13 +110,18 @@ public sealed class AssistantSearch : IAssistantSearch
     }
 
     /// <summary>What of the workspace's copy is of these kinds, and may be seen by this person now.</summary>
+    /// <param name="words">
+    /// What is asked. A colleague is looked at with their address only when all of it stands there: it ends with the name of
+    /// the company, which would find the whole team.
+    /// </param>
     private async Task<(SearchIndex Index, Func<SearchRecord, bool> Visible, IReadOnlyList<string> Looked)> OpenAsync(
-        IReadOnlyList<string>? kinds, Guid userId, Guid organizationId, CancellationToken ct)
+        IReadOnlyList<string> words, IReadOnlyList<string>? kinds, Guid userId, Guid organizationId, CancellationToken ct)
     {
         var (copy, maySee, sales) = await CopyAsync(userId, organizationId, ct);
         var there = LookKinds.In(sales, await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct));
         var looked = kinds is { Count: > 0 } ? there.Where(kinds.Contains).ToList() : there;
-        return (copy.Index, r => looked.Contains(r.Kind) && maySee(r), looked);
+        var addressed = copy.Addresses.Where(a => words.Any(w => w.Contains(a.Value, StringComparison.OrdinalIgnoreCase))).Select(a => a.Key).ToHashSet();
+        return (copy.Index, r => looked.Contains(r.Kind) && maySee(r) && (r.Kind != LookKinds.Colleague || addressed.Contains(r.Id) == r.Fields.Any(f => f.Name.Length == 0)), looked);
     }
 
     /// <summary>The workspace's copy, without what is on a private deal that this person may not see now.</summary>
@@ -260,11 +266,14 @@ public sealed class AssistantSearch : IAssistantSearch
         foreach (var s in await _db.ClubResources.AsNoTracking().Where(s => s.OrganizationId == org).Select(s => new { s.Id, s.Name, s.Kind, s.Description, s.Active }).ToListAsync(ct))
             Add(LookKinds.Space, s.Id, s.Name, Say(s.Kind, s.Active ? null : "not in use"), null, [new("name", s.Name, 1), new("type", s.Kind, 0.75), new("about", s.Description, 0.6)]);
 
+        var addresses = await _db.OrganizationMembers.AsNoTracking().Where(m => m.OrganizationId == org && m.User.Email != "").Select(m => new { m.UserId, m.User.Email })
+            .ToDictionaryAsync(m => m.UserId.ToString(), m => m.Email, ct);
         foreach (var p in await _workspace.PeopleAsync(org, ct))
-            Add(LookKinds.Colleague, p.Id, p.Name, p.Team, null, [new("name", p.Name, 1), new("team", p.Team, 0.75)]);
+            foreach (var address in new[] { null, addresses.GetValueOrDefault(p.Id.ToString()) }.Distinct())
+                Add(LookKinds.Colleague, p.Id, p.Name, Say(p.Email, p.Team), null, [new("name", p.Name, 1), new("team", p.Team, 0.75), new("", address, 0.9)]);
         // Without a kind and a day, because a word that names one of them fits all that have it.
         var texts = new Lazy<SearchIndex>(() => new SearchIndex(written
             .Select(w => new SearchRecord("", w.Id.ToString(), "", null, Array.FindAll([new SearchField("subject", w.Subject, 0.75), new SearchField("text", w.Text, 0.6)], f => !string.IsNullOrWhiteSpace(f.Text)), Under: w.Deal?.ToString())).ToList()));
-        return new SearchCopy(new SearchIndex(records), texts, deals.Where(d => !d.IsPrivate).Select(d => d.Id.ToString()).ToHashSet());
+        return new SearchCopy(new SearchIndex(records), texts, deals.Where(d => !d.IsPrivate).Select(d => d.Id.ToString()).ToHashSet(), addresses);
     }
 }

@@ -342,6 +342,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("role", person.Role);
         page.Fact("mayDo", person.MayDo);
         page.Fact("mayGetWork", person.MayGetWork);
+        page.Fact("email", person.Email);
         return page;
     }
 

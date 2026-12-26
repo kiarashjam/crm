@@ -129,6 +129,22 @@ public class AssistantSearchTests
     }
 
     [Fact]
+    public async Task AColleagueIsFoundByTheirWholeAddress_WhichIsNotShown_AndNotByTheEndThatEverybodysHas()
+    {
+        await using var world = await OpenAsync((w, db) => db.Users.Single(u => u.Id == w.Ben.Id).Email = "bf@example.com");
+
+        var answer = await SearchAsync(world.Vera.Client, "BF@Example.com");
+        Found(answer).Should().Equal([("colleague", world.Ben.Id)]);
+        answer.GetProperty("found")[0].GetProperty("fit").GetString().Should().Be("exact");
+        answer.GetRawText().ToLowerInvariant().Should().NotContain("bf@").And.NotContain("example");
+
+        // Every address of the team ends alike, often with the name of the company: whoever says that does not mean the team.
+        foreach (var words in new[] { "example", "bf", "Example com", "hello@example.com", "quentin@example.com" })
+            Found(await SearchAsync(world.Vera.Client, words, "colleague")).Should().BeEmpty(words);
+        Found(await AskAsync(world.Vera.Client, "search", new { words = new[] { "Example", "bf@example.com" }, kinds = new[] { "colleague" } })).Should().Equal([("colleague", world.Ben.Id)]);
+    }
+
+    [Fact]
     public async Task AMemberWhoWasErasedIsNotFound()
     {
         await using var world = await OpenAsync((w, db) => db.ClubMembers.Single(m => m.Id == w.Ids["member"]).ErasedAtUtc = Now);
@@ -256,7 +272,7 @@ public class AssistantSearchTests
         {
             read++;
             if (saved) memory.Forget(club);
-            return Task.FromResult(new SearchCopy(new SearchIndex([]), new(() => new SearchIndex([])), new HashSet<string>()));
+            return Task.FromResult(new SearchCopy(new SearchIndex([]), new(() => new SearchIndex([])), new HashSet<string>(), new Dictionary<string, string>()));
         }, default);
 
         await AskAsync(saved: true);

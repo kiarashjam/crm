@@ -730,9 +730,9 @@ public class AssistantFindTests
 
         var people = await ReadAsync(await world.Vera.Client.GetAsync("/api/assistant/look/people"));
 
-        people.GetRawText().Should().NotContain("@", "how to reach a colleague is not Claude's to say");
+        people.GetRawText().Should().NotContain("@", "how to reach a colleague is not Claude's to say, where the name says who it is");
         people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(
-            new[] { "id", "name", "team", "mayGetWork", "role", "mayDo", "mayRunFrontDesk", "mayManageMembers", "mayDelete", "seesAllDeals" }));
+            new[] { "id", "name", "team", "mayGetWork", "role", "mayDo", "mayRunFrontDesk", "mayManageMembers", "mayDelete", "seesAllDeals", "email" }));
         people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean(), p.GetProperty("role").GetString()))
             .Should().Equal(("Anna Meier", "Riviera", true, "Sales rep, changed"), ("Ben Favre", null, false, "Front desk"), ("Olivia Roth", null, true, "Owner"), ("Vera Lang", null, false, "Read-only accountant"));
         people.GetProperty("items").EnumerateArray().Take(2).Select(p => p.GetProperty("mayDo").GetString()).Should().Equal(
@@ -805,6 +805,34 @@ public class AssistantFindTests
 
     [SqlServerFact]
     public Task WhoSeesAllDealsAndWhoMayDeleteIsSaidAsTheAppDecidesIt_OnSqlServer() => OnSqlServerAsync(RightsAsync);
+
+    [Fact]
+    public async Task ColleaguesOfOneNameAreToldApartByTheirAddress_AndOfNobodyElseOneIsTold()
+    {
+        await using var world = await OpenAsync((w, db) =>
+        {
+            db.Users.Single(u => u.Id == w.Vera.Id).Name = "ANNA  Méier";
+            // Neither a contact nor somebody of another workspace shares a name with a colleague.
+            db.Contacts.Single(c => c.Id == w.Ids["contact"]).Name = "Ben Favre";
+            var (elsewhere, stranger) = (Guid.NewGuid(), Guid.NewGuid());
+            db.Users.Add(new User { Id = stranger, Name = "Olivia Roth", Email = "roth@hill.example", CreatedAtUtc = Now });
+            db.Organizations.Add(new Organization { Id = elsewhere, Name = "Hill Club", OwnerUserId = stranger, CreatedAtUtc = Now });
+            db.OrganizationMembers.Add(new OrganizationMember { OrganizationId = elsewhere, UserId = stranger, Role = OrgMemberRole.Owner, JoinedAtUtc = Now });
+        });
+
+        var people = await ReadAsync(await world.Ben.Client.GetAsync("/api/assistant/look/people"));
+        people.GetProperty("items").EnumerateArray().ToDictionary(p => p.GetProperty("id").GetGuid(), p => p.GetProperty("email").GetString()).Should().BeEquivalentTo(new Dictionary<Guid, string?>
+        {
+            [world.Anna.Id] = "anna@example.com", [world.Vera.Id] = "vera@example.com", [world.Ben.Id] = null, [world.Olivia.Id] = null,
+        });
+        foreach (var ((_, id), address) in new[] { (world.Anna, "anna@example.com"), (world.Vera, "vera@example.com"), (world.Ben, null), (world.Olivia, null) })
+            Fact(await RecordAsync(world.Ben.Client, "colleague", id), "email").Should().Be(address);
+
+        async Task<List<string?>> FoundAsync(string name) => (await AskAsync(world.Ben.Client, "search", new { words = new[] { name }, kinds = new[] { "colleague", "contact" } }))
+            .GetProperty("found").EnumerateArray().Select(h => $"{h.GetProperty("kind")} {h.GetProperty("title")}: {h.GetProperty("detail")}").ToList()!;
+        (await FoundAsync("Anna Meier")).Should().BeEquivalentTo("colleague Anna Meier: anna@example.com, Riviera", "colleague ANNA  Méier: vera@example.com");
+        (await FoundAsync("Ben Favre")).Should().HaveCount(2).And.NotContain(hit => hit!.Contains('@'));
+    }
 
     [Fact]
     public async Task TheChoicesAreTheWorkspacesOwnWords_AndLookingDoesNotMakeAny()

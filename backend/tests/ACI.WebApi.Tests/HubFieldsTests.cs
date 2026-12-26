@@ -226,7 +226,8 @@ public class HubFieldsTests
     [Fact]
     public async Task Every_field_of_a_record_the_search_and_the_history_is_still_there()
     {
-        await using var world = await FindWorld.OpenAsync();
+        // Two colleagues with one name: Claude's side tells them apart by what stands beside it, and takes what has an "@" for an address.
+        await using var world = await FindWorld.OpenAsync((w, db) => db.Users.Single(u => u.Id == w.Vera.Id).Name = "Anna Meier");
         var anna = world.Anna.Client;
         (await anna.PutAsync($"/api/leads/{world.Ids["lead"]}", Body(new { name = "Käthi Keller", email = "kaethi@example.com", city = "Lausanne" }))).EnsureSuccessStatusCode();
         var missing = new List<string>();
@@ -253,7 +254,7 @@ public class HubFieldsTests
         await Reads("an applicant", anna.GetAsync($"/api/assistant/look/record/applicant/{world.Ids["applicant"]}"), "emails facts.tier facts.applied facts.waitingDays version");
         await Reads("a step of an application", anna.PostAsync($"/api/assistant/applications/{world.Ids["applicant"]}/step", Body(new { state = "under review", note = "Called" })), "state");
         await Reads("people", anna.GetAsync("/api/assistant/look/people"), "items.id items.name items.team items.mayGetWork items.role items.mayDo items.mayRunFrontDesk items.mayManageMembers "
-            + "items.mayDelete items.seesAllDeals");
+            + "items.mayDelete items.seesAllDeals items.email");
         await Reads("choices", anna.GetAsync("/api/assistant/look/choices"), "leadStatuses leadSources leadLossReasons.id leadLossReasons.name leadLossReasons.whose dealLossReasons.id dealLossReasons.name "
             + "trackerSteps.name trackerSteps.questions.field trackerSteps.questions.dayField trackerSteps.questions.choices.id trackerSteps.questions.choices.name pipelines.id pipelines.name "
             + "pipelines.stages.id pipelines.stages.name pipelines.stages.won pipelines.stages.lost tags tiers currencies spaces.id spaces.name spaces.capacity spaces.deposit");
@@ -268,6 +269,9 @@ public class HubFieldsTests
             "total page items.when items.who items.action items.kind items.id items.title items.text items.fields.field items.fields.from items.fields.to");
         await Reads("changes of one kind", anna.PostAsync("/api/assistant/look/changes", Body(new { of = "deal" })), "total items.kind");
         await Reads("changes, each person once", anna.PostAsync("/api/assistant/look/changes", Body(new { perPerson = true })), "total entries items.entries");
+        await Reads("a colleague", anna.GetAsync($"/api/assistant/look/record/colleague/{world.Vera.Id}"), "facts.role facts.mayDo facts.mayGetWork facts.email");
+        var twins = await FindWorld.AskAsync(anna, "search", new { words = new[] { "Anna Meier" }, kinds = new[] { "colleague" } });
+        twins.GetProperty("found").EnumerateArray().Select(hit => hit.GetProperty("detail").GetString()).Should().BeEquivalentTo("anna@example.com, Riviera", "vera@example.com");
         missing.Should().BeEmpty();
     }
 

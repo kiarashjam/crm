@@ -74,7 +74,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 
 | Question | Address |
 |---|---|
-| Find somebody or something, also when a name is spelt as it was heard. A member comes with the last visit, what they come for next and a renewal within 30 days, and the one who fits best with where their phone number stands (`MemberGlance`); a guest of an event, who has no page, is found as the event | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
+| Find somebody or something, also when a name is spelt as it was heard. A member comes with the last visit, what they come for next and a renewal within 30 days, and the one who fits best with where their phone number stands (`MemberGlance`); a guest of an event, who has no page, is found as the event, and a colleague by their whole address too | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
 | One record with everything that belongs to it, of a member also what they booked and which events they missed | `GET record/{kind}/{id}` |
 | Leads and deals, filtered, added up, in groups (stages in the order of their pipeline), page by page. Of a lead also how our contract with them stands (`ContractStand`), who is closest to one, and who asked for something (`askedFor`) | `leads`, `deals` |
 | Companies by name, town or industry, each with whom to ask for, its open and won deals and the last contact | `companies` |
@@ -83,7 +83,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
 | Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once or one kind of record | `activity`, `changes` |
-| The workspace's own words, such as its stages and sources, and the colleagues: who can get work, who may delete records and who sees every deal | `GET choices`, `GET people` |
+| The workspace's own words, such as its stages and sources, and the colleagues: who can get work, who may delete records and who sees every deal. Two of one name come with their address, here and in the search: the whole team sees it on the page Team | `GET choices`, `GET people` |
 
 The same words mean the same in all of them, and what is not known is said to be not known:
 
