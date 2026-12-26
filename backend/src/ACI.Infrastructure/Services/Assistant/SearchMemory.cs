@@ -10,8 +10,9 @@ using Microsoft.Extensions.Caching.Memory;
 namespace ACI.Infrastructure.Services.Assistant;
 
 /// <summary>What a workspace's records said when they were read, ready to be searched.</summary>
+/// <param name="Texts">Only what people wrote: the leads their message, and the team or they themselves the entries. Few questions are about it, so it is made for the first of them.</param>
 /// <param name="OpenDeals">The deals that were not private then.</param>
-public sealed record SearchCopy(SearchIndex Index, IReadOnlySet<string> OpenDeals);
+public sealed record SearchCopy(SearchIndex Index, Lazy<SearchIndex> Texts, IReadOnlySet<string> OpenDeals);
 
 /// <summary>
 /// Keeps each workspace's copy for a minute, so that only the first of several questions reads

@@ -18,12 +18,14 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
     private readonly AppDbContext _db;
     private readonly IWorkspaceModules _modules;
     private readonly IWorkspaceRecords _records;
+    private readonly IAssistantSearch _search;
 
-    public AssistantWorkReads(AppDbContext db, IWorkspaceModules modules, IWorkspaceRecords records)
+    public AssistantWorkReads(AppDbContext db, IWorkspaceModules modules, IWorkspaceRecords records, IAssistantSearch search)
     {
         _db = db;
         _modules = modules;
         _records = records;
+        _search = search;
     }
 
     /// <summary>The workspace's currency, its calendar, which days and months are counted on, and after how many days its deals go quiet.</summary>
@@ -53,9 +55,16 @@ public sealed partial class AssistantWorkReads : IAssistantWorkReads
             Take = Math.Clamp(query.Take ?? 20, 0, 100);
             Page = Math.Clamp(query.Page ?? 1, 1, 100_000);
             ListsRows = query.Take is > 0 || query is AssistantToDoQuery or AssistantCompanyQuery;
-            if (query.Words?.Count > LookWords.MaxWordings) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Give at most {LookWords.MaxWordings} wordings."));
-            else if (query.Words?.Any(w => w.Length > LookWords.MaxLetters) == true) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Use at most {LookWords.MaxLetters} letters for the words."));
-            else Words = LookWords.OneOf(query.Words ?? []);
+            if (AreFew(query.Words)) Words = LookWords.OneOf(query.Words ?? []);
+        }
+
+        /// <summary>Whether so many wordings can be looked for; refused otherwise.</summary>
+        public bool AreFew(IReadOnlyList<string>? wordings)
+        {
+            if (wordings?.Count > LookWords.MaxWordings) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Give at most {LookWords.MaxWordings} wordings."));
+            else if (wordings?.Any(w => w.Length > LookWords.MaxLetters) == true) Refuse(DomainErrors.AssistantDoor.Unanswerable($"Use at most {LookWords.MaxLetters} letters for the words."));
+            else return true;
+            return false;
         }
 
         public Error? Refusal { get; private set; }

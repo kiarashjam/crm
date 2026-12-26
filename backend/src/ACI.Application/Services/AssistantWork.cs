@@ -74,6 +74,9 @@ public sealed record AssistantWorkList<T>(int Total, int Page, IReadOnlyList<T>?
     /// <summary>Of leads in the order of their last contact: how many of the total were never contacted, as far as it was put down.</summary>
     public int? NeverContacted { get; init; }
 
+    /// <summary>Of leads who asked for something: how many of the total last did so more than 30 days ago. By their score they stand last.</summary>
+    public int? AskedLongAgo { get; init; }
+
     /// <summary>Of deals by the day they should close: how many more should after that period, and their sums.</summary>
     public AssistantWorkLater? Later { get; init; }
 
@@ -219,6 +222,13 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     /// <summary>A tag, by id or by name.</summary>
     public string? Tag { get; init; }
 
+    /// <summary>
+    /// Only those who asked for this: in what they wrote, or by what the team wrote down of a talk with them. One text, or up to six
+    /// wordings. Every word of one of them has to be in the same text, as it sounds.
+    /// </summary>
+    [JsonConverter(typeof(WordingsConverter))]
+    public IReadOnlyList<string>? AskedFor { get; init; }
+
     /// <summary>status, source, owner, month, step, loss_reason, town or tag.</summary>
     public string? GroupBy { get; init; }
 
@@ -239,7 +249,11 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
 /// <param name="LastEntry">The first words of what was last written about them, when it is the team's own; <paramref name="Strangers"/> has what they wrote. Neither is on a page of more than 30.</param>
 public sealed record AssistantLeadRow(
     Guid Id, string Name, string? Company, string? Town, string? TownIs, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
-    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact, string? Contract, string? LastEntry, AssistantTheirWords? Strangers);
+    DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact, string? Contract, string? LastEntry, AssistantTheirWords? Strangers)
+{
+    /// <summary>The last entry with what they asked for; null when their own message is the last. Its text is not on a page of more than 30.</summary>
+    public LookHistoryDto? AskedIn { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssistantCompanyQuery : AssistantWorkQuery

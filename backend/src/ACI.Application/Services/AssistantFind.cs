@@ -146,6 +146,13 @@ public interface IAssistantSearch
     /// </summary>
     /// <param name="inNames">Only where it names the record, and not where somebody wrote it.</param>
     Task<IReadOnlyList<LookWordDto>> EachWordAsync(string words, IReadOnlyList<string> kinds, Guid userId, Guid organizationId, bool inNames = false, CancellationToken ct = default);
+
+    /// <summary>
+    /// For who asked for something: of each wording the words that say something, each with the texts that surely have it. A lead
+    /// stands for its message, and an entry for what they wrote or the team wrote down of them. Nothing else counts: a meeting is
+    /// no wish for a "meeting room", a company called "Restaurant" wants none, and what we wrote to them is not theirs.
+    /// </summary>
+    Task<IReadOnlyList<IReadOnlyList<LookWordDto>>> InTextsAsync(IReadOnlyList<string> wordings, Guid userId, Guid organizationId, CancellationToken ct = default);
 }
 
 public sealed record LookWordDto(string Word, IReadOnlyList<Guid> In);

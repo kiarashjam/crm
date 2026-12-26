@@ -159,6 +159,102 @@ public class AssistantLeadsTests
             (await LookAsync(team.Rep, "leads", asked)).GetProperty("otherStates").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    /// <summary>On both hosts: who asked for something, by what they wrote and by what the team wrote down of a talk, and by nothing else.</summary>
+    private static async Task WishesAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        await team.App.ChangeAsync(db =>
+        {
+            Lead Named(string name) => db.Leads.Single(l => l.Name == name);
+            Named("Waits longest").Description = "Sucht einen Raum für die Hochzeit der Tochter im September.";
+            Named("Imported").Description = "A wedding in June, for eighty guests.";
+            // Nothing of this is a wish: a source, a company, and what kind of entry it is.
+            (Named("Called twice").Source, db.Companies.Single().Name) = ("Wedding fair in June", "Restaurant du Lac");
+            Entry("Called twice", "meeting", -4, "First talk", "He would like a larger room.");
+            Entry("Called twice", "email", -3, "Your wedding in June", "Our offers for a wedding in June.", ActivityFacts.Outbound);
+            Entry("Called twice", "call", 2, "Ask her about the wedding in June", null);
+            Entry("Waits too", "note", -3, "Phone call", "Would like to have the wedding here, in June.");
+            Entry("Waits too", "note", -9, "Phone call", "Perhaps a wedding in June.");
+            Entry("Imported", "call", -20, "Call", "They only talked about the terrace.");
+            // Typed on the website, for a meeting that is still to come. The app wrote the rest.
+            Entry("Said yes", "meeting", 10, "Requested: Meeting with Said yes (M1)",
+                "Requested on the website. It waits for an answer: approve or decline it on the lead.\nWhen: Monday 7 June 2027, 10:00–10:45 (UTC+02:00)\nHow: In person, at the club\nMessage:\nCould we talk about a wedding in June?\nBooking reference: b1", request: "b1");
+            // Who became a contact is still who they were, and what is on a private deal is for its own people.
+            var member = new Contact { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Is a member now", Email = "now@example.com", CreatedAtUtc = Now };
+            var deal = new Deal { Id = Guid.NewGuid(), UserId = team.OwnerId, OrganizationId = team.Org, Name = "Secret", IsPrivate = true, CreatedAtUtc = Now };
+            db.AddRange(member, deal);
+            Named("Is a member now").ConvertedToContactId = member.Id;
+            Entry("Is a member now", "note", -40, "Visit", "The wedding in June was lovely.", contact: member.Id);
+            Entry("Turned down", "note", -1, "Visit", "A wedding in June would have been nice.", deal: deal.Id);
+
+            void Entry(string lead, string type, int day, string title, string? text, string? direction = null, string? request = null, Guid? contact = null, Guid? deal = null)
+            {
+                var entry = new Activity
+                {
+                    Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, LeadId = contact == null ? Named(lead).Id : null, ContactId = contact, DealId = deal, Type = type, Direction = direction, Subject = title, Body = text,
+                    OccurredAtUtc = Now.AddDays(day), CreatedAtUtc = Now,
+                };
+                db.Activities.Add(entry);
+                if (request != null) db.MeetingBookings.Add(new MeetingBooking { Id = entry.Id, OrganizationId = team.Org, LeadId = Named(lead).Id, BookingId = request, Status = MeetingBookingStatuses.Requested, StartsAtUtc = entry.OccurredAtUtc, CreatedAtUtc = Now.AddDays(-2), UpdatedAtUtc = Now });
+            }
+        });
+        Task<JsonElement> AskedAsync(HttpClient who, object askedFor, string? sort = null, string? state = null) => LookAsync(who, "leads", new { askedFor, sort, state });
+        var wedding = new[] { "wedding", "Hochzeit" };
+
+        var june = await AskedAsync(team.Rep, new[] { "wedding in June", "Hochzeit im Juni" });
+        Names(june).Should().BeEquivalentTo(["Waits too", "Imported", "Said yes"], "September is not June, what we wrote is not theirs, and nobody has asked yet on the day after tomorrow");
+        (june.GetProperty("total").GetInt32(), june.GetProperty("state").GetString(), june.GetProperty("otherStates").ToString(), june.GetProperty("askedLongAgo").GetInt32(), june.GetProperty("note").ValueKind)
+            .Should().Be((3, "open", """{"converted":1}""", 0, JsonValueKind.Null), "whom to call is asked of the open ones");
+        In(june, "Imported").Should().BeNull("they wrote it themselves");
+        In(june, "Waits too").Should().Be($"note of {Day(-3)}, René Rep: Phone call. Would like to have the wedding here, in June.");
+        In(june, "Said yes").Should().Be($"meeting of {Day(10)}, from outside: Could we talk about a wedding in June?");
+        In(await AskedAsync(team.Rep, "wedding in June", state: "converted"), "Is a member now").Should().StartWith($"note of {Day(-40)}, René Rep");
+        Names(await AskedAsync(team.Rep, "wedding in June", state: "all")).Should().NotContain("Turned down");
+        Names(await AskedAsync(team.Owner, "wedding in June", state: "lost")).Should().Equal("Turned down");
+        Names(await AskedAsync(team.Rep, wedding)).Should().BeEquivalentTo("Waits longest", "Waits too", "Imported", "Said yes");
+        Names(await AskedAsync(team.Rep, "Hochzeiten")).Should().Equal(["Waits longest"], "another ending is the same word, and another language is not");
+        // The words of the list itself stay names, and both have to fit.
+        Names(await LookAsync(team.Rep, "leads", new { askedFor = wedding, words = "waits" })).Should().BeEquivalentTo("Waits longest", "Waits too");
+
+        // Whom to call first: an old wish can be settled, however many points they have.
+        await team.App.ChangeAsync(db => (db.Leads.Single(l => l.Name == "Imported").LeadScore, db.Leads.Single(l => l.Name == "Imported").CreatedAtUtc) = (90, Now.AddDays(-31)));
+        var best = await AskedAsync(team.Rep, wedding, "score");
+        Names(best).Should().Equal("Waits longest", "Waits too", "Said yes", "Imported");
+        (best.GetProperty("askedLongAgo").GetInt32(), best.GetProperty("order").GetString()).Should().Be((1, "First those who asked for it in the last 30 days, then the others: each the highest score first, and among equals whoever was left alone for longest."));
+
+        foreach (var (words, note) in new[]
+        {
+            ("restaurant", "No lead wrote this, and nobody wrote it down of one."),
+            // The app wrote both, on the request of "Said yes".
+            ("meeting on the website", "No lead wrote this, and nobody wrote it down of one. Leads with each word alone: \"meeting\" 0, \"website\" 0."),
+            ("larger wedding", "No lead wrote this, and nobody wrote it down of one. Leads with each word alone: \"larger\" 1, \"wedding\" 4."),
+        })
+        {
+            var none = await AskedAsync(team.Rep, words);
+            (none.GetProperty("total").GetInt32(), none.GetProperty("note").GetString()).Should().Be((0, $"{note} Ask again in other words before you say that nobody wants it: people write in French, German and English."));
+        }
+        (await LookAsync(team.Rep, "leads", new { askedFor = wedding, owner = "me", sources = new[] { "Referral" } })).GetProperty("note").GetString().Should().Be("5 leads asked for it, open or not, but none that the filters leave.");
+        (await RefusedAsync(team.Rep, "leads", new { askedFor = "!" }, "invalid")).Should().Be("Say in words what they asked for.");
+
+        static string? In(JsonElement answer, string lead)
+        {
+            var row = answer.GetProperty("items").EnumerateArray().Single(l => l.GetProperty("name").GetString() == lead);
+            return row.GetProperty("askedIn") is { ValueKind: JsonValueKind.Object } entry
+                ? $"{entry.GetProperty("what")} of {entry.GetProperty("when").GetDateTime():yyyy-MM-dd}, {(entry.GetProperty("fromOutside").GetBoolean() ? "from outside" : entry.GetProperty("who"))}: {entry.GetProperty("text")}"
+                : null;
+        }
+    }
+
+    [Fact]
+    public async Task WhoAskedForSomethingIsFound_ByWhatTheyWroteOrToldUs_AndNotByTheirCompanyOrTheirSource()
+    {
+        await using var team = await OpenAsync();
+        await WishesAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task WhoAskedForSomethingIsFound_ByWhatTheyWroteOrToldUs_AndNotByTheirCompanyOrTheirSource_OnSqlServer() => OnSqlServerAsync(WishesAsync);
+
     /// <summary>On both hosts: whom nobody has phoned yet, and what became of the leads of each source.</summary>
     private static async Task SourcesAsync(ClubTeam team)
     {
@@ -316,6 +412,14 @@ public class AssistantLeadsTests
         leads["Said yes"].GetProperty("lastContact").GetString().Should().EndWith($"; last note on {Day(-1)}, René Rep: \"Phone call\", which may tell of a call or a visit");
         (leads["Waits too"].GetProperty("lastEntry").GetString(), Theirs("Waits too", "lastEntry")).Should().Be((null, $"{Day(-1)}, e-mail: Re: Welcome. Is the terrace open in winter?"));
         leads["Imported"].GetProperty("strangers").ValueKind.Should().Be(JsonValueKind.Null);
+
+        // Where the question is whom nobody has spoken to, a note may tell of a call to one of them.
+        await team.App.ChangeAsync(db => db.Activities.Add(new Activity
+        {
+            Id = Guid.NewGuid(), UserId = team.RepId, OrganizationId = team.Org, LeadId = db.Leads.Single(l => l.Name == "Imported").Id, Type = "note", Subject = "Anruf", OccurredAtUtc = Now.AddDays(-2), CreatedAtUtc = Now,
+        }));
+        var alone = await LookAsync(team.Rep, "leads", new { sort = "last_contact" });
+        (alone.GetProperty("neverContacted").GetInt32(), alone.GetProperty("note").GetString()).Should().Be((3, "Of the 3 without any contact written down, 1 has a note, which may tell of a call or a visit."));
     }
 
     [Fact]

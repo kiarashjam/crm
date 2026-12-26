@@ -761,9 +761,9 @@ public sealed class MeetingBookingService : IMeetingBookingService
     /// <summary>These <see cref="Details"/> once the request is answered or cancelled: it waits no more.</summary>
     public static string? Answered(string? details) => details?.Replace(Waits, "", StringComparison.Ordinal);
 
-    /// <summary>What the person wrote, out of these <see cref="Details"/>; empty when they wrote nothing.</summary>
+    /// <summary>What the person wrote, out of these <see cref="Details"/> or the beginning of them; empty when they wrote nothing.</summary>
     public static string MessageIn(string? details, string bookingId) =>
-        Regex.Match(details ?? "", $@"\nMessage:\n(.*?)\nBooking reference: {Regex.Escape(bookingId)}", RegexOptions.Singleline).Groups[1].Value;
+        Regex.Match(details ?? "", $@"\nMessage:\n(.*?)(?:\nBooking reference: {Regex.Escape(bookingId)}|\z)", RegexOptions.Singleline).Groups[1].Value;
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 

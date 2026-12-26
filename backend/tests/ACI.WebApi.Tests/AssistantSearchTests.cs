@@ -256,7 +256,7 @@ public class AssistantSearchTests
         {
             read++;
             if (saved) memory.Forget(club);
-            return Task.FromResult(new SearchCopy(new SearchIndex([]), new HashSet<string>()));
+            return Task.FromResult(new SearchCopy(new SearchIndex([]), new(() => new SearchIndex([])), new HashSet<string>()));
         }, default);
 
         await AskAsync(saved: true);

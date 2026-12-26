@@ -136,9 +136,10 @@ public sealed partial class AssistantWorkReads
             if (groupBy == "tag")
                 tags = (await worn.Select(t => new { t.RecordId, t.TagId, t.Tag.Name }).ToListAsync(ct)).Select(t => (t.RecordId, (Guid?)t.TagId, t.Name)).ToList();
         }
+        var wishes = asked.AreFew(query.AskedFor) && query.AskedFor is { Count: > 0 } wordings ? await WishesAsync(wordings, asked, here, userId, organizationId, ct) : null;
         if (asked.Refusal is { } refusal) return refusal;
 
-        var fitting = (await JudgedAsync(leads, here, userId, organizationId, ct)).Where(l => (query.NotCalled != true || !l.Tried)
+        var fitting = (await JudgedAsync(leads, here, userId, organizationId, ct)).Where(l => wishes?.ContainsKey(l.Id) != false && (query.NotCalled != true || !l.Tried)
             && (steps?.Contains(MatchKeys.Fold(l.Step ?? NoStep)) ?? true)
             && (statuses?.Contains(MatchKeys.Fold(l.Status)) ?? true)
             && (sources?.Contains(MatchKeys.Fold(l.Source ?? NoSource)) ?? true)).ToList();
@@ -164,11 +165,18 @@ public sealed partial class AssistantWorkReads
         if (towns is { Count: > 0 } && found.Count == 0 && asked.Words.Any) asked.Say($"{(inTown.Count == 1 ? "1 lead is" : $"{inTown.Count} leads are")} from there, whatever the words.");
         if (anyTown) found = nowhere;
         asked.Say(asked.Words.Left(found.Count));
+        if (wishes is { Count: > 0 } && found.Count == 0) asked.Say($"{(wishes.Count == 1 ? "1 lead" : $"{wishes.Count} leads")} asked for it, open or not, but none that the filters leave.");
         if (reasons != null && found.Count == 0 && asked.Note == null) asked.Say("Leads were lost for this reason, but none that the other filters leave.");
+        // Many a call is only written down in a note, and "nobody has called any of them" would be said of these too.
+        var alone = spoken == null ? [] : found.Where(l => spoken[l.Id].At == null).ToList();
+        if (alone.Count(l => spoken![l.Id].Note != null) is > 0 and var noted) asked.Say($"Of the {alone.Count} without any contact written down, {noted} {(noted == 1 ? "has" : "have")} a note, which may tell of a call or a visit.");
+        var longAgo = here.Start(here.DayOf(here.Now).AddDays(-LongAgoDays));
+        bool AskedLongAgo(LeadFacts l) => wishes?[l.Id].At < longAgo;
 
         var answer = new AssistantWorkList<AssistantLeadRow>(found.Count, asked.Page, null)
         {
-            State = state, Note = asked.Note, NeverContacted = spoken == null ? null : found.Count(l => spoken[l.Id].At == null), Order = sort switch { nearest => NearestOrder, "score" => BestOrder, _ => null },
+            State = state, Note = asked.Note, NeverContacted = spoken == null ? null : alone.Count, AskedLongAgo = wishes == null ? null : found.Count(AskedLongAgo),
+            Order = sort switch { nearest => NearestOrder, "score" => wishes == null ? BestOrder : BestWishesOrder, _ => null },
             OtherStates = state != "open" ? null : fitting.Where(l => !InState(l) && (anyTown ? l.Town == null : InTown(l)) && HasWords(l)).GroupBy(l => l.State).ToDictionary(g => g.Key, g => g.Count()),
             // Without the talks nobody can say of all whether a first call is still to come.
             AllHave = AllHave(found, ("status", l => l.Status), ("step", l => l.Step), ("nextStep", l => spoken != null ? NextOf(l, spoken[l.Id], here)?.Action : l.Next?.Kind == ContractStand.FirstCall ? null : l.Next?.Action), ("source", l => l.Source), ("owner", l => l.Owner ?? "nobody"),
@@ -204,7 +212,8 @@ public sealed partial class AssistantWorkReads
         {
             "oldest" => found.OrderBy(l => l.CreatedAtUtc),
             "waiting_longest" => found.OrderByDescending(l => l.Waits).ThenBy(l => l.CreatedAtUtc),
-            "score" => found.OrderByDescending(l => l.Score ?? int.MinValue).ThenBy(AloneSince),
+            // Whom to call first is the question behind it, and a wish of June would stand second.
+            "score" => found.OrderBy(AskedLongAgo).ThenByDescending(l => l.Score ?? int.MinValue).ThenBy(AloneSince),
             "name" => found.OrderBy(l => MatchKeys.Fold(l.Name), StringComparer.Ordinal),
             // Whom nobody has spoken to for longest first: whoever was never contacted has waited since they came.
             "last_contact" => found.OrderBy(AloneSince),
@@ -213,13 +222,15 @@ public sealed partial class AssistantWorkReads
         }).ThenBy(l => l.Id);
         var page = PageOf(asked, inOrder);
         // A few rules make the score, so many share one: ten of twenty-five would be told as "the best".
-        if (sort == "score" && page.Count > 0 && page[^1].Score is var points && inOrder.Skip((asked.Page - 1) * asked.Take + page.Count).Count(l => l.Score == points) is > 0 and var after)
-            asked.Say($"{found.Count(l => l.Score == points)} of these leads have {(points is int n ? $"{n} points" : "no score")}, like the last one shown, and {after} of those are not shown: do not call the ones shown the best of them, the score does not say which is better.");
+        bool Equals(LeadFacts one) => one.Score == page[^1].Score && AskedLongAgo(one) == AskedLongAgo(page[^1]);
+        if (sort == "score" && page.Count > 0 && page[^1].Score is var points && inOrder.Skip((asked.Page - 1) * asked.Take + page.Count).Count(Equals) is > 0 and var after)
+            asked.Say($"{found.Count(Equals)} of these leads have {(points is int n ? $"{n} points" : "no score")}, like the last one shown, and {after} of those are not shown: do not call the ones shown the best of them, the score does not say which is better.");
         // One that the workspace does not have any more stands beside the one that took its place.
         int StatusPlace(string status) => PlaceIn(order, status) is var at && at < order.Count || LeadStatusVocabulary.StageIndex(status) is not (>= 0 and var stage) ? at : PlaceIn(order, LeadStatusVocabulary.Default[stage]);
         var stopped = await StoppedAsync(page, organizationId, ct);
         var last = spoken ?? await LastTalks.OfLeadsAsync(_db, page.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
         var words = await WordsOfAsync(page, last, organizationId, here, ct);
+        var askedIn = wishes == null ? null : await EntriesAsync(page.Select(l => wishes[l.Id].Entry).OfType<Guid>().ToList(), page.Count <= WithWords, organizationId, ct);
         if (page.Count > WithWords) asked.Say($"What they asked for and what was last written about them is only on a page of {WithWords} or fewer.");
         return answer with
         {
@@ -227,8 +238,60 @@ public sealed partial class AssistantWorkReads
             Items = page.Select(l => new AssistantLeadRow(
                 l.Id, l.Name, l.Company, l.Town, l.TownIs, l.Phone, l.Email, l.State, l.Status, l.Step, NextOf(l, last[l.Id], here)?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
                 last[l.Id].In(here.Zone), byTalks ? here.DayOf(AloneSince(l)) : null, l.Score, l.Reason, stopped.Contains(l.Id), l.Contract?.In(here.Zone),
-                words(l.Id).Ours, words(l.Id).Theirs)).ToList(),
+                words(l.Id).Ours, words(l.Id).Theirs) { AskedIn = wishes?[l.Id].Entry is Guid entry ? askedIn!.GetValueOrDefault(entry) : null }).ToList(),
         };
+    }
+
+    /// <summary>After so many days a wish can be another month's, or settled.</summary>
+    private const int LongAgoDays = 30;
+
+    /// <summary>When a lead last asked for something, and the entry that says so, when it was not in their own message.</summary>
+    private sealed record Wish(DateTime At, Guid? Entry);
+
+    /// <summary>Every lead that asked for what one of these wordings says. When there is none, how many have each word alone.</summary>
+    private async Task<Dictionary<Guid, Wish>> WishesAsync(IReadOnlyList<string> wordings, Asked asked, Place here, Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        var each = await _search.InTextsAsync(wordings, userId, organizationId, ct);
+        if (each.Count == 0) asked.Refuse(DomainErrors.AssistantDoor.Unanswerable("Say in words what they asked for."));
+        if (asked.Refusal != null) return [];
+        var leads = await _db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId).Select(l => new { l.Id, l.ConvertedToContactId, l.CreatedAtUtc }).ToListAsync(ct);
+        var became = leads.Where(l => l.ConvertedToContactId != null).ToLookup(l => l.ConvertedToContactId!.Value, l => l.Id);
+        var tomorrow = here.Start(here.DayOf(here.Now).AddDays(1));
+
+        var wishes = await WithAsync(each.SelectMany(words => words.Select(w => w.In).Aggregate<IEnumerable<Guid>>((all, one) => all.Intersect(one))));
+        if (wishes.Count > 0) return wishes;
+        var alone = new List<string>();
+        foreach (var words in each.Where(w => w.Count > 1))
+        {
+            var counts = new List<string>();
+            foreach (var word in words) counts.Add($"\"{word.Word}\" {(await WithAsync(word.In)).Count}");
+            alone.Add(string.Join(", ", counts));
+        }
+        asked.Say($"No lead wrote this, and nobody wrote it down of one.{(alone.Count == 0 ? null : $" Leads with each word alone: {string.Join("; ", alone)}.")} "
+            + "Ask again in other words before you say that nobody wants it: people write in French, German and English.");
+        return wishes;
+
+        async Task<Dictionary<Guid, Wish>> WithAsync(IEnumerable<Guid> texts)
+        {
+            var ids = texts.Distinct().ToList();
+            // What the team plans for a later day is nobody's wish. A request from the website stands under the day of the meeting, and was written before.
+            var entries = (await _db.TimelineOf(userId, organizationId).Where(a => ids.Contains(a.Id) && (a.LeadId != null || a.ContactId != null))
+                .Select(a => new { a.Id, a.LeadId, a.ContactId, a.OccurredAtUtc, RequestedAtUtc = _db.MeetingBookings.Where(m => m.Id == a.Id).Select(m => (DateTime?)m.CreatedAtUtc).FirstOrDefault() }).ToListAsync(ct))
+                .Where(a => (a.RequestedAtUtc ?? a.OccurredAtUtc) < tomorrow);
+            var inTheirs = ids.ToHashSet();
+            return leads.Where(l => inTheirs.Contains(l.Id)).Select(l => (Lead: l.Id, Wish: new Wish(l.CreatedAtUtc, null)))
+                .Concat(entries.SelectMany(e => (e.LeadId is Guid lead ? [lead] : became[e.ContactId!.Value]).Select(id => (Lead: id, Wish: new Wish(e.RequestedAtUtc ?? e.OccurredAtUtc, e.Id)))))
+                .GroupBy(w => w.Lead, w => w.Wish).ToDictionary(g => g.Key, g => g.MaxBy(w => w.At)!);
+        }
+    }
+
+    /// <summary>These entries as a record's page gives them, but of a request from the website the person's own words and not the app's.</summary>
+    private async Task<Dictionary<Guid, LookHistoryDto>> EntriesAsync(IReadOnlyCollection<Guid> ids, bool withText, Guid organizationId, CancellationToken ct)
+    {
+        var entries = await _db.Activities.AsNoTracking().Where(a => ids.Contains(a.Id)).ReadAsync(_db, organizationId, 0, ids.Count, sales: false, null, ct);
+        var requests = await _db.MeetingBookings.AsNoTracking().Where(m => ids.Contains(m.Id))
+            .Select(m => new { m.Id, m.BookingId, Report = _db.Activities.Where(a => a.Id == m.Id).Select(a => a.Body).FirstOrDefault() }).ToDictionaryAsync(m => m.Id, m => MeetingBookingService.MessageIn(m.Report, m.BookingId), ct);
+        return entries.ToDictionary(e => e.Id!.Value, e => e with { On = null, Text = !withText ? null : requests.TryGetValue(e.Id!.Value, out var typed) ? LookText.Clip(typed) : e.Text });
     }
 
     /// <summary>On a longer page the words of each would push the others out of the answer.</summary>
@@ -280,6 +343,7 @@ public sealed partial class AssistantWorkReads
     private static int PlaceIn(IReadOnlyList<string> order, string name) => order.TakeWhile(o => MatchKeys.Fold(o) != MatchKeys.Fold(name)).Count();
 
     private const string BestOrder = "The highest score first, and among equals whoever was left alone for longest.",
+        BestWishesOrder = "First those who asked for it in the last 30 days, then the others: each the highest score first, and among equals whoever was left alone for longest.",
         NearestOrder = "First whoever has signed and waits for our signature, then who has our contract, then whose step is the contract, then who has signed, then who was met, each the longest left alone first.";
 
     /// <summary>How near a lead is to a contract, by the contract itself, or else by whichever of tracker and status says more: people keep one of the two.</summary>

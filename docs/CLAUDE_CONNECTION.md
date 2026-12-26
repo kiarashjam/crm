@@ -46,12 +46,14 @@ because in the task that the club's rules make for a member at risk it says what
 under `/api/assistant/look/` never read such things in the first place.
 
 **Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
-members and applications, and whether there are any; a member's own address, phone and email (the linked
-contact shows them, where the person may see that contact) and their tags; passwords, keys and the text of a
-contract. **Said to be there, but not shown**, because silence would be taken for "none": which of phone and
-email a member has (`onlyInTheApp`), whether a guest of an event has an email, whether a company's membership
-has a fee, notes and a reason why it does not renew, and whether a private event has a menu, a note, or was
-asked for a deposit. Whether a member is at risk is shown to whoever may see the list of them.
+members and applications, and whether there are any, but for the card of a renewal; a member's own
+address, phone and email (the linked contact shows them, where the person may see that contact) and
+their tags; passwords, keys and the text of a contract. **Said to be there, but not shown**, because
+silence would be taken for "none": which of phone and email a member has (`onlyInTheApp`), whether
+something is written on the card of a renewal, whether a guest of an event has an email, whether a
+company's membership has a fee, notes and a reason why it does not renew, and whether a private event
+has a menu, a note, or was asked for a deposit. Whether a member is at risk is shown to whoever may see
+the list of them.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".
@@ -64,7 +66,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 |---|---|
 | Find somebody or something, also when a name is spelt as it was heard. A member comes with the last visit, what they come for next and a renewal within 30 days, and the one who fits best with where their phone number stands (`MemberGlance`); a guest of an event, who has no page, is found as the event | `search` (`Search.cs`: the same file is in the other systems that Claude looks through, so change it in all of them or in none) |
 | One record with everything that belongs to it, of a member also what they booked and which events they missed | `GET record/{kind}/{id}` |
-| Leads and deals, filtered, added up, in groups (stages in the order of their pipeline), page by page. Of a lead also how our contract with them stands (`ContractStand`), and who is closest to one | `leads`, `deals` |
+| Leads and deals, filtered, added up, in groups (stages in the order of their pipeline), page by page. Of a lead also how our contract with them stands (`ContractStand`), who is closest to one, and who asked for something (`askedFor`) | `leads`, `deals` |
 | Companies by name, town or industry, each with whom to ask for, its open and won deals and the last contact | `companies` |
 | What there is to do: tasks, the next step of each lead, whom to call first and why, meeting requests, contracts that were sent out or declined, emails of sequences that still go out | `work` |
 | The club: members in numbers, at the start of a period and at its end, who has not been here for a while, anniversaries, events, who comes, who gave a place back and how many the room holds, spaces, when they are free and what comes before and after, bookings and, for up to a month, how many people come on each day, which bookings were cancelled in a period and by whom, renewals with who marked them, when, how the last contact came about, the new end, and that something is written on the card, applications and how long they wait, visits, company memberships, private events and whether they fit into their rooms | `club` |
@@ -78,9 +80,11 @@ The same words mean the same in all of them, and what is not known is said to be
 - **Whose it is.** A deal or a task that is given to nobody belongs to whoever made it, as on the pages of the
   app (`WorkScope`). A lead that is given to nobody stays nobody's: leads of the website are made under the
   owner's name. Only the next steps and the contracts that are out count it for whoever made it, as My Work does.
-- **A contract by the tracker.** Some contracts did not go out from CadenceE, and only the tracker of the lead knows of
-  them. Who has one of these, or did not sign it, is named beside the list (`byTracker`), also after the lead became a
-  deal, for as long as that is open. With a draft of theirs in CadenceE the answer says so: it may never have gone out.
+- **A contract by the tracker.** Some contracts did not go out from CadenceE, and only the tracker of the lead knows
+  of them. Who has one of these, or did not sign it, is named beside the list (`byTracker`), also after the lead
+  became a deal, for as long as that is open. With a draft of theirs in CadenceE the answer says so: it may never
+  have gone out. Where a contract of CadenceE has ended and the tracker names a later day, another one went out
+  since, and the tracker counts.
 - **Days left** of a membership are days of the workspace's calendar: one that ends today has none left and has
   not lapsed, on the renewals page too (`ClubRenewalService`).
 - **Who will not renew and who renewed** is news of the membership itself, not of a locker or a berth, and only while
@@ -91,12 +95,16 @@ The same words mean the same in all of them, and what is not known is said to be
   (`LookWords`). Names that only sound alike are not in it, and the answer names them. In what was said and
   changed the words count as they sound, as in the search, without "de" or "with". Several wordings can be given,
   for people write in three languages: one that fits is enough.
+- **Who asked for something** (`askedFor`) is told by what a lead wrote, in the first message, by email or with a request
+  on the website, and by what the team wrote down of a talk, also since they became a contact. All words of one wording
+  have to stand in the same text. Where they work, where they came from, what kind of entry it is and what we wrote to
+  them say nothing about it. Who last asked more than 30 days ago is counted apart, and stands last by score.
 - **Last contact** is the last thing that the team really did (`LastTalks`): a call, also one that nobody answered, a
   meeting that took place, an email that somebody wrote, on the person or on a deal of theirs, an answer in the
-  tracker with a day, or a contract that went out: by the contract itself, and by the tracker only where CadenceE
-  has none. It says what it was and who did it. What they wrote themselves and the last note stand beside
-  it, told apart. No contact is a status without a day, an email that the workspace sent by itself, and a meeting
-  that they missed, that was cancelled or that is still to come.
+  tracker with a day, or a contract that went out: by the contract itself, and by the tracker only where that is what
+  tells how the contract stands. It says what it was and who did it. What they wrote themselves and the last note
+  stand beside it, told apart. No contact is a status without a day, an email that the workspace sent by itself, and
+  a meeting that they missed, that was cancelled or that is still to come.
 - **Quiet** is a deal that the board shows as quiet, with the number of days of its pipeline (`StaleDeals`).
 - **Left alone since** is the day of the last contact, or else the day a lead came.
 - **Whom to call first** (`AssistantWorkReads.Calls`): whoever has our contract and has not signed, the longest
@@ -111,7 +119,8 @@ The same words mean the same in all of them, and what is not known is said to be
   rule or the risk list that made it (`TaskMembers`), and then it says for whom it is: "Invite them for a coffee" names
   nobody.
 - **Never contacted** is counted by what was put down, and not by the status: beside the leads that wait for a first
-  answer, and where a list goes by the last contact.
+  answer, and where a list goes by the last contact. The answer says how many of them have a note, which can tell of
+  a call.
 - **How many people come on a day** counts all bookings of that day, whatever state the list beside it was asked for.
   Where nobody was ticked off at an event, that is said in words: "0" would say that nobody came.
 - **A company's membership** that was ended by hand ends on that day, and not on the one on which it would have renewed.

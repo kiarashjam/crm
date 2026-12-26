@@ -102,20 +102,32 @@ public sealed class AssistantSearch : IAssistantSearch
         }).ToList();
     }
 
-    /// <summary>The workspace's copy, and what of it this person may see now.</summary>
+    public async Task<IReadOnlyList<IReadOnlyList<LookWordDto>>> InTextsAsync(IReadOnlyList<string> wordings, Guid userId, Guid organizationId, CancellationToken ct = default)
+    {
+        var (copy, maySee, _) = await CopyAsync(userId, organizationId, ct);
+        return wordings.Select(words => LookText.Telling(words).Select(w => new LookWordDto(w, copy.Texts.Value.Fitting([w], maySee).Select(Guid.Parse).ToList())).ToList()).Where(words => words.Count > 0).ToList();
+    }
+
+    /// <summary>What of the workspace's copy is of these kinds, and may be seen by this person now.</summary>
     private async Task<(SearchIndex Index, Func<SearchRecord, bool> Visible, IReadOnlyList<string> Looked)> OpenAsync(
         IReadOnlyList<string>? kinds, Guid userId, Guid organizationId, CancellationToken ct)
     {
-        var sales = await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct);
-        var copy = await _memory.GetAsync(organizationId, sales, () => ReadAsync(organizationId, sales, ct), ct);
+        var (copy, maySee, sales) = await CopyAsync(userId, organizationId, ct);
         var there = LookKinds.In(sales, await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct));
         var looked = kinds is { Count: > 0 } ? there.Where(kinds.Contains).ToList() : there;
+        return (copy.Index, r => looked.Contains(r.Kind) && maySee(r), looked);
+    }
+
+    /// <summary>The workspace's copy, without what is on a private deal that this person may not see now.</summary>
+    private async Task<(SearchCopy Copy, Func<SearchRecord, bool> MaySee, bool Sales)> CopyAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        var sales = await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct);
+        var copy = await _memory.GetAsync(organizationId, sales, () => ReadAsync(organizationId, sales, ct), ct);
         var theirs = _db.Deals.VisibleTo(_db, userId, organizationId);
         var privateDeals = await _db.Deals.Where(d => d.OrganizationId == organizationId && d.IsPrivate)
             .Select(d => new { d.Id, Seen = theirs.Any(t => t.Id == d.Id) }).ToDictionaryAsync(d => d.Id.ToString(), d => d.Seen, ct);
         // One that is not private now must have been open when the copy was made: a private one that was deleted since is nobody's to find.
-        return (copy.Index, r => looked.Contains(r.Kind)
-            && (r.Under == null || (privateDeals.TryGetValue(r.Under, out var seen) ? seen : copy.OpenDeals.Contains(r.Under))), looked);
+        return (copy, r => r.Under == null || (privateDeals.TryGetValue(r.Under, out var seen) ? seen : copy.OpenDeals.Contains(r.Under)), sales);
     }
 
     /// <summary>
@@ -127,6 +139,7 @@ public sealed class AssistantSearch : IAssistantSearch
     {
         var zone = await _workspace.ZoneAsync(org, ct);
         var records = new List<SearchRecord>();
+        var written = new List<(Guid Id, Guid? Deal, string? Subject, string? Text)>();
         void Add(string kind, Guid id, string? title, string? detail, DateTime? utc, SearchField[] fields, string?[]? phones = null, decimal? amount = null, Guid? sameAs = null, Guid? deal = null) =>
             records.Add(new SearchRecord(kind, id.ToString(), title ?? "", detail, Array.FindAll(fields, f => !string.IsNullOrWhiteSpace(f.Text)), phones, amount is > 0 ? [amount.Value] : null,
                 utc is DateTime at ? TimeZoneInfo.ConvertTimeFromUtc(LookText.Utc(at), zone) : null, sameAs?.ToString(), deal?.ToString()));
@@ -172,6 +185,7 @@ public sealed class AssistantSearch : IAssistantSearch
             Add(LookKinds.Lead, l.Id, l.Name, Say(company, string.IsNullOrWhiteSpace(l.City) ? town : l.City, l.Status, l.With == null ? "nobody has taken it" : $"with {l.With}"), l.CreatedAtUtc,
                 [new("name", l.Name, 1), new("company", company, 0.9), new("contact person", l.ContactPersonName, 0.9), new("email", l.Email, 0.9), new("email", l.ContactPersonEmail, 0.9), new("job", l.JobTitle, 0.75),
                     new("city", l.City, 0.75), new("city", string.IsNullOrWhiteSpace(l.City) ? town : null, 0.5), new("source", l.Source, 0.5), new("message", l.Description, 0.6), .. Own(l.Id)], [l.Phone, l.ContactPersonPhone]);
+            written.Add((l.Id, null, null, l.Description));
         }
         foreach (var d in deals)
         {
@@ -181,16 +195,20 @@ public sealed class AssistantSearch : IAssistantSearch
         }
 
         // The app's own updates would only repeat names, and an entry on no record is what a deleted one left behind, perhaps a private deal.
-        var booked = await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == org).ToDictionaryAsync(m => m.Id, m => m.Status, ct);
+        var booked = await _db.MeetingBookings.AsNoTracking().Where(m => m.OrganizationId == org).ToDictionaryAsync(m => m.Id, m => new { m.Status, m.BookingId }, ct);
         foreach (var a in await _db.Activities.AsNoTracking().Where(a => a.OrganizationId == org && a.Type != "system" && (a.LeadId != null || a.ContactId != null || a.DealId != null))
             .Select(a => new { a.Id, a.Type, a.Subject, Body = a.Body!.Length > Long ? a.Body.Substring(0, Long) : a.Body, a.LeadId, a.ContactId, a.DealId, a.Participants, a.Outcome, a.Direction, a.OccurredAtUtc, Who = a.User.Name }).ToListAsync(ct))
         {
             var (lead, contact, deal) = (NameOf(leadNames, a.LeadId), NameOf(contactNames, a.ContactId ?? (a.DealId is Guid of ? dealContacts.GetValueOrDefault(of) : null)), NameOf(dealNames, a.DealId));
             var by = AssistantTimeline.IsReply(a.Type, a.Direction) || booked.ContainsKey(a.Id) ? "from them" : ActivityFacts.HasDirection(a.Type) && a.Direction == null ? $"entered by {a.Who}, direction not known" : $"by {a.Who}";
             // A request answered before its text was put right still says that it waits.
-            var text = booked.GetValueOrDefault(a.Id) is not (null or MeetingBookingStatuses.Requested) ? MeetingBookingService.Answered(a.Body) : a.Body;
+            var request = booked.GetValueOrDefault(a.Id);
+            var text = request?.Status is not (null or MeetingBookingStatuses.Requested) ? MeetingBookingService.Answered(a.Body) : a.Body;
             Add(LookKinds.OfActivity(a.Type)!, a.Id, string.IsNullOrWhiteSpace(a.Subject) ? LookText.Words(a.Type) : a.Subject, Say(lead, contact, deal, a.Type == "meeting" ? $"at {LookText.Time(a.OccurredAtUtc, zone)}" : null, by, a.Type == "email" ? LookText.Clip(a.Body, FirstWords) : null), a.OccurredAtUtc,
                 [new("subject", a.Subject, 0.75), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9), new("text", text, 0.6), new("with", a.Participants, 0.75), new("outcome", LookText.Words(a.Outcome), 0.6)], deal: a.DealId);
+            // Of a request from the website the app wrote all but the message, and an e-mail that went out has our words and not theirs.
+            if (request != null) written.Add((a.Id, a.DealId, null, MeetingBookingService.MessageIn(a.Body, request.BookingId)));
+            else if (a.Type != "email" || a.Direction != ActivityFacts.Outbound) written.Add((a.Id, a.DealId, a.Subject, a.Body));
         }
         foreach (var t in await _db.TaskItems.AsNoTracking().Where(t => t.OrganizationId == org)
             .Select(t => new { t.Id, t.Title, t.LeadId, t.ContactId, t.DealId, t.Completed, t.Status, t.DueDateUtc, To = t.Assignee!.Name }).ToListAsync(ct))
@@ -244,6 +262,9 @@ public sealed class AssistantSearch : IAssistantSearch
 
         foreach (var p in await _workspace.PeopleAsync(org, ct))
             Add(LookKinds.Colleague, p.Id, p.Name, p.Team, null, [new("name", p.Name, 1), new("team", p.Team, 0.75)]);
-        return new SearchCopy(new SearchIndex(records), deals.Where(d => !d.IsPrivate).Select(d => d.Id.ToString()).ToHashSet());
+        // Without a kind and a day, because a word that names one of them fits all that have it.
+        var texts = new Lazy<SearchIndex>(() => new SearchIndex(written
+            .Select(w => new SearchRecord("", w.Id.ToString(), "", null, Array.FindAll([new SearchField("subject", w.Subject, 0.75), new SearchField("text", w.Text, 0.6)], f => !string.IsNullOrWhiteSpace(f.Text)), Under: w.Deal?.ToString())).ToList()));
+        return new SearchCopy(new SearchIndex(records), texts, deals.Where(d => !d.IsPrivate).Select(d => d.Id.ToString()).ToHashSet());
     }
 }
