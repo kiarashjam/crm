@@ -115,7 +115,10 @@ public interface IAssistantWorkspace
 /// <param name="MayDo">What that role is for, in a sentence.</param>
 /// <param name="MayRunFrontDesk">Whether they may book the club's spaces and check members in.</param>
 /// <param name="MayManageMembers">Whether they may work on memberships, applications and private events.</param>
-public sealed record LookPersonDto(Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo, bool MayRunFrontDesk, bool MayManageMembers);
+/// <param name="MayDelete">Whether they may delete records, of those that they may work on at all.</param>
+/// <param name="SeesAllDeals">Whether they see every deal, private ones too, as <c>DealVisibility.SeesAllDeals</c> decides it.</param>
+public sealed record LookPersonDto(
+    Guid Id, string Name, string? Team, bool MayGetWork, string Role, string MayDo, bool MayRunFrontDesk, bool MayManageMembers, bool MayDelete, bool SeesAllDeals);
 
 /// <summary>What this workspace's records may hold, in its own words. The parts of a module that is off are null.</summary>
 public sealed record LookChoicesDto(

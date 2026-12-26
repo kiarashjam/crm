@@ -4,6 +4,8 @@ using System.Text.Json;
 using ACI.Application.Services;
 using ACI.Domain.Common;
 using ACI.Domain.Entities;
+using ACI.Domain.Enums;
+using ACI.Infrastructure.Persistence;
 using ACI.WebApi.Tests.Helpers;
 using static ACI.WebApi.Tests.Helpers.FindWorld;
 using TaskStatus = ACI.Domain.Enums.TaskStatus;
@@ -729,7 +731,8 @@ public class AssistantFindTests
         var people = await ReadAsync(await world.Vera.Client.GetAsync("/api/assistant/look/people"));
 
         people.GetRawText().Should().NotContain("@", "how to reach a colleague is not Claude's to say");
-        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(new[] { "id", "name", "team", "mayGetWork", "role", "mayDo", "mayRunFrontDesk", "mayManageMembers" }));
+        people.GetProperty("items").EnumerateArray().Should().OnlyContain(p => p.EnumerateObject().Select(f => f.Name).SequenceEqual(
+            new[] { "id", "name", "team", "mayGetWork", "role", "mayDo", "mayRunFrontDesk", "mayManageMembers", "mayDelete", "seesAllDeals" }));
         people.GetProperty("items").EnumerateArray().Select(p => (p.GetProperty("name").GetString(), p.GetProperty("team").GetString(), p.GetProperty("mayGetWork").GetBoolean(), p.GetProperty("role").GetString()))
             .Should().Equal(("Anna Meier", "Riviera", true, "Sales rep, changed"), ("Ben Favre", null, false, "Front desk"), ("Olivia Roth", null, true, "Owner"), ("Vera Lang", null, false, "Read-only accountant"));
         people.GetProperty("items").EnumerateArray().Take(2).Select(p => p.GetProperty("mayDo").GetString()).Should().Equal(
@@ -739,6 +742,69 @@ public class AssistantFindTests
             [(true, true), (true, false), (true, true), (false, false)], "whoever may not book a space can be told who does it");
         (await RecordAsync(world.Vera.Client, "colleague", world.Ben.Id)).GetProperty("facts").GetProperty("role").GetString().Should().Be("Front desk");
     }
+
+    /// <summary>
+    /// "Sees all deals" and "may delete" are said as the app decides them: by the rule that every deal is read through, and by the
+    /// answer to a deletion. For every role there is, for permissions the owner chose one by one, and for members from before roles had any.
+    /// </summary>
+    private static async Task RightsAsync(FindWorld world)
+    {
+        static string Own(params string[] permissions) => MemberPermissions.Format(permissions);
+        var memberships = MemberPermissions.Presets.Where(p => p != MemberPermissions.Owner).Select(p => (Name: p.Key, p.Role, Preset: (string?)p.Key, Own: (string?)null))
+            .Concat(new[] { OrgMemberRole.Manager, OrgMemberRole.Member, OrgMemberRole.Viewer }.Select(role => ($"from before presets, {role}", role, (string?)null, (string?)null)))
+            .Concat(new (string, OrgMemberRole, string?, string?)[]
+            {
+                ("a rep who sees all", OrgMemberRole.Member, "sales_rep", Own(MemberPermissions.EditRecords, MemberPermissions.SeeAllDeals)),
+                ("a rep who deletes", OrgMemberRole.Member, "sales_rep", Own(MemberPermissions.EditRecords, MemberPermissions.DeleteRecords)),
+                ("a desk that deletes", OrgMemberRole.Member, "front_desk", Own(MemberPermissions.FrontDesk, MemberPermissions.DeleteRecords)),
+                ("a manager with less", OrgMemberRole.Member, "manager", Own(MemberPermissions.EditRecords, MemberPermissions.FrontDesk)),
+                ("a reader without deals", OrgMemberRole.Viewer, "read_only", Own()),
+            });
+
+        var said = new HashSet<(bool SeesAll, bool MayDelete)>();
+        async Task AsTheAppDecidesAsync((HttpClient Client, Guid Id) person, string name)
+        {
+            var told = (await ReadAsync(await world.Ben.Client.GetAsync("/api/assistant/look/people"))).GetProperty("items").EnumerateArray().Single(p => p.GetProperty("id").GetGuid() == person.Id);
+            bool May(string right) => told.GetProperty(right).GetBoolean();
+            var (seesAll, mayDelete) = (May("seesAllDeals"), May("mayDelete"));
+            said.Add((seesAll, mayDelete));
+
+            seesAll.Should().Be(await world.App.Services.Read(db => db.OrganizationMembers.Where(m => m.OrganizationId == world.Club && m.UserId == person.Id).Any(DealVisibility.SeesAllDeals)), name);
+            (await person.Client.GetAsync($"/api/deals/{world.Hidden["deal"]}")).StatusCode.Should().Be(seesAll ? HttpStatusCode.OK : HttpStatusCode.NotFound, name);
+
+            // What somebody may not work on at all, they may not delete either.
+            var (task, visit) = (Guid.NewGuid(), Guid.NewGuid());
+            await world.App.ChangeAsync(db =>
+            {
+                db.TaskItems.Add(new TaskItem { Id = task, UserId = world.Anna.Id, OrganizationId = world.Club, Title = "Order wine", CreatedAtUtc = Now });
+                db.ClubVisits.Add(new ClubVisit { Id = visit, OrganizationId = world.Club, MemberId = world.Ids["member"], MemberName = "Bruno Aebi", Venue = "Bar", VisitedAtUtc = Now });
+            });
+            foreach (var (address, mayWorkOnIt) in new[] { ($"tasks/{task}", May("mayGetWork")), ($"visits/{visit}", May("mayRunFrontDesk")) })
+                (await person.Client.DeleteAsync($"/api/{address}")).StatusCode.Should().Be(mayWorkOnIt && mayDelete ? HttpStatusCode.NoContent : HttpStatusCode.Forbidden, $"{name}: {address}");
+        }
+
+        await AsTheAppDecidesAsync(world.Olivia, "the owner");
+        foreach (var (name, role, preset, own) in memberships)
+        {
+            await world.App.ChangeAsync(db =>
+            {
+                var vera = db.OrganizationMembers.Single(m => m.OrganizationId == world.Club && m.UserId == world.Vera.Id);
+                (vera.Role, vera.PermissionPreset, vera.Permissions) = (role, preset, own);
+            });
+            await AsTheAppDecidesAsync(world.Vera, name);
+        }
+        said.Should().HaveCount(4, "one says nothing of the other");
+    }
+
+    [Fact]
+    public async Task WhoSeesAllDealsAndWhoMayDeleteIsSaidAsTheAppDecidesIt()
+    {
+        await using var world = await OpenAsync();
+        await RightsAsync(world);
+    }
+
+    [SqlServerFact]
+    public Task WhoSeesAllDealsAndWhoMayDeleteIsSaidAsTheAppDecidesIt_OnSqlServer() => OnSqlServerAsync(RightsAsync);
 
     [Fact]
     public async Task TheChoicesAreTheWorkspacesOwnWords_AndLookingDoesNotMakeAny()

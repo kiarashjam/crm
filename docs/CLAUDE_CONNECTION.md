@@ -83,7 +83,7 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 | What is new, the figures of the recap email, what one colleague did in a period, why leads and deals were lost | `news`, `recap`, `colleague`, `reasons` |
 | Which people of a list are in the workspace already, up to 500 at once | `known` |
 | Calls, notes and emails; who changed what, a new lead and its contact as one line, on request each person once or one kind of record | `activity`, `changes` |
-| The workspace's own words, such as its stages and sources, and who can get work | `GET choices`, `GET people` |
+| The workspace's own words, such as its stages and sources, and the colleagues: who can get work, who may delete records and who sees every deal | `GET choices`, `GET people` |
 
 The same words mean the same in all of them, and what is not known is said to be not known:
 
