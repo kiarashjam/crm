@@ -260,6 +260,7 @@ public class SsoRequirementTests
         invite.StatusCode.Should().Be(HttpStatusCode.OK, await invite.Content.ReadAsStringAsync());
         var inviteId = await club.App.Services.Read(db => db.Invites.Single(i => i.OrganizationId == club.Org).Id);
         await ShouldBeRefusedAsync(await anna.PostAsync($"/api/invites/{inviteId}/resend", null), club.Org);
+        await ShouldBeRefusedAsync(await anna.DeleteAsync($"/api/invites/{inviteId}"), club.Org);
 
         var (outsider, _) = await ConfirmedAsync(club.App, "asks@example.ch");
         (await outsider.PostAsync($"/api/joinrequests/{club.Org}", null)).StatusCode.Should().Be(HttpStatusCode.OK);

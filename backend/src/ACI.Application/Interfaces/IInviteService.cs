@@ -14,6 +14,13 @@ public interface IInviteService
     /// sending is the entire point of the request.
     /// </summary>
     Task<Result<InviteDto>> ResendInviteAsync(Guid inviteId, Guid userId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Takes an open invitation back: its link is answered from then on as one that has run out.
+    /// For whoever manages the team; to anyone outside the workspace the invitation does not
+    /// exist. One that has ended already stays ended, which is a success too.
+    /// </summary>
+    Task<Result> WithdrawInviteAsync(Guid inviteId, Guid userId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<InviteDto>>> ListPendingInvitesAsync(Guid organizationId, Guid userId, CancellationToken ct = default);
     /// <summary>
     /// Accepts with the token from the invitation email. The account must use the invited

@@ -155,4 +155,35 @@ public class InvitesController : ControllerBase
         var result = await _inviteService.ResendInviteAsync(inviteId, userId.Value, ct);
         return result.ToActionResult();
     }
+
+    /// <summary>
+    /// Takes a pending invite back: the link in its email stops working, as one that has expired.
+    /// </summary>
+    /// <remarks>
+    /// Only a member who manages the team (the owner and managers by default) can take one back.
+    /// The same address can be invited again.
+    /// </remarks>
+    /// <param name="inviteId">The pending invite to take back.</param>
+    /// <param name="invites">Finds the invite's workspace, which may require single sign-on of the caller.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <response code="204">The invite has ended, now or before.</response>
+    /// <response code="401">User is not authenticated.</response>
+    /// <response code="403">The caller's role does not let them manage the team.</response>
+    /// <response code="404">Invite not found in a workspace of the caller's.</response>
+    /// <response code="409">Already accepted.</response>
+    [HttpDelete("{inviteId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult> Withdraw(Guid inviteId, [FromServices] IInviteRepository invites, CancellationToken ct)
+    {
+        var userId = _currentUser.UserId;
+        if (userId == null) return Unauthorized();
+        if (await SsoGate.RefusalAsync(HttpContext, (await invites.GetByIdAsync(inviteId, ct))?.OrganizationId, ct) is { } refusal)
+            return (ActionResult)refusal;
+        var result = await _inviteService.WithdrawInviteAsync(inviteId, userId.Value, ct);
+        return result.ToNoContentResult();
+    }
 }

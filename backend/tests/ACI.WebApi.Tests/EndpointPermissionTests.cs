@@ -45,6 +45,7 @@ public class EndpointPermissionTests
         ["OrganizationsController.GenerateWebhookApiKey"] = "OrganizationService: settings.manage",
         ["InvitesController.Create"] = "InviteService: members.manage",
         ["InvitesController.Resend"] = "InviteService: members.manage",
+        ["InvitesController.Withdraw"] = "InviteService: members.manage",
         ["JoinRequestsController.Accept"] = "JoinRequestService: members.manage",
         ["JoinRequestsController.Reject"] = "JoinRequestService: members.manage",
         ["WebhookController.GenerateApiKey"] = "OrganizationService: settings.manage",

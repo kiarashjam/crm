@@ -869,10 +869,18 @@ whose approval takes the deposit.
 | `GET` | `/api/organizations` | List user's orgs |
 | `POST` | `/api/organizations` | Create org |
 | `POST` | `/api/invites/{orgId}` | Invite user to org |
+| `POST` | `/api/invites/{id}/resend` | Send an open invite again, with a new link |
+| `DELETE` | `/api/invites/{id}` | Take an open invite back |
 | `GET` | `/api/invites/pending` | List pending invites |
 | `POST` | `/api/invites/accept` | Accept invite |
 | `POST` | `/api/joinrequests/{orgId}` | Request to join org |
 | `PUT` | `/api/organizations/{id}/claude` | `{ on }`: whether people may use the workspace from Claude with their own account (`settings.manage`, and for `true` also an address of `PLATFORM_ADMIN_EMAILS`); off, the default, ends the connections made in it |
+
+An invite is open for seven days. It ends earlier when a newer one to the same address in the
+same workspace has been emailed (one whose email could not be sent replaces nothing), when one
+of them is accepted, when whoever manages the team takes it back, and when the person is taken
+out of the workspace. The link in its email is then answered as one that has expired
+(400 `Invite.Expired`).
 
 ### Modules: Sales and Club
 

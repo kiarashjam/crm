@@ -99,6 +99,7 @@ public sealed class OrganizationRepository : IOrganizationRepository
         {
             _db.OrganizationMembers.Remove(member);
             await RemoveRecapsAsync(organizationId, userId, ct);
+            await EndInvitesAsync(organizationId, userId, ct);
             await _db.SaveChangesAsync(ct);
         }
     }
@@ -111,6 +112,13 @@ public sealed class OrganizationRepository : IOrganizationRepository
     private async Task RemoveRecapsAsync(Guid organizationId, Guid userId, CancellationToken ct) =>
         _db.RecapSubscriptions.RemoveRange(await _db.RecapSubscriptions.IgnoreQueryFilters()
             .Where(s => s.OrganizationId == organizationId && s.UserId == userId).ToListAsync(ct));
+
+    /// <summary>The invitations still open to someone leaving end with it: they come back with a new one only.</summary>
+    private async Task EndInvitesAsync(Guid organizationId, Guid userId, CancellationToken ct)
+    {
+        var email = await _db.Users.Where(u => u.Id == userId).Select(u => u.Email).FirstOrDefaultAsync(ct);
+        if (email != null) await _db.EndInvitesAsync(organizationId, email, ct);
+    }
 
     public async Task<MemberHandOver> RemoveMemberAsync(Guid organizationId, Guid userId, Guid handOverToUserId, Guid actingUserId, CancellationToken ct = default)
     {
@@ -163,6 +171,7 @@ public sealed class OrganizationRepository : IOrganizationRepository
 
             _db.OrganizationMembers.Remove(member);
             await RemoveRecapsAsync(organizationId, userId, ct);
+            await EndInvitesAsync(organizationId, userId, ct);
             await _db.SaveChangesAsync(ct);
             handedOver = new MemberHandOver(
                 leads.Select(l => (l.Id, l.Name)).ToList(),
