@@ -142,7 +142,7 @@ public sealed partial class AssistantClub : IAssistantClub
         var ev = found.Value;
         var invited = (await _invitations.ListAsync(organizationId, id, ct)).Value.Invitations.ToDictionary(i => i.MemberId);
         var list = (await _events.RegistrationsAsync(organizationId, id, ct)).Value;
-        // A place a member gave back is told by the invitation, or by the place they took since. The invitation does not say when.
+        // A place a member gave back is told once: by the place they took since, or beside their invitation, which does not say when.
         var elsewhere = list.Where(r => r.Status != RegistrationStatuses.Cancelled).Select(r => r.MemberId).OfType<Guid>().Concat(invited.Keys).ToHashSet();
         var givenBack = list.Where(r => r.Status == RegistrationStatuses.Cancelled).ToLookup(r => r.MemberId);
         var people = list
@@ -150,8 +150,13 @@ public sealed partial class AssistantClub : IAssistantClub
             .Select(ClubGuestLook.Of)
             .Concat(invited.Values
                 .Where(i => i.State is InvitationStates.Declined or InvitationStates.NoAnswer or InvitationStates.Cancelled)
-                .Select(i => new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(i.State), null, null, i.InvitedAtUtc, null)
-                    .GivenBack(i.State == InvitationStates.Cancelled ? givenBack[i.MemberId].MaxBy(r => r.CancelledAtUtc) : null)))
+                .Select(i =>
+                {
+                    var last = givenBack[i.MemberId].MaxBy(r => r.CancelledAtUtc);
+                    // Whom the club put on the list has not answered, and still gave a place back. One from before the invitation is over.
+                    var cancelled = i.State == InvitationStates.Cancelled || (i.State == InvitationStates.NoAnswer && last?.CancelledAtUtc > i.InvitedAtUtc);
+                    return new ClubGuestLook(null, i.MemberName, i.MemberId, LookInput.Plain(cancelled ? InvitationStates.Cancelled : i.State), null, null, i.InvitedAtUtc, null).GivenBack(cancelled ? last : null);
+                }))
             .Where(p => state == null || p.State == state)
             .OrderBy(p => Array.IndexOf(GuestStates, p.State)).ThenBy(p => p.WaitingPlace)
             .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id ?? p.MemberId).ToList();
@@ -297,15 +302,17 @@ public sealed partial class AssistantClub : IAssistantClub
         var marks = (await _db.ClubRenewals.AsNoTracking().Where(r => r.OrganizationId == organizationId && versions.Contains(r.Version))
             .Select(r => new { r.MemberId, r.Version, r.Stage, r.StageSetByName, r.StageSetAtUtc }).ToListAsync(ct)).ToLookup(r => (r.MemberId, (Guid?)r.Version, r.Stage));
         var renewed = cards.Where(c => c.Stage == RenewalStages.Renewed && c.Source == RenewalSources.Membership).Select(c => c.MemberId).ToList();
-        var until = await _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId && renewed.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.RenewsAtUtc, ct);
+        var endsNow = await _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId && renewed.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.RenewsAtUtc, ct);
         var renewals = cards.Select(c =>
         {
             // Whoever marked somebody as contacted did not renew them: a mark that the records overrule is not the stage.
             var mark = c.StageSetByHand ? marks[(c.MemberId, c.Version, c.Stage)].FirstOrDefault() : null;
+            // Of two renewals the earlier one has its own new end: that of the member is the latest.
+            DateTime? until = c.Stage == RenewalStages.Renewed && c.Source == RenewalSources.Membership ? c.RenewedUntilUtc ?? endsNow[c.MemberId] : null;
             return new ClubRenewalLook(
                 c.MemberId, c.Name, c.Tier, c.MemberStatus, c.Source, c.SubscriptionId, c.SubscriptionName, RegionalSettings.TodayIn(zone, c.EndsAtUtc), c.EndsAtUtc, c.DaysLeft,
-                until.TryGetValue(c.MemberId, out var next) && c.Stage == RenewalStages.Renewed && c.Source == RenewalSources.Membership && next > c.EndsAtUtc ? RegionalSettings.TodayIn(zone, next) : null,
-                LookInput.Plain(c.Stage), c.StageSetByHand, mark?.StageSetByName, mark?.StageSetAtUtc, c.OwnerName, c.LastContactAtUtc, InTouch(c.LastContactKind), c.Note != null, c.Version);
+                until > c.EndsAtUtc ? RegionalSettings.TodayIn(zone, until.Value) : null,
+                LookInput.Plain(c.Stage), mark != null, mark?.StageSetByName, mark?.StageSetAtUtc, c.OwnerName, c.LastContactAtUtc, InTouch(c.LastContactKind), c.Note != null, c.Version);
         }).ToList();
         return Page(question, renewals, r => r.Stage) with { From = from, To = end };
     }

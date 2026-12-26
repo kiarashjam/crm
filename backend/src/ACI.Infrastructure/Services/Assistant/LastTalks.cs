@@ -173,20 +173,24 @@ internal static class LastTalks
         var deals = db.Deals.VisibleTo(db, userId, organizationId);
         var contracts = (await These(db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId && (c.SentAtUtc != null || c.ClientSignedAtUtc != null) && (c.DealId == null || deals.Any(d => d.Id == c.DealId))),
                 records, c => (c.LeadId != null && records.Contains(c.LeadId.Value)) || (c.DealId != null && records.Contains(c.DealId.Value)))
-            .Select(c => new { c.LeadId, c.DealId, c.SentAtUtc, c.ClientSignedAtUtc, Who = db.Users.Where(u => u.Id == (c.SentByUserId ?? c.CreatedByUserId)).Select(u => u.Name).FirstOrDefault() }).ToListAsync(ct))
-            .SelectMany(c => new[] { c.LeadId, c.DealId }.OfType<Guid>().Select(id => (Id: id,
-                Talk: new LastTalk(c.SentAtUtc, LookText.Join(", ", "contract sent", c.Who), c.ClientSignedAtUtc is DateTime signed ? (signed, "signed our contract") : null)))).ToLookup(c => c.Id, c => c.Talk);
+            .Select(c => new
+            {
+                c.LeadId, c.DealId, Who = db.Users.Where(u => u.Id == (c.SentByUserId ?? c.CreatedByUserId)).Select(u => u.Name).FirstOrDefault(),
+                Days = new ContractDays(c.LeadId, c.Status, c.CreatedAtUtc, c.SentAtUtc, c.FirstViewedAtUtc, c.ClientSignedAtUtc, c.CounterSignedAtUtc, c.UpdatedAtUtc),
+            }).ToListAsync(ct))
+            .SelectMany(c => new[] { c.LeadId, c.DealId }.OfType<Guid>().Select(id => (Id: id, c.Days,
+                Talk: new LastTalk(c.Days.SentAtUtc, LookText.Join(", ", "contract sent", c.Who), c.Days.ClientSignedAtUtc is DateTime signed ? (signed, "signed our contract") : null)))).ToLookup(c => c.Id);
         var leads = await db.Leads.AsNoTracking().Where(l => l.OrganizationId == organizationId && records.Contains(l.Id) && (l.LastContactedAt != null || l.PipelineState != null))
             .Select(l => new { l.Id, l.LastContactedAt, l.PipelineState }).ToDictionaryAsync(l => l.Id, ct);
         var today = RegionalSettings.TodayIn(zone, DateTime.UtcNow);
         return records.Distinct().ToDictionary(id => id, id =>
         {
-            var last = on[id].Select(e => e.Talk).Concat(contracts[id]).Aggregate(LastTalk.None, (one, another) => one.And(another));
+            var last = on[id].Select(e => e.Talk).Concat(contracts[id].Select(c => c.Talk)).Aggregate(LastTalk.None, (one, another) => one.And(another));
             if (!leads.TryGetValue(id, out var lead)) return last;
             LastTalk ByTracker(DateOnly day, string how) => new(RegionalSettings.StartOfDayUtc(day, zone), $"{how} (from the tracker)");
             if (LeadTracker.LastContact(lead.PipelineState, today) is { } said) { var talk = ByTracker(said.Day, said.How); last = last.And(said.Reached ? talk with { Spoke = talk.At, Reached = talk.At } : talk with { Tried = true }); }
-            // Where CadenceE has the contract itself, its day is the right one: that of the tracker can be typed.
-            if (!contracts[id].Any() && LeadTracker.Contract(lead.PipelineState)?.Sent is DateOnly sent && sent <= today) last = last.And(ByTracker(sent, "contract sent"));
+            // Where a contract of CadenceE stands, its day is the right one: that of the tracker can be typed.
+            if (LeadTracker.Contract(lead.PipelineState)?.Sent is DateOnly sent && sent <= today && ContractStand.Of(contracts[id].Select(c => c.Days), lead.PipelineState, zone)!.ByTracker) last = last.And(ByTracker(sent, "contract sent"));
             // The app moves this day with every entry of the team, also with a meeting nobody came to. Such an entry says itself what it was.
             return lead.LastContactedAt is DateTime noted && !on[id].Any(e => e.Type != "note" && (e.At - noted).Duration() <= ActivityFacts.ClockSkew) ? last.And(new(noted, "how is not known") { Spoke = noted, Reached = noted }) : last;
         });

@@ -281,6 +281,11 @@ public class AssistantClubChangesTests
         var ends = await world.App.Services.Read(db => db.ClubMembers.Single(m => m.Id == anna).RenewsAtUtc);
         $"{renewed[anna].GetProperty("stage")}, {renewed[anna].GetProperty("ends")}, {renewed[anna].GetProperty("renewedUntil")}, by {renewed[anna].GetProperty("markedBy")}".Should()
             .Be($"Renewed, {cards[anna].GetProperty("ends")}, {ends:yyyy-MM-dd}, by {ClaudeDoor.Owner}");
+        // Renewed again: the earlier card keeps the end that it was renewed to.
+        await world.App.ChangeAsync(db => { var her = db.ClubMembers.Single(m => m.Id == anna); her.RenewsAtUtc = her.RenewsAtUtc.AddYears(1); });
+        var twice = Items(await AnswerAsync(await claude.PostAsync("/api/assistant/look/club", Body(new { what = "renewals" })))).First(c => c.GetProperty("memberId").GetGuid() == anna);
+        twice.GetProperty("renewedUntil").GetString().Should().Be($"{ends:yyyy-MM-dd}", "that is what this card was renewed to");
+        await world.App.ChangeAsync(db => db.ClubMembers.Single(m => m.Id == anna).RenewsAtUtc = ends);
         foreach (var name in new[] { "renewedUntil", "markedBy", "markedAt", "lastContactIs" }) renewed[beat].TryGetProperty(name, out var none).Should().Be(none.ValueKind == JsonValueKind.Null, name);
         await world.App.ChangeAsync(db => db.ClubMembers.Single(m => m.Id == beat).Status = "Resigned");
 
@@ -292,6 +297,7 @@ public class AssistantClubChangesTests
         await world.App.ChangeAsync(db => { var her = db.ClubMembers.Single(m => m.Id == carla); her.RenewsAtUtc = her.RenewsAtUtc.AddYears(1); });
         var moved = Items(await AnswerAsync(await claude.PostAsync("/api/assistant/look/club", Body(new { what = "renewals", from = Named(-10) })))).Single(c => c.GetProperty("memberId").GetGuid() == carla);
         (moved.GetProperty("stage").GetString(), moved.TryGetProperty("markedBy", out var by) && by.ValueKind != JsonValueKind.Null, moved.GetProperty("renewedUntil").GetString()!.CompareTo(moved.GetProperty("ends").GetString()) > 0).Should().Be(("Renewed", false, true));
+        (moved.GetProperty("setByHand").GetBoolean(), renewed[anna].GetProperty("setByHand").GetBoolean()).Should().Be((false, true), "nobody marked Carla as renewed");
 
         (await world.App.Services.Read(db => db.ClubRenewals.OrderBy(r => r.Stage).Select(r => $"{r.Stage} by {r.StageSetByName}").ToList())).Should().Equal("contacted by membership_director@example.com", $"renewed by {ClaudeDoor.Owner}");
         (await world.App.Services.Read(db => db.AuditEvents.Where(e => e.Action == "updated" && e.Summary.StartsWith("Renewal")).Select(e => e.EntityLabel + ": " + e.Summary).ToList())).Should().Equal("Carla Keller: Renewal marked contacted");

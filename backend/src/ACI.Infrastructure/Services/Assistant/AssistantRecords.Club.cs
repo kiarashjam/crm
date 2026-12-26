@@ -301,7 +301,7 @@ public sealed partial class AssistantRecords
             .Select(c => new
             {
                 c.Id, c.Name, c.Seats, c.Status, c.RenewsAtUtc, c.NotRenewing, Why = c.NotRenewing && c.NotRenewingReason != null && c.NotRenewingReason != "", c.EndedAtUtc, Fee = c.DuesSubscriptionId != null,
-                Notes = c.Notes != null && c.Notes != "" ? "notes stand on the company's page" : null,
+                Notes = c.Notes != null && c.Notes != "" ? "notes are entered, which no page of the app shows" : null,
             }).ToListAsync(ct);
         var running = all.Where(c => c.Status == CorporateMembershipStatuses.Active).ToList();
         if (running.Count == 0)

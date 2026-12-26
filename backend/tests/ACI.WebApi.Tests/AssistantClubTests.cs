@@ -208,37 +208,39 @@ public class AssistantClubTests
         // Said yes to the invitation, and gave the place back.
         members["Gila"] = await MemberAsync(owner, "Gila");
         await CancelAsync(await JoinAsync(new { memberId = members["Gila"] }));
+        // Neither answered the invitation. The club put both on the list, and gave their places back: Hugo's after he was invited, Ida's before.
+        foreach (var name in new[] { "Hugo", "Ida" }) await CancelAsync(await JoinAsync(new { memberId = members[name] = await MemberAsync(owner, name) }));
         await app.ChangeAsync(db =>
         {
             foreach (var place in db.ClubEventRegistrations.Where(r => r.Status == "Cancelled")) place.CancelledAtUtc = Day(-1, place.MemberId == members["Fritz"] ? 9 : 10);
-            foreach (var (name, said) in new[] { ("Carla", "coming"), ("Dora", "declined"), ("Emil", "none"), ("Gila", "coming") })
+            foreach (var (name, said) in new[] { ("Carla", "coming"), ("Dora", "declined"), ("Emil", "none"), ("Gila", "coming"), ("Hugo", "none"), ("Ida", "none") })
                 db.ClubEventInvitations.Add(new ClubEventInvitation
                 {
                     Id = Guid.NewGuid(), OrganizationId = club, EventId = id, MemberId = members[name], MemberName = $"{name} Keller", Email = $"{name}@example.com",
-                    TokenHash = name, Answer = said, InvitedAtUtc = Now, UpdatedAtUtc = Now,
+                    TokenHash = name, Answer = said, InvitedAtUtc = name == "Hugo" ? Day(-2) : Now, UpdatedAtUtc = Now,
                 });
         });
 
         var answer = await LookAsync(owner, new { what = "event", id });
 
         Items(answer).Select(p => $"{p.GetProperty("name")}: {p.GetProperty("state")}").Should().Equal(
-            "Anna Keller: Reserved", "Beat Keller: Reserved", "Gast: Reserved", "Carla Keller: Waitlisted", "Dora Keller: Declined", "Emil Keller: No answer", "Fritz Keller: Cancelled", "Gila Keller: Cancelled");
-        Groups(answer).Should().Be("Reserved 3, Cancelled 2, Declined 1, No answer 1, Waitlisted 1");
+            "Anna Keller: Reserved", "Beat Keller: Reserved", "Gast: Reserved", "Carla Keller: Waitlisted", "Dora Keller: Declined", "Emil Keller: No answer", "Ida Keller: No answer", "Fritz Keller: Cancelled", "Gila Keller: Cancelled", "Hugo Keller: Cancelled");
+        Groups(answer).Should().Be("Cancelled 3, Reserved 3, No answer 2, Declined 1, Waitlisted 1");
         // When a place was given back and who entered it is said of those who are not coming, and never of Beat, who took another one.
         Items(answer).Where(p => p.TryGetProperty("cancelledAt", out _)).Select(p => $"{p.GetProperty("name")}: {p.GetProperty("cancelledAt").GetDateTime() == Day(-1, p.GetProperty("memberId").GetGuid() == members["Fritz"] ? 9 : 10)}, {p.GetProperty("cancelledBy")}")
-            .Should().Equal($"Fritz Keller: True, {ClaudeDoor.Owner}", $"Gila Keller: True, {ClaudeDoor.Owner}");
+            .Should().Equal($"Fritz Keller: True, {ClaudeDoor.Owner}", $"Gila Keller: True, {ClaudeDoor.Owner}", $"Hugo Keller: True, {ClaudeDoor.Owner}");
         answer.GetRawText().Should().NotContain("private matter");
         (Items(answer)[2].GetProperty("broughtBy").GetString(), Items(answer)[2].GetProperty("broughtById").GetGuid()).Should().Be(("Anna Keller", members["Anna"]));
         Items(answer).Select(p => p.GetProperty("reachable").ValueKind).Distinct().Should().Equal(JsonValueKind.Null, JsonValueKind.True);
         // The colleague who entered it signs in under an address, which is their name in this workspace.
         answer.GetRawText().Replace(ClaudeDoor.Owner, "").Should().NotContain("@", "that the event's page says how to write to a guest is said, and not how");
         Items(answer)[3].GetProperty("waitingPlace").GetInt32().Should().Be(1);
-        answer.GetProperty("invited").GetInt32().Should().Be(4);
+        answer.GetProperty("invited").GetInt32().Should().Be(6);
         answer.GetProperty("tellsThem").GetBoolean().Should().BeFalse("this server has no mail server, so whoever gets a seat hears nothing of it");
         var ev = answer.GetProperty("event");
         (ev.GetProperty("seats").GetInt32(), ev.GetProperty("taken").GetInt32(), ev.GetProperty("seatsLeft").GetInt32(), ev.GetProperty("waiting").GetInt32()).Should().Be((3, 3, 0, 1));
         answer.GetProperty("expected").GetDecimal().Should().BeInRange(0.1m, 3);
-        Names(await LookAsync(owner, new { what = "event", id, state = "no answer" })).Should().Equal("Emil Keller");
+        Names(await LookAsync(owner, new { what = "event", id, state = "no answer" })).Should().Equal("Emil Keller", "Ida Keller");
         Names(await LookAsync(owner, new { what = "event", id, take = 3, page = 2 })).Should().Equal("Carla Keller", "Dora Keller", "Emil Keller");
 
         await app.ChangeAsync(db => { var concert = db.ClubEvents.Single(); (concert.StartAtUtc, concert.EndAtUtc) = (Day(-5, 18), Day(-5, 21)); });
@@ -726,18 +728,18 @@ public class AssistantClubTests
         Names(await LookAsync(owner, new { what = "company_memberships", from = Named(1), to = Named(500) })).Should().Equal("Seats");
 
         // The company's own page says the same, of the one that runs, and never "renews" of one that does not.
-        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}, notes stand on the company's page, no fee is entered$");
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: 20[0-9-]{8}, notes are entered, which no page of the app shows, no fee is entered$");
         await app.ChangeAsync(db =>
         {
             var ending = db.ClubCorporateMemberships.Single(m => m.Id == seats);
             (ending.NotRenewing, ending.NotRenewingReason, ending.DuesSubscriptionId) = (true, "They move to Basel", Guid.NewGuid());
         });
-        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}, why stands on the company's page, notes stand on the company's page, the fee stands on the company's page$");
+        (await OnThePageAsync()).Should().MatchRegex("^Seats, Active, 1 of 3 seats taken, renews: no, it ends on 20[0-9-]{8}, why stands on the company's page, notes are entered, which no page of the app shows, the fee stands on the company's page$");
         var ends = await LookAsync(owner, new { what = "company_memberships", state = "active" });
         (Items(ends)[0].GetProperty("feeEntered").GetBoolean(), Items(ends)[0].GetProperty("whyWritten").GetBoolean()).Should().Be((true, true));
         ends.GetRawText().Should().NotContain("Basel");
         await app.ChangeAsync(db => db.ClubCorporateMemberships.Remove(db.ClubCorporateMemberships.Single(m => m.Id == seats)));
-        (await OnThePageAsync()).Should().Be($"Over, Ended on {Named(0)}, notes stand on the company's page");
+        (await OnThePageAsync()).Should().Be($"Over, Ended on {Named(0)}, notes are entered, which no page of the app shows");
 
         async Task<string?> OnThePageAsync() => (await AnswerAsync(await owner.GetAsync($"/api/assistant/look/record/company/{company}"))).GetProperty("facts").GetProperty("clubMembership").GetString();
     }

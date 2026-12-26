@@ -610,6 +610,7 @@ public class AssistantToDoTests
             With("Paul Paper", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-4), contractSigned = "pending" });
             With("Dora Declined", ContractStatuses.Declined, new { contractStatus = "yes", contractSentDate = Day(-3), contractSigned = "pending" });
             With("Sina Signed", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-20), contractSigned = "yes", signatureDate = Day(-2) });
+            With("Uwe Undated", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-5), contractSigned = "yes" });
             // The tracker still tells of the one that was withdrawn, or of a day that nobody put down.
             With("Olaf Old", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-20), contractSigned = "pending" });
             With("Tom Sameday", ContractStatuses.Voided, new { contractStatus = "yes", contractSentDate = Day(-10), contractSigned = "pending" });
@@ -634,19 +635,22 @@ public class AssistantToDoTests
         ByTracker(await LeavesAsync(team.Rep, "contracts_out", new { status = "declined" }, "person", "Dora Declined")).Should().Equal(DidNotSign("Vera No", 20));
 
         // Their page and the next step say the same as the list.
-        async Task<(string? Contract, string? Next)> PageAsync(string name)
+        async Task<(string? Contract, string? Next, string? Last)> PageAsync(string name)
         {
             var facts = (await AnswerOf(await team.Rep.GetAsync($"/api/assistant/look/record/lead/{ids[name]}"))).GetProperty("facts");
-            return (facts.GetProperty("contract").GetString(), facts.GetProperty("nextStep").GetString());
+            return (facts.GetProperty("contract").GetString(), facts.GetProperty("nextStep").GetString(), facts.GetProperty("lastContact").GetString());
         }
-        var (contract, next) = await PageAsync("Paul Paper");
+        var here = $"{Day(-20)}, contract sent, Olga Owner";
+        var (contract, next, last) = await PageAsync("Paul Paper");
         contract.Should().Be($"has had our contract since {Day(-4)} (4 days), by the tracker, and has not signed");
         next.Should().NotStartWith("Record the contract decision");
+        last.Should().Be($"{Day(-4)}, contract sent (from the tracker)", "whoever has a contract since then was written to on that day");
         (await PageAsync("Sina Signed")).Contract.Should().Be($"signed on {Day(-2)}, by the tracker");
+        (await PageAsync("Uwe Undated")).Should().Be(("the tracker says that they signed, but not when", "Record the signature date.", $"{Day(-5)}, contract sent (from the tracker)"));
         foreach (var name in new[] { "Olaf Old", "Tom Sameday", "Nina Noday", "Vera No" })
         {
-            (contract, next) = await PageAsync(name);
-            contract.Should().Be($"voided on {Day(-10)}", name);
+            (contract, next, last) = await PageAsync(name);
+            (contract, last).Should().Be(($"voided on {Day(-10)}", here), name);
             next.Should().StartWith(name == "Vera No" ? "Record why they dropped out" : "Record the contract decision", name);
         }
 

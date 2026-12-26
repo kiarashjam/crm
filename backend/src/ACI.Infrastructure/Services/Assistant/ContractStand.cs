@@ -19,7 +19,7 @@ internal sealed record ContractDays(Guid? LeadId, string Status, DateTime Create
     } ?? UpdatedAtUtc;
 }
 
-/// <summary>How our contract with a lead stands: by the contract itself, or where CadenceE has none, by the tracker.</summary>
+/// <summary>How our contract with a lead stands: by the contract itself, or by the tracker where CadenceE has none, or one that has ended and another one went out since.</summary>
 /// <param name="Status">One of <see cref="ContractStatuses"/>, and never a draft.</param>
 /// <param name="Since">As <see cref="ContractDays.Since"/>; null when the tracker names no day.</param>
 internal sealed record ContractStand(string Status, DateTime? Since, DateTime? Opened = null, bool ByTracker = false)
@@ -34,7 +34,7 @@ internal sealed record ContractStand(string Status, DateTime? Since, DateTime? O
         var stand = newest == null ? null : new ContractStand(newest.Status, newest.Since, newest.FirstViewedAtUtc);
         if (stand is { HasEnded: false } || LeadTracker.Contract(tracker) is not { } said) return stand;
         var day = said.Signed ? said.SignedOn : said.Sent;
-        if (stand != null && !(day > RegionalSettings.TodayIn(zone, stand.Since!.Value))) return stand;
+        if (stand != null && !((day ?? said.Sent) > RegionalSettings.TodayIn(zone, stand.Since!.Value))) return stand;
         return new(said.Signed ? ContractStatuses.Countersigned : ContractStatuses.Sent, day is DateOnly on ? RegionalSettings.StartOfDayUtc(on, zone) : null, ByTracker: true);
     }
 
@@ -80,8 +80,8 @@ internal sealed record ContractStand(string Status, DateTime? Since, DateTime? O
         if (contract?.WaitsForUs == true) return new(4, "countersign", "Countersign the contract. They have signed it.", "Their signature is there, and ours is missing.", 89);
         // One that has ended still stands on the tracker as sent, and the decision is to be made again.
         if (contract?.HasEnded == true) return LeadNextStep.For(null, false, lastContact, today, from: 3)! with { Because = "The contract has ended, and nothing was decided since." };
-        // A tracker that names no day of the contract is to be filled in, as the app says.
-        if (contract?.Since != null) return From(contract.WaitsForThem ? 4 : 5);
+        // A tracker that names no day of the contract is to be filled in.
+        if (contract != null) return From(contract.Since == null ? 3 : contract.WaitsForThem ? 4 : 5);
         if (step?.Kind != FirstCall || (talk.Spoke == null && !talk.Tried)) return step;
         // As if the talk stood on the tracker too, but below a first call: nobody waits for an old talk to be put down there.
         return talk.Spoke != null
