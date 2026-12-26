@@ -41,4 +41,5 @@ export const claude: Translation<typeof en> = {
   'claude.teamClose': 'Fermer cet espace de travail à Claude ? Toutes les personnes qui l’ont connecté ici avec leur propre compte sont déconnectées immédiatement.',
   'claude.teamCloseForGood': 'Fermer cet espace de travail à Claude ? Toutes les personnes qui l’ont connecté ici avec leur propre compte sont déconnectées immédiatement. Seule l’équipe de CadenceE peut le rouvrir.',
   'claude.yours': 'Votre propre connexion',
+  'claude.sharedKey': 'Toute personne qui a cette clé lit l’espace de travail comme son propriétaire, y compris les affaires privées qu’elle ne peut pas ouvrir elle-même. La clé fonctionne jusqu’à ce que vous en créiez une nouvelle.',
 };

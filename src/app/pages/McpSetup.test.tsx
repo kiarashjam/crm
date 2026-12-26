@@ -1,6 +1,7 @@
 // Settings › Claude: the switch that opens a workspace to people's own Claude. It shows only
 // where the server lets people connect that way, says what closing does before it closes, and
-// is there to read for someone who may not change the settings. The shared key stays below it.
+// is there to read for someone who may not change the settings. The shared key stays below it,
+// with a word beside the button that makes it on what it opens.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -21,6 +22,7 @@ const { ClaudeSection } = await import('./McpSetup');
 const BASE = 'http://api.test';
 let open: boolean | null;
 let mayOpen: boolean;
+let hasMcpApiKey: boolean;
 let asked: boolean;
 let saved: unknown[];
 
@@ -29,10 +31,11 @@ beforeEach(() => {
   vi.stubEnv('VITE_API_URL', BASE);
   open = false;
   mayOpen = true;
+  hasMcpApiKey = true;
   asked = false;
   saved = [];
   server.use(
-    http.get(`${BASE}/api/webhook/organizations/org-1`, () => HttpResponse.json({ hasMcpApiKey: true })),
+    http.get(`${BASE}/api/webhook/organizations/org-1`, () => HttpResponse.json({ hasMcpApiKey })),
     // null: this server lets nobody connect that way.
     http.get(`${BASE}/api/assistant`, () => {
       asked = true;
@@ -119,5 +122,17 @@ describe('Claude for the team', () => {
     expect(await screen.findByText('Create the key for Lake Club')).toBeInTheDocument();
     await waitFor(() => expect(asked).toBe(true));
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  });
+});
+
+describe('the shared key', () => {
+  it.each([
+    ['Generate API key', false],
+    ['Make a new key', true],
+  ])('says beside “%s” what whoever has it reads, and for how long', async (button, there) => {
+    hasMcpApiKey = there;
+    show(PERMISSION.ManageSettings);
+    expect(await screen.findByRole('button', { name: button })).toBeInTheDocument();
+    expect(screen.getByText(/reads the workspace as its owner does, including private deals they may not open themselves\. The key works until you make a new one/)).toBeInTheDocument();
   });
 });

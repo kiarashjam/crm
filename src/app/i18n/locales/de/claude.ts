@@ -41,4 +41,5 @@ export const claude: Translation<typeof en> = {
   'claude.teamClose': 'Diesen Arbeitsbereich für Claude schliessen? Alle, die Claude hier mit ihrem eigenen Konto verbunden haben, werden sofort getrennt.',
   'claude.teamCloseForGood': 'Diesen Arbeitsbereich für Claude schliessen? Alle, die Claude hier mit ihrem eigenen Konto verbunden haben, werden sofort getrennt. Nur das Team von CadenceE kann ihn wieder öffnen.',
   'claude.yours': 'Ihre eigene Verbindung',
+  'claude.sharedKey': 'Wer diesen Schlüssel hat, liest den Arbeitsbereich wie die Inhaberin oder der Inhaber, auch private Deals, die er oder sie selbst nicht öffnen darf. Der Schlüssel gilt, bis Sie einen neuen erstellen.',
 };

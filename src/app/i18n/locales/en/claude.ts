@@ -41,4 +41,5 @@ export const claude = {
   'claude.teamClose': 'Close this workspace to Claude? Everyone who connected it here with their own account is disconnected at once.',
   'claude.teamCloseForGood': 'Close this workspace to Claude? Everyone who connected it here with their own account is disconnected at once. Only the CadenceE team can open it again.',
   'claude.yours': 'Your own connection',
+  'claude.sharedKey': 'Whoever has this key reads the workspace as its owner does, including private deals they may not open themselves. The key works until you make a new one.',
 } satisfies Record<string, Message>;

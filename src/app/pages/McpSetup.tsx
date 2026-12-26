@@ -85,6 +85,7 @@ function ClaudeForTeam({ organizationId, canManage }: { organizationId: string; 
 }
 
 export function ClaudeSection() {
+  const { t } = useT();
   const { currentOrg } = useOrg();
   const [info, setInfo] = useState<WebhookInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,6 +216,12 @@ export function ClaudeSection() {
                     <p className="text-sm text-slate-600 mt-3 leading-relaxed">
                       This key opens only {orgName}, and only for AI assistants: it can read every lead, contact, deal and task, so keep it out of websites and shared documents. It is not the lead webhook key. It is shown once, when you make it; making a new one disconnects assistants until you paste the new value.
                     </p>
+                    {canGenerate && (
+                      <p className="mt-3 flex items-start gap-2 text-sm font-medium text-amber-900 leading-relaxed">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" aria-hidden="true" />
+                        {t('claude.sharedKey')}
+                      </p>
+                    )}
                     <div className="mt-4">
                       <KeyPanel
                         apiKey={apiKey}
