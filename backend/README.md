@@ -157,10 +157,11 @@ workspaces, so the password still signs in and works in the person's other works
 this workspace answers every request from a session that did not begin with single sign-on
 with `403` and `errorCode` `Sso.Required` (plus `organizationId`) — by `X-Organization-Id`, by
 its id in the route, and through its invitations and join requests. The person's own account
-(`/api/auth/*`, `/api/settings`, their workspace list and invitations) stays open, and
-`GET /api/organizations` marks the workspaces that would refuse the session
-(`ssoSignInNeeded`). Sessions already open are refused at once (the policy is cached for 30
-seconds per instance).
+(`/api/auth/*`, `/api/settings`, their workspace list and invitations, and letting Claude in) stays
+open, but for what stands there and needs a workspace: which of its recap emails they get
+(`/api/settings/recaps`). `GET /api/organizations` marks the workspaces that would refuse the
+session (`ssoSignInNeeded`). Sessions already open are refused at once (the policy is cached for 30
+seconds per instance), Claude's too when the person had signed in another way to allow them.
 
 **Passkeys.** Each ceremony is two calls: options for `navigator.credentials`, then the
 browser's answer with the ceremony's id (binary fields base64url). Fido2NetLib verifies the
@@ -188,7 +189,8 @@ A person can let Claude use their workspaces as them (`/api/assistant`, not the 
 below), each with a connection of its own. Such a session is an ordinary token of ten minutes with a
 mark, and `AssistantGate` lets it reach only the addresses in `AssistantAddresses`: a new endpoint is
 closed to it until somebody adds it there. Those under `/api/assistant/look/` are made for it: the
-search, any record, lists and figures. Closed until `ASSISTANT_HUB_URL` is set. All of it is in
+search, any record, lists and figures. The workspace's rules hold for them as for the rest, single
+sign-on too. Closed until `ASSISTANT_HUB_URL` is set. All of it is in
 [docs/CLAUDE_CONNECTION.md](../docs/CLAUDE_CONNECTION.md).
 
 ### Editing a lead, deal, contact or company

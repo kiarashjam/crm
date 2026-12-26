@@ -1,5 +1,6 @@
 using ACI.Application.Common;
 using ACI.Application.Interfaces;
+using ACI.WebApi.Filters;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ACI.WebApi.Middleware;
@@ -18,18 +19,26 @@ namespace ACI.WebApi.Middleware;
 /// </para>
 /// <para>
 /// Must follow <see cref="OrganizationAccessMiddleware"/>, so a forged header has been dropped
-/// already. The person's own account (sign-in, 2FA, passkeys, preferences), the list of their
-/// workspaces and their own invitations stay open: from there they sign in again with single
-/// sign-on, or pick another workspace.
+/// already, and <see cref="AssistantGate"/>, which writes the workspace of a session of Claude's
+/// over it; that session began with the sign-in the person had when they allowed it. The person's
+/// own account (sign-in, 2FA, passkeys, preferences), the list of their workspaces, their own
+/// invitations and the page that lets Claude in stay open: from there they sign in again with
+/// single sign-on, or pick another workspace. Whatever needs a workspace is checked, also where
+/// it stands among those.
 /// </para>
 /// </remarks>
 public sealed class SsoRequirementMiddleware
 {
     private const StringComparison Ignore = StringComparison.OrdinalIgnoreCase;
 
-    private static readonly string[] OwnAccountPrefixes = ["/api/auth", "/api/settings", "/api/assistant"];
+    private static readonly string[] OwnAccountPrefixes = ["/api/auth", "/api/settings"];
 
-    private static readonly string[] OwnAccountPaths = ["/api/organizations", "/api/invites/pending", "/api/invites/accept"];
+    private static readonly string[] OwnAccountPaths =
+    [
+        "/api/organizations", "/api/invites/pending", "/api/invites/accept",
+        // The door for Claude itself, address by address: what it looks up and changes below is the workspace's.
+        "/api/assistant", "/api/assistant/allow", "/api/assistant/connect", "/api/assistant/session",
+    ];
 
     private readonly RequestDelegate _next;
     private readonly ILogger<SsoRequirementMiddleware> _logger;
@@ -45,7 +54,7 @@ public sealed class SsoRequirementMiddleware
         if (currentUser.IsAuthenticated
             && currentUser.UserId is { } userId
             && currentUser.CurrentOrganizationId is { } organizationId
-            && !IsOwnAccount(context.Request))
+            && !IsOwnAccount(context))
         {
             var method = SignInMethods.Of(context.User);
             if (await sso.RefusalAsync(organizationId, userId, method, context.RequestAborted) is { } workspace)
@@ -61,10 +70,12 @@ public sealed class SsoRequirementMiddleware
         await _next(context);
     }
 
-    private static bool IsOwnAccount(HttpRequest request)
+    private static bool IsOwnAccount(HttpContext context)
     {
-        if (OwnAccountPrefixes.Any(prefix => request.Path.StartsWithSegments(prefix, Ignore))) return true;
-        var path = request.Path.Value?.TrimEnd('/') ?? "";
+        // Such as which of the workspace's recap emails they get, which stands among their settings.
+        if (context.GetEndpoint()?.Metadata.GetMetadata<WorkspaceRequiredAttribute>() != null) return false;
+        if (OwnAccountPrefixes.Any(prefix => context.Request.Path.StartsWithSegments(prefix, Ignore))) return true;
+        var path = context.Request.Path.Value?.TrimEnd('/') ?? "";
         return OwnAccountPaths.Any(p => string.Equals(path, p, Ignore));
     }
 

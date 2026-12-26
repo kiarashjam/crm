@@ -686,6 +686,40 @@ public class AssistantDoorTests
             .Should().Equal([SignInMethods.Password, SignInMethods.Sso], "each connection keeps how the person really signed in");
     }
 
+    /// <summary>The door itself, which works in no workspace: the person's page, and Claude's side of it.</summary>
+    private static readonly string[] TheDoorItself =
+    [
+        "GET /api/assistant", "DELETE /api/assistant", "POST /api/assistant/allow", "POST /api/assistant/connect", "POST /api/assistant/session",
+    ];
+
+    [Fact]
+    public async Task AWorkspaceThatRequiresSingleSignOn_AsksForItAtEveryAddress_ExceptThoseOfTheDoorItself()
+    {
+        await using var world = await OpenWorldAsync();
+        var claude = await world.App.ClaudeAsync(world.Anna, world.Lake, "change");
+        (await world.Owner.PutAsync($"/api/organizations/{world.Lake}/sso", Body(new { required = true, domains = Array.Empty<string>() })))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        async Task<bool> AsksForItAsync(HttpClient client, string method, string route)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), Fill(route)) { Content = method == "GET" ? null : Body(new { }) };
+            var res = await client.SendAsync(request);
+            return res.StatusCode == HttpStatusCode.Forbidden && (await res.Content.ReadAsStringAsync()).Contains("\"errorCode\":\"Sso.Required\"");
+        }
+
+        // Anna signed in with a password, when she let Claude in and in her own browser.
+        var (openToClaude, open) = (new List<string>(), new List<string>());
+        foreach (var address in AssistantAddresses.Reading.Concat(AssistantAddresses.Changing))
+            if (!await AsksForItAsync(claude, address.Split(' ')[0], address.Split(' ')[1])) openToClaude.Add(address);
+        openToClaude.Should().BeEmpty();
+
+        foreach (var (method, route) in Addresses(world.App).Where(a => a.Route.StartsWith("/api/assistant", StringComparison.OrdinalIgnoreCase)))
+            if (!await AsksForItAsync(world.Anna.In(world.Lake), method, route)) open.Add($"{method} {route}");
+        open.Should().BeEquivalentTo(TheDoorItself);
+
+        var withGoogle = await world.App.ClaudeAsync(await world.App.SessionOfAsync(world.AnnaId, SignInMethods.Sso), world.Lake);
+        (await withGoogle.GetAsync("/api/assistant/look/people")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task WhatClaudeDoesIsRecordedUnderThePersonsName_AsDoneThroughClaude()
     {

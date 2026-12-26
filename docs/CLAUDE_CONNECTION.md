@@ -43,7 +43,10 @@ changes to that workspace before it shows the page (`OpenInWorkspace`), if they 
   not count.
 
 After that come the usual rules, unchanged: the person's role, the modules, private deals, and the
-workspace's single sign-on rule, by how the person had signed in when they pressed Allow.
+workspace's single sign-on rule, by how the person had signed in when they pressed Allow. That rule holds
+for every address that reads or changes the workspace, also for those made for Claude, and in the person's
+own browser as well. Only the door itself, the steps above and `DELETE /api/assistant`, belongs to no
+workspace and stays outside it.
 
 Some answers are shorter than the person's own. `AssistantAnswers` takes out who owes what: the morning
 brief says how many members owe something, not who or how much, and tasks come without their description,
@@ -180,7 +183,8 @@ on the public privacy page of that workspace names Claude (Anthropic) among thos
    what, or that pays, deletes, exports, manages accounts or writes to many people.
 2. Put it in `AssistantAddresses.cs`, written as in the controller. When the hub uses it, add the fields it
    reads to `HubFieldsTests`, so that nobody takes one away without noticing.
-3. Run `AssistantDoorTests`. They try every address of the API with a session of Claude's.
+3. Run `AssistantDoorTests`. They try every address of the API with a session of Claude's, and every one under
+   `/api/assistant` in a workspace that requires single sign-on.
 
 ## Refusals
 
@@ -196,6 +200,9 @@ The hub acts on `errorType`, never on the message.
 | `sign_in_again` | 403 | Allow, more than ten minutes after signing in |
 | `sso_required` | 403 | Allow, in a workspace that wants a sign-in with Google or Microsoft |
 | `not_for_assistant` | 403 | An address that is not on the list |
+
+What the app itself refuses comes in the app's own words, with its `errorCode`: `Sso.Required` (403), for
+example, once a workspace requires single sign-on and the person had signed in another way to press Allow.
 
 `connect` and `session` answer 429 after 600 requests from one address in ten minutes: the address the
 request came from, not the one of the platform's proxy in front of the API. While the database does not
