@@ -93,6 +93,27 @@ public class PrivateDealsTests
         (await team.Rep.GetAsync($"/api/custom-fields/values?entityType=deal&recordId={deal}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task ItsFilesAreTakenOffOnlyByWhoeverMaySeeIt()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var team = await TeamAsync(factory);
+        var deal = await DealAsync(team, isPrivate: true, "50000");
+        var file = new ByteArrayContent("%PDF-1.4"u8.ToArray());
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        var id = (await Json(await team.Owner.PostAsync("/api/attachments", new MultipartFormDataContent
+        {
+            { file, "file", "offer.pdf" }, { new StringContent("deal"), "entityType" }, { new StringContent(deal.ToString()), "recordId" },
+        }), "the owner adds a file")).GetProperty("id").GetGuid();
+
+        var refused = await team.Rep.DeleteAsync($"/api/attachments/{id}");
+        refused.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Attachment.NotFound", "as for a file that does not exist");
+        (await Json(await team.Owner.GetAsync($"/api/attachments?entityType=deal&recordId={deal}"), "the owner's files")).GetArrayLength().Should().Be(1);
+
+        (await team.Owner.DeleteAsync($"/api/attachments/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
     // ── its contracts ────────────────────────────────────────────────────────
 
     /// <summary>

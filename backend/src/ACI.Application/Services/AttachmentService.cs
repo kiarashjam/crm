@@ -73,8 +73,10 @@ public sealed class AttachmentService : IAttachmentService
 
     public async Task<Result> DeleteAsync(Guid userId, Guid? organizationId, Guid id, CancellationToken ct = default)
     {
+        // One of a record the caller cannot see answers as one that does not exist.
         var attachment = await _repository.FindAsync(id, userId, organizationId, ct);
-        if (attachment == null) return Result.Failure(DomainErrors.Attachment.NotFound);
+        if (attachment == null || !await _records.ExistsAsync(attachment.EntityType, attachment.RecordId, userId, organizationId, ct))
+            return Result.Failure(DomainErrors.Attachment.NotFound);
         await _repository.DeleteAsync(id, ct);
         return Result.Success();
     }
