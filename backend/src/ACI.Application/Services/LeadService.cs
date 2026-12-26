@@ -269,7 +269,12 @@ public class LeadService : ILeadService
         if (!AppLanguages.IsValidChoice(request.Language))
             return DomainErrors.Lead.LanguageInvalid;
 
-        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks { CompanyId = request.CompanyId }, ct);
+        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks
+        {
+            CompanyId = request.CompanyId,
+            LeadSourceId = request.LeadSourceId,
+            LeadStatusId = request.LeadStatusId,
+        }, ct);
         if (links.IsFailure) return links.Error;
 
         if (!request.AllowDuplicate)
@@ -490,11 +495,13 @@ public class LeadService : ILeadService
         if (!AppLanguages.IsValidChoice(request.Language))
             return DomainErrors.Lead.LanguageInvalid;
 
-        if (request.CompanyId is Guid companyId && companyId != existing.CompanyId)
+        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks
         {
-            var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks { CompanyId = companyId }, ct);
-            if (links.IsFailure) return links.Error;
-        }
+            CompanyId = request.CompanyId != existing.CompanyId ? request.CompanyId : null,
+            LeadSourceId = request.LeadSourceId != existing.LeadSourceId ? request.LeadSourceId : null,
+            LeadStatusId = request.LeadStatusId != existing.LeadStatusId ? request.LeadStatusId : null,
+        }, ct);
+        if (links.IsFailure) return links.Error;
 
         if (request.Email != null && !request.Email.Trim().Equals(existing.Email, StringComparison.OrdinalIgnoreCase))
         {

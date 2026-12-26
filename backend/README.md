@@ -207,6 +207,11 @@ Every read of one of these returns its `version`, and `GET /api/{records}/{id}` 
   is now. Two saves made from the same read never both win; the second is refused even
   without a version. A save that loses that race where no service words it answers `409`
   with `errorCode` `Record.Changed.Conflict`.
+- **What a record is linked to is of the same workspace**: its company, contact, lead, deal,
+  pipeline, stage, team, source and status, and the queue and territory of an assignment rule.
+  Another id is refused before anything is saved (`400`, `errorCode` `Link.CompanyNotFound` and
+  the like), and reads like one that does not exist. Whoever it is assigned to is a member
+  (`403` `Link.AssigneeNotMember`).
 - **A field sent as `null` is cleared; a field left out is kept** (JSON merge-patch
   semantics): a contact's `companyId`, `phone`, `jobTitle`, `preferredContactMethod` and
   `description`; a deal's `companyId`, `contactId`, `assigneeId`, `expectedCloseDateUtc`,

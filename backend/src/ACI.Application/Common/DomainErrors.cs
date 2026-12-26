@@ -827,6 +827,21 @@ public static partial class DomainErrors
         public static readonly Error CompanyNotFound = new(
             "Link.CompanyNotFound", "The company was not found in this workspace");
 
+        public static readonly Error LeadSourceNotFound = new(
+            "Link.LeadSourceNotFound", "The lead source was not found in this workspace");
+
+        public static readonly Error LeadStatusNotFound = new(
+            "Link.LeadStatusNotFound", "The lead status was not found in this workspace");
+
+        public static readonly Error QueueNotFound = new(
+            "Link.QueueNotFound", "The queue was not found in this workspace");
+
+        public static readonly Error TerritoryNotFound = new(
+            "Link.TerritoryNotFound", "The territory was not found in this workspace");
+
+        public static readonly Error TeamNotFound = new(
+            "Link.TeamNotFound", "The team was not found in this workspace");
+
         // "NotMember" in the code is what maps this to 403 Forbidden, as Lead.OwnerNotMember.
         public static readonly Error AssigneeNotMember = new(
             "Link.AssigneeNotMember", "The person you picked is not a member of this workspace");

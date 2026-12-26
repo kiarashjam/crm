@@ -130,6 +130,52 @@ public class LeadOpsIsolationTests
     }
 
     [Fact]
+    public async Task ARuleAndALeadTakeOnlyAQueueAndATerritoryOfThisWorkspace()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var (ownerA, idA) = await SignInAsync(factory, "a@example.ch");
+        ownerA.In(await CreateAsync(factory, idA, "A"));
+        var (ownerB, idB) = await SignInAsync(factory, "b@example.ch");
+        ownerB.In(await CreateAsync(factory, idB, "B"));
+        async Task<Guid> MadeAsync(HttpClient client, string path, object body)
+        {
+            var res = await client.PostAsync(path, Body(body));
+            res.IsSuccessStatusCode.Should().BeTrue(await res.Content.ReadAsStringAsync());
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            return doc.RootElement.GetProperty("id").GetGuid();
+        }
+        async Task RefusedAsync(HttpResponseMessage res, string code)
+        {
+            res.StatusCode.Should().Be(HttpStatusCode.BadRequest, await res.Content.ReadAsStringAsync());
+            (await res.Content.ReadAsStringAsync()).Should().Contain(code);
+        }
+        var (ourQueue, theirQueue) = (await MadeAsync(ownerA, "/api/lead-ops/queues", new { name = "Front desk", memberUserIds = new[] { idA } }),
+            await MadeAsync(ownerB, "/api/lead-ops/queues", new { name = "Their desk", memberUserIds = new[] { idB } }));
+        var (ourTerritory, theirTerritory) = (await MadeAsync(ownerA, "/api/lead-ops/territories", new { name = "Romandie", countries = "CH" }),
+            await MadeAsync(ownerB, "/api/lead-ops/territories", new { name = "Their land", countries = "FR" }));
+        object Routing(Guid? id, Guid? queue, Guid? territory, bool active = true) =>
+            new { id = id ?? Guid.Empty, name = "Routing", kind = "Territory", priority = 1, queueId = queue, territoryId = territory, memberUserIds = Array.Empty<Guid>(), isActive = active };
+        Task<HttpResponseMessage> SaveAsync(object rule) => ownerA.PostAsync("/api/lead-ops/assignment", Body(rule));
+
+        await RefusedAsync(await SaveAsync(Routing(null, theirQueue, ourTerritory)), "Link.QueueNotFound");
+        await RefusedAsync(await SaveAsync(Routing(null, ourQueue, theirTerritory)), "Link.TerritoryNotFound");
+        var rule = await MadeAsync(ownerA, "/api/lead-ops/assignment", Routing(null, ourQueue, ourTerritory));
+        await RefusedAsync(await SaveAsync(Routing(rule, theirQueue, ourTerritory)), "Link.QueueNotFound");
+
+        var lead = await MadeAsync(ownerA, "/api/leads", new { name = "Marc", email = "marc@example.ch", status = "New" });
+        Task<HttpResponseMessage> QueueAsync(Guid queue) => ownerA.PostAsync("/api/lead-ops/bulk", Body(new { ids = new[] { lead }, queueId = queue }));
+        async Task<Guid?> QueueOfLeadAsync() => await factory.Services.Read(db => db.Leads.Single(l => l.Id == lead).QueueId);
+        await RefusedAsync(await QueueAsync(theirQueue), "Link.QueueNotFound");
+        (await QueueOfLeadAsync()).Should().BeNull("a refused change changes nothing");
+        (await QueueAsync(ourQueue)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await QueueOfLeadAsync()).Should().Be(ourQueue);
+
+        // The page sends the whole rule back to turn it off: its queue may have been deleted since.
+        (await ownerA.DeleteAsync($"/api/lead-ops/queues/{ourQueue}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await SaveAsync(Routing(rule, ourQueue, ourTerritory, active: false))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task AnotherWorkspaceCannotPauseOrDeleteAnEnrollment()
     {
         using var factory = new CustomWebApplicationFactory();

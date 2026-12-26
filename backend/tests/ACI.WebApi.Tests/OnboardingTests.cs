@@ -157,6 +157,27 @@ public class OnboardingTests
     }
 
     [Fact]
+    public async Task AHandoffNamesOnlyALeadOfThisWorkspace()
+    {
+        await using var app = new App();
+        var (owner, _, _, dealId) = await SetUpAsync(app);
+        var (other, otherId) = await SignInAsync(app, "other@example.ch");
+        other.In(await CreateAsync(app, otherId, "Rival Club"));
+        async Task<Guid> LeadAsync(HttpClient client) =>
+            (await JsonAsync(await client.PostAsync("/api/leads", Body(new { name = "Jean Dupont", email = "jean@example.ch", status = "New" })))).GetProperty("id").GetGuid();
+        var (ours, theirs) = (await LeadAsync(owner), await LeadAsync(other));
+
+        var refused = await owner.PostAsync($"/api/deals/{dealId}/onboarding", Body(new { leadId = theirs, startUndetermined = true }));
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, await refused.Content.ReadAsStringAsync());
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Link.LeadNotFound");
+        (await JsonAsync(await owner.GetAsync($"/api/deals/{dealId}/onboarding"))).GetArrayLength().Should().Be(0, "a refused handoff is not made");
+
+        var started = await owner.PostAsync($"/api/deals/{dealId}/onboarding", Body(new { leadId = ours, startUndetermined = true }));
+        started.StatusCode.Should().Be(HttpStatusCode.Created, await started.Content.ReadAsStringAsync());
+        (await JsonAsync(started)).GetProperty("leadId").GetGuid().Should().Be(ours);
+    }
+
+    [Fact]
     public async Task TheMemberAHandoffAdds_IsWrittenToInTheLanguageThePortalWelcomesThemIn_AndOneTheClubHadKeepsTheirs()
     {
         await using var app = new App();

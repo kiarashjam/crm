@@ -400,6 +400,7 @@ public class DealService : IDealService
             CompanyId = request.CompanyId != existing.CompanyId ? request.CompanyId : null,
             ContactId = request.ContactId != existing.ContactId ? request.ContactId : null,
             AssigneeId = request.AssigneeId != existing.AssigneeId ? request.AssigneeId : null,
+            TeamId = request.TeamId != existing.TeamId ? request.TeamId : null,
             PipelineId = stageOrPipelineChanges ? request.PipelineId : null,
             DealStageId = stageOrPipelineChanges ? request.DealStageId ?? existing.DealStageId : null,
         }, ct);
