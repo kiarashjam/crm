@@ -63,6 +63,7 @@ public sealed class AssistantEffects : IAssistantEffects
 
     private readonly ILeadService _leads;
     private readonly IDealService _deals;
+    private readonly IDealRepository _dealRepository;
     private readonly IMeetingBookingService _meetings;
     private readonly IClubReservations _bookings;
     private readonly IClubEvents _events;
@@ -75,11 +76,12 @@ public sealed class AssistantEffects : IAssistantEffects
     private readonly EmailSettings _email;
 
     public AssistantEffects(
-        ILeadService leads, IDealService deals, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, IClubService club, ITaskService tasks,
-        IAutomationEngine rules, IWorkspaceModules modules, IPermissionService permissions, IOrganizationRepository organizations, IOptions<EmailSettings> email)
+        ILeadService leads, IDealService deals, IDealRepository dealRepository, IMeetingBookingService meetings, IClubReservations bookings, IClubEvents events, IClubService club,
+        ITaskService tasks, IAutomationEngine rules, IWorkspaceModules modules, IPermissionService permissions, IOrganizationRepository organizations, IOptions<EmailSettings> email)
     {
         _leads = leads;
         _deals = deals;
+        _dealRepository = dealRepository;
         _meetings = meetings;
         _bookings = bookings;
         _events = events;
@@ -142,10 +144,11 @@ public sealed class AssistantEffects : IAssistantEffects
         var rules = new List<AutomationForecast>();
         foreach (var (trigger, evt) in foreseen.Value.Events)
             rules.AddRange(await _rules.ForecastAsync(trigger, evt, foreseen.Value.Record, foreseen.Value.AtUtc, ct));
-        var posted = foreseen.Value.Posted && !string.IsNullOrWhiteSpace((await _organizations.GetByIdAsync(organizationId, ct))?.OutboundWebhookUrl);
-        return new AssistantEffectsAnswer(
-            foreseen.Value.Before, foreseen.Value.After, rules, told == null ? [] : [told],
-            posted ? [.. foreseen.Value.Also, new("webhook")] : foreseen.Value.Also, _email.CanSend);
+        var also = foreseen.Value.Also.ToList();
+        // After the rules, for one of them can give the deal to somebody else at once.
+        if (change == "deal" && query.Id != null && !_dealRepository.WouldSee((Deal)foreseen.Value.Record, userId, organizationId)) also.Add(new("out_of_sight"));
+        if (foreseen.Value.Posted && !string.IsNullOrWhiteSpace((await _organizations.GetByIdAsync(organizationId, ct))?.OutboundWebhookUrl)) also.Add(new("webhook"));
+        return new AssistantEffectsAnswer(foreseen.Value.Before, foreseen.Value.After, rules, told == null ? [] : [told], also, _email.CanSend);
     }
 
     /// <summary>What the change's own address refuses to Claude, it is refused when it asks as well (AssistantWorkChanges, AssistantClubChanges).</summary>

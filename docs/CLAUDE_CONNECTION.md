@@ -152,7 +152,8 @@ The same words mean the same in all of them, and what is not known is said to be
 customer. So the hub first asks `effects`, which works out a change without saving it and names every
 rule, email, task, charge and message that would follow. The person reads that in the question. It says too
 when such an email names neither a day nor a time (a rule has no placeholder for them, so only its own words
-could), and whether email goes out at all: without a mail server it waits in the outbox. A change
+could), and whether email goes out at all: without a mail server it waits in the outbox. Where a private deal
+would be out of the person's sight afterwards, it says that too (`out_of_sight`). A change
 that starts no rule (a booking moved, somebody signed off, a renewal marked, a tag on a member) is asked
 about there too: what the person's role or Claude may not do is refused before anybody is asked.
 

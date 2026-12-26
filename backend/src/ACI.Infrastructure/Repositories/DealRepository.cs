@@ -109,6 +109,10 @@ public sealed class DealRepository : IDealRepository
     public async Task<Deal?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
         await IncludeRelated(FilterByUserAndOrg(_db.Deals, userId, organizationId)).FirstOrDefaultAsync(d => d.Id == id, ct);
 
+    // The deal is only in memory. What the database is asked is whether they may see every deal, where that decides.
+    public bool WouldSee(Deal deal, Guid userId, Guid? organizationId) =>
+        FilterByUserAndOrg(new[] { deal }.AsQueryable(), userId, organizationId).Any();
+
     public async Task<Deal> AddAsync(Deal deal, CancellationToken ct = default)
     {
         _db.Deals.Add(deal);

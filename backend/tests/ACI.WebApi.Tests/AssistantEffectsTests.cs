@@ -54,6 +54,9 @@ public class AssistantEffectsTests
     public Task ADealThatMoves() => InMemoryAsync(DealAsync);
 
     [Fact]
+    public Task APrivateDealThatIsGivenAway() => InMemoryAsync(PrivateDealAsync);
+
+    [Fact]
     public Task ABooking() => InMemoryAsync(BookingAsync);
 
     [Fact]
@@ -73,7 +76,7 @@ public class AssistantEffectsTests
     public Task OnSqlServer() => OnSqlServerAsync(async team =>
     {
         await StatusesAsync(team);
-        foreach (var scenario in new Func<ClubTeam, Task>[] { LeadStepAsync, NewLeadAsync, DealAsync, BookingAsync, SignUpAsync, CheckInAsync, MeetingAsync, TaskDayAsync })
+        foreach (var scenario in new Func<ClubTeam, Task>[] { LeadStepAsync, NewLeadAsync, DealAsync, PrivateDealAsync, BookingAsync, SignUpAsync, CheckInAsync, MeetingAsync, TaskDayAsync })
             await scenario(team);
     }, Services);
 
@@ -195,6 +198,34 @@ public class AssistantEffectsTests
 
         await RefusedAlikeAsync(team.Rep, "deal", secret, new { dealStageId = signed }, HttpStatusCode.NotFound);
         await RefusedAlikeAsync(team.Rep, "deal", party, new { name = "Party", version = Guid.NewGuid() }, HttpStatusCode.Conflict);
+    }
+
+    private async Task PrivateDealAsync(ClubTeam team)
+    {
+        await RulesAsync(team, Rule("Hand over", "deal.won", null, Assign(team.OwnerId)));
+
+        // The rep sees the owner's private deal because it is given to him, and no longer than that.
+        await OutOfSightAsync(true, team.Rep, team.OwnerId, new { assigneeId = team.OwnerId });
+        await OutOfSightAsync(true, team.Rep, team.OwnerId, new { assigneeId = (Guid?)null });
+        await OutOfSightAsync(true, team.Rep, team.OwnerId, new { isWon = true, closedReason = "The terrace" }); // the rule gives it away
+        await OutOfSightAsync(false, team.Rep, team.OwnerId, new { name = "Board seats" });
+        await OutOfSightAsync(false, team.Rep, team.RepId, new { assigneeId = team.OwnerId });
+        await OutOfSightAsync(false, team.Rep, team.OwnerId, new { assigneeId = team.OwnerId }, isPrivate: false);
+        await OutOfSightAsync(false, team.Owner, team.RepId, new { assigneeId = (Guid?)null });
+
+        async Task OutOfSightAsync(bool gone, HttpClient who, Guid madeBy, object change, bool isPrivate = true)
+        {
+            var id = Guid.NewGuid();
+            await team.App.ChangeAsync(db => db.Deals.Add(new Deal
+            {
+                Id = id, OrganizationId = team.Org, UserId = madeBy, AssigneeId = team.RepId, IsPrivate = isPrivate, Name = "Board seat", Value = "", Currency = "CHF", Stage = "Talks", CreatedAtUtc = DateTime.UtcNow,
+            }));
+
+            var said = await ComesTrueAsync(team, who, "deal", id, change);
+
+            Also(said).Should().Equal(gone ? ["out_of_sight"] : [], $"{change}");
+            (await who.GetAsync($"/api/deals/{id}")).StatusCode.Should().Be(gone ? HttpStatusCode.NotFound : HttpStatusCode.OK, $"{change}");
+        }
     }
 
     private async Task BookingAsync(ClubTeam team)

@@ -24,7 +24,8 @@ public sealed record Foreseen(object Record, string? Before, string? After)
 /// <summary>What else would follow.</summary>
 /// <param name="What">
 /// charge, collect, waiting_list, webhook, website_confirms, website_declines, reminder_stays, answered_already, points (Amount of
-/// them), visit (the check-in that is taken back, made At) or for_good (this person cannot take it back).
+/// them), visit (the check-in that is taken back, made At), for_good (this person cannot take it back) or out_of_sight (whoever
+/// makes the change does not see the private deal afterwards).
 /// </param>
 /// <param name="Who">Who pays, waits, is written to, gets the points or was here.</param>
 public sealed record AlsoForeseen(string What, string? Who = null, decimal? Amount = null, string? Currency = null, DateTime? At = null);

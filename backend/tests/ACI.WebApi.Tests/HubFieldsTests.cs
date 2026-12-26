@@ -329,6 +329,11 @@ public class HubFieldsTests
         await Reads("effects", new { change = "check_in", values = new { memberId = clara, venue = "Lounge", guestCount = 1 } }, "also.what also.who also.amount");
         (await team.Owner.PostAsync("/api/visits", Body(new { memberId = clara, venue = "Lounge", guestCount = 1 }))).EnsureSuccessStatusCode();
         await Reads("effects", new { change = "check_in_back", id = await team.App.Services.Read(db => db.ClubVisits.Single().Id) }, "statusBefore also.what also.who also.amount also.at");
+        // By this one word Claude's side offers neither to open the deal nor to take the change back.
+        var seat = Guid.NewGuid();
+        await team.App.ChangeAsync(db => db.Deals.Add(new Deal { Id = seat, UserId = team.OwnerId, AssigneeId = team.RepId, OrganizationId = team.Org, Name = "Board seat", IsPrivate = true, CreatedAtUtc = DateTime.UtcNow }));
+        var givenAway = await ClubTeam.LookAsync(team.Rep, "effects", new { change = "deal", id = seat, values = new { assigneeId = team.OwnerId } });
+        givenAway.GetProperty("also").EnumerateArray().Select(a => a.GetProperty("what").GetString()).Should().Equal("out_of_sight");
         missing.Should().BeEmpty();
     }
 

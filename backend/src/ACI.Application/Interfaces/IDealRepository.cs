@@ -31,6 +31,12 @@ public interface IDealRepository
     
     // Single item methods
     Task<Deal?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Whether this person sees the deal as it is given here, with changes that are not saved: by the rule through
+    /// which every deal is read (DealVisibility).
+    /// </summary>
+    bool WouldSee(Deal deal, Guid userId, Guid? organizationId);
     
     // CRUD methods
     Task<Deal> AddAsync(Deal deal, CancellationToken ct = default);
