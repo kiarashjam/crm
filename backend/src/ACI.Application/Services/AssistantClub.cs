@@ -163,9 +163,14 @@ public sealed record ClubCheckInLook(Guid Id, Guid MemberId, string Name, string
 }
 
 /// <param name="Ends">The day it ends; <paramref name="EndsAtUtc"/> is the same to the instant, as a change of its stage names it.</param>
+/// <param name="RenewedUntil">The new end of a membership that was renewed. Its card keeps the old one.</param>
+/// <param name="MarkedBy">Who set this stage by hand, at <paramref name="MarkedAt"/>. Nobody where the records say it, whatever was marked before.</param>
+/// <param name="LastContactIs">What the last contact was, in words: a mark on the board does not say how they were in touch.</param>
+/// <param name="RemarkWritten">Whether something is written on the card. What it says stands only on the board.</param>
 public sealed record ClubRenewalLook(
     Guid MemberId, string Name, string Tier, string MemberState, string Source, Guid? SubscriptionId, string? Subscription,
-    DateOnly Ends, DateTime EndsAtUtc, int DaysLeft, string Stage, bool SetByHand, string? Owner, DateTime? LastContact, Guid? Version);
+    DateOnly Ends, DateTime EndsAtUtc, int DaysLeft, DateOnly? RenewedUntil, string Stage, bool SetByHand, string? MarkedBy, DateTime? MarkedAt,
+    string? Owner, DateTime? LastContact, string? LastContactIs, bool RemarkWritten, Guid? Version);
 
 /// <param name="Level">At risk or Watch: how sure the club's own score is. Why is not said here.</param>
 /// <param name="LastVisit">None for somebody who never came.</param>

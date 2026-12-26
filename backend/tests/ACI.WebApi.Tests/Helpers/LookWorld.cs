@@ -144,7 +144,7 @@ public static class LookWorld
             (look + "club", new { what = "bookings" }, page + " mayChange daysHaveAll" + groups + period + Each("items.", "id spaceId space memberId name privateEventId people starts ends state madeBy made cancelledAt cancelledBy version")),
             (look + "club", new { what = "bookings", cancelled = true, from = Named(0), to = Named(0) }, page + period + Each("items.", "id name starts state cancelledAt cancelledBy")),
             (look + "club", new { what = "bookings", from = Named(0), to = Named(10) }, page + Each("days.", "day morning lunch dinner notConfirmed elsewhere.key elsewhere.count") + Each("days.events.", "name starts ends people waiting private state")),
-            (look + "club", new { what = "renewals" }, page + groups + period + Each("items.", "memberId name tier memberState source subscriptionId subscription ends endsAtUtc daysLeft stage setByHand owner lastContact version")),
+            (look + "club", new { what = "renewals" }, page + groups + period + Each("items.", "memberId name tier memberState source subscriptionId subscription ends endsAtUtc daysLeft renewedUntil stage setByHand markedBy markedAt owner lastContact lastContactIs remarkWritten version")),
             (look + "club", new { what = "at_risk" }, page + Each("items.", "memberId name level tier lastVisit cameSince renews")),
             (look + "club", new { what = "not_seen", since = Named(-60) }, page + groups + " from" + Each("items.", "memberId name tier joined lastVisit cameSince renews")),
             (look + "club", new { what = "anniversaries" }, page + period + Each("items.", "memberId name tier on years")),

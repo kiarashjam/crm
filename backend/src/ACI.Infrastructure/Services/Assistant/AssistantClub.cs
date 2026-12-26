@@ -289,14 +289,34 @@ public sealed partial class AssistantClub : IAssistantClub
         var board = await _renewals.BoardAsync(organizationId, userId, new RenewalBoardQuery(
             Math.Max(1, (int)Math.Ceiling((end - now).TotalDays)), Math.Max(0, (int)Math.Ceiling((now - from).TotalDays))), ct);
         if (!board.IsSuccess) return board.Error;
-        var renewals = board.Value.Columns.SelectMany(c => c.Cards)
+        var cards = board.Value.Columns.SelectMany(c => c.Cards)
             .Where(c => c.EndsAtUtc >= from && c.EndsAtUtc < end && (stage == null || c.Stage == stage))
-            .OrderBy(c => c.EndsAtUtc).ThenBy(c => c.Name).ThenBy(c => c.MemberId).ThenBy(c => c.SubscriptionId)
-            .Select(c => new ClubRenewalLook(
-                c.MemberId, c.Name, c.Tier, c.MemberStatus, c.Source, c.SubscriptionId, c.SubscriptionName,
-                RegionalSettings.TodayIn(zone, c.EndsAtUtc), c.EndsAtUtc, c.DaysLeft, LookInput.Plain(c.Stage), c.StageSetByHand, c.OwnerName, c.LastContactAtUtc, c.Version)).ToList();
+            .OrderBy(c => c.EndsAtUtc).ThenBy(c => c.Name).ThenBy(c => c.MemberId).ThenBy(c => c.SubscriptionId).ToList();
+        // The board names whoever set a stage only within a sentence, and the card of a renewed membership keeps its old end.
+        var versions = cards.Where(c => c.StageSetByHand).Select(c => c.Version).OfType<Guid>().ToList();
+        var marks = (await _db.ClubRenewals.AsNoTracking().Where(r => r.OrganizationId == organizationId && versions.Contains(r.Version))
+            .Select(r => new { r.MemberId, r.Version, r.Stage, r.StageSetByName, r.StageSetAtUtc }).ToListAsync(ct)).ToLookup(r => (r.MemberId, (Guid?)r.Version, r.Stage));
+        var renewed = cards.Where(c => c.Stage == RenewalStages.Renewed && c.Source == RenewalSources.Membership).Select(c => c.MemberId).ToList();
+        var until = await _db.ClubMembers.AsNoTracking().Where(m => m.OrganizationId == organizationId && renewed.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.RenewsAtUtc, ct);
+        var renewals = cards.Select(c =>
+        {
+            // Whoever marked somebody as contacted did not renew them: a mark that the records overrule is not the stage.
+            var mark = c.StageSetByHand ? marks[(c.MemberId, c.Version, c.Stage)].FirstOrDefault() : null;
+            return new ClubRenewalLook(
+                c.MemberId, c.Name, c.Tier, c.MemberStatus, c.Source, c.SubscriptionId, c.SubscriptionName, RegionalSettings.TodayIn(zone, c.EndsAtUtc), c.EndsAtUtc, c.DaysLeft,
+                until.TryGetValue(c.MemberId, out var next) && c.Stage == RenewalStages.Renewed && c.Source == RenewalSources.Membership && next > c.EndsAtUtc ? RegionalSettings.TodayIn(zone, next) : null,
+                LookInput.Plain(c.Stage), c.StageSetByHand, mark?.StageSetByName, mark?.StageSetAtUtc, c.OwnerName, c.LastContactAtUtc, InTouch(c.LastContactKind), c.Note != null, c.Version);
+        }).ToList();
         return Page(question, renewals, r => r.Stage) with { From = from, To = end };
     }
+
+    private static string? InTouch(string? kind) => kind switch
+    {
+        null => null,
+        "message" => "a message to them",
+        "activity" => "a call, a meeting or an e-mail",
+        _ => "marked as contacted on the board",
+    };
 
     // ── answers ──────────────────────────────────────────────────────────────
 
