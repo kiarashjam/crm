@@ -101,7 +101,7 @@ public sealed record AssistantWorkLater(int Count, IReadOnlyDictionary<string, d
 /// <param name="Id">The colleague, stage, pipeline, company or tag the group is.</param>
 public sealed record AssistantWorkGroup(string Key, int Count, IReadOnlyDictionary<string, decimal>? Sum = null, Guid? Id = null)
 {
-    /// <summary>Of a colleague's deals: how many are given to nobody, and theirs because they made them.</summary>
+    /// <summary>Of a colleague's deals or leads: how many are given to nobody, and theirs because they made them.</summary>
     public int? GivenToNobody { get; init; }
 
     /// <summary>What became of the leads that came, when those who became customers are counted too.</summary>
@@ -193,7 +193,7 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
     /// <summary>open, lost, converted or all.</summary>
     public string? State { get; init; }
 
-    /// <summary>me, nobody, or a colleague's id.</summary>
+    /// <summary>me, nobody, or a colleague's id. Somebody's are those given to them, and those they made and gave to nobody (WorkScope).</summary>
     public string? Owner { get; init; }
 
     /// <summary>The workspace's own statuses and sources, by name.</summary>
@@ -241,6 +241,7 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
 /// <param name="Phone">Of a place, its contact person's.</param>
 /// <param name="Step">Where it is on the tracker; of a lost one, where it was lost.</param>
 /// <param name="NextStep">What to do next, by the tracker, the contract and the talks.</param>
+/// <param name="MadeBy">Whose it is while it is given to nobody.</param>
 /// <param name="WaitingDays">Since it came, while nobody has answered it.</param>
 /// <param name="LastContact">When the team last spoke or wrote to them, and how, in words. This tells whether they were contacted, and not the status, which somebody can leave as it was.</param>
 /// <param name="AloneSince">In the order of the last contact: the day of it, or else the day they came.</param>
@@ -248,7 +249,7 @@ public sealed record AssistantLeadQuery : AssistantWorkQuery
 /// <param name="Contract">How our contract with them stands, and since when, in words; null when there is none.</param>
 /// <param name="LastEntry">The first words of what was last written about them, when it is the team's own; <paramref name="Strangers"/> has what they wrote. Neither is on a page of more than 30.</param>
 public sealed record AssistantLeadRow(
-    Guid Id, string Name, string? Company, string? Town, string? TownIs, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner,
+    Guid Id, string Name, string? Company, string? Town, string? TownIs, string? Phone, string? Email, string State, string Status, string? Step, string? NextStep, string? Source, string? Owner, string? MadeBy,
     DateOnly Came, int? WaitingDays, string LastContact, DateOnly? AloneSince, int? Score, string? LossReason, bool DoNotContact, string? Contract, string? LastEntry, AssistantTheirWords? Strangers)
 {
     /// <summary>The last entry with what they asked for; null when their own message is the last. Its text is not on a page of more than 30.</summary>

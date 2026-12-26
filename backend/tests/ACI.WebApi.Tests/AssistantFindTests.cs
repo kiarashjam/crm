@@ -611,9 +611,10 @@ public class AssistantFindTests
         await using var world = await OpenAsync((w, db) =>
         {
             (db.Deals.Single(d => d.Id == w.Ids["deal"]).AssigneeId, db.TaskItems.Single(t => t.Id == w.Ids["task"]).AssigneeId) = (null, null);
+            db.Leads.Single(l => l.Id == w.Ids["lead"]).AssignedToUserId = null;
         });
 
-        foreach (var kind in new[] { "deal", "task" })
+        foreach (var kind in new[] { "deal", "task", "lead" })
         {
             var record = await world.RecordAsync(world.Ben.Client, kind);
             (Fact(record, "owner"), Fact(record, "madeBy")).Should().Be((null, "Anna Meier"), kind);

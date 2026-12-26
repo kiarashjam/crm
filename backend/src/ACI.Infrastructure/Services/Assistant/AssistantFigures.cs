@@ -104,7 +104,7 @@ public sealed partial class AssistantFigures : IAssistantFigures
     private async Task<List<Loss>> LostLeadsAsync(Guid organizationId, CancellationToken ct)
     {
         var leads = await _db.Leads.Where(l => l.OrganizationId == organizationId && !l.IsConverted)
-            .Select(l => new { l.Id, l.Status, l.PipelineState, l.AssignedToUserId, l.CreatedAtUtc }).ToListAsync(ct);
+            .Select(l => new { l.Id, l.Status, l.PipelineState, Owner = l.AssignedToUserId ?? l.UserId, l.CreatedAtUtc }).ToListAsync(ct);
         var moves = await _db.LeadStatusEvents.Where(e => e.OrganizationId == organizationId)
             .Select(e => new { e.LeadId, e.ToStatus, e.ChangedAtUtc }).ToListAsync(ct);
         var since = moves.Where(m => LeadStatusVocabulary.IsLost(m.ToStatus)).GroupBy(m => m.LeadId).ToDictionary(g => g.Key, g => g.Max(m => m.ChangedAtUtc));
@@ -121,7 +121,7 @@ public sealed partial class AssistantFigures : IAssistantFigures
             var own = reason != null && known.All(k => k.Name != reason);
             var step = end.Terminal ? (byUs ? null : ExplainedAt(lead.PipelineState)) ?? end.Phase : (int?)null;
             lost.Add(new Loss(since.GetValueOrDefault(lead.Id, lead.CreatedAtUtc), own ? known.Single(k => k.Id == "other").Name : reason, own ? reason : null, byUs,
-                lead.AssignedToUserId, step == null ? null : LeadTracker.Steps[step.Value - 1].Name, null, null));
+                lead.Owner, step == null ? null : LeadTracker.Steps[step.Value - 1].Name, null, null));
         }
         return lost;
     }

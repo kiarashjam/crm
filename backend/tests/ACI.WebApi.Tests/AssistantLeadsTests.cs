@@ -78,7 +78,7 @@ public class AssistantLeadsTests
         await Leaves(new { steps = new[] { "outreach" } }, "Waits longest", "Waits too", "Imported", "Called twice");
         await Leaves(new { steps = new[] { "Contract" }, state = "all" }, "Said yes", "Turned down");
         await Leaves(new { owner = "nobody" }, "Waits longest", "Imported", "Said yes");
-        await Leaves(new { owner = team.RepId }, "Waits too", "Called twice");
+        await Leaves(new { owner = team.RepId }, "Waits too", "Called twice", "Imported");
         await Leaves(new { from = Day(-60), to = Day(-50) }, "Too expensive", "Turned down");
         await Leaves(new { quietSince = Day(-4) }, "Waits longest", "Imported", "Called twice");
         await Leaves(new { lossReason = "fee" }, "Too expensive");
@@ -86,7 +86,7 @@ public class AssistantLeadsTests
         await Leaves(new { lossReason = "No reason given" }, "Lost by a click");
         await Leaves(new { town = "geneve" }, "Waits longest");
         await Leaves(new { tag = "vip" }, "Waits too", "Called twice");
-        Names(await LookAsync(team.Rep, "leads", new { owner = "me" })).Should().BeEquivalentTo(["Waits too", "Called twice"], "what he imported was given to nobody");
+        Names(await LookAsync(team.Rep, "leads", new { owner = "me" })).Should().BeEquivalentTo(["Waits too", "Called twice", "Imported"], "what he imported is his until somebody is given it");
 
         var waiting = await LookAsync(team.Rep, "leads", new { waitingOnly = true });
         Names(waiting).Should().Equal(["Waits longest", "Waits too"], "who waits longest comes first");
@@ -137,7 +137,7 @@ public class AssistantLeadsTests
         await using var team = await OpenAsync();
         await SeedAsync(team);
 
-        foreach (var question in new object[] { new { }, new { owner = team.RepId }, new { quietSince = Day(-4) }, new { statuses = new[] { "Contacted" } }, new { from = Day(-60) }, new { lossReason = "fee" }, new { words = "e" } })
+        foreach (var question in new object[] { new { }, new { owner = team.RepId }, new { owner = "me", state = "all" }, new { quietSince = Day(-4) }, new { statuses = new[] { "Contacted" } }, new { from = Day(-60) }, new { lossReason = "fee" }, new { words = "e" } })
         {
             var asked = JsonSerializer.SerializeToElement(question, Json).EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value);
             var total = (await LookAsync(team.Rep, "leads", asked)).GetProperty("total").GetInt32();
@@ -158,6 +158,58 @@ public class AssistantLeadsTests
         foreach (var asked in new object[] { new { from = Day(-60) }, new { statuses = new[] { "New" } }, new { state = "lost" } })
             (await LookAsync(team.Rep, "leads", asked)).GetProperty("otherStates").ValueKind.Should().Be(JsonValueKind.Null);
     }
+
+    /// <summary>On both hosts: whose a lead is, by the one rule of the app's My work, in the list, its numbers, its groups and its pages.</summary>
+    private static async Task WhoseAsync(ClubTeam team)
+    {
+        await SeedAsync(team);
+        static int Of(JsonElement of, string field = "givenToNobody") => of.GetProperty(field).GetInt32();
+        static IEnumerable<string> Owners(JsonElement answer) => answer.GetProperty("groups").EnumerateArray().Select(g => $"{g.GetProperty("key")} {g.GetProperty("count")}, {g.GetProperty("givenToNobody")} of nobody");
+
+        foreach (var person in new[] { team.Owner, team.Rep, team.Reader })
+        {
+            using var work = await ClaudeDoor.JsonAsync(await person.GetAsync("/api/work-queue"));
+            var mine = await LookAsync(person, "leads", new { owner = "me", state = "all" });
+            mine.GetProperty("items").EnumerateArray().Where(l => l.GetProperty("state").GetString() != "converted").Select(l => l.GetProperty("name").GetString())
+                .Should().BeEquivalentTo(work.RootElement.GetProperty("leads").EnumerateArray().Select(l => l.GetProperty("name").GetString()));
+        }
+
+        var his = await LookAsync(team.Rep, "leads", new { owner = "me" });
+        (Of(his, "total"), Of(his)).Should().Be((3, 1), "one of them he only made");
+        var leads = his.GetProperty("items").EnumerateArray().ToDictionary(l => l.GetProperty("name").GetString()!, l => (l.GetProperty("owner").GetString(), l.GetProperty("madeBy").GetString()));
+        (leads["Imported"], leads["Waits too"]).Should().Be(((null, "René Rep"), ("René Rep", null)));
+        Names(await LookAsync(team.Owner, "leads", new { owner = "me" })).Should().BeEquivalentTo("Waits longest", "Said yes");
+
+        // Whoever waits, was not called or stands on the next page is counted in the same way.
+        foreach (var (question, names, toNobody) in new (object, string[], int)[]
+        {
+            (new { owner = "me", waitingOnly = true }, ["Waits too"], 0), (new { owner = "me", notCalled = true }, ["Waits too", "Imported"], 1),
+            (new { owner = "me", quietSince = Day(-4) }, ["Imported", "Called twice"], 1), (new { owner = "me", sort = "oldest", take = 2, page = 2 }, ["Waits too"], 1),
+        })
+        {
+            var answer = await LookAsync(team.Rep, "leads", question);
+            Names(answer).Should().Equal(names, JsonSerializer.Serialize(question, Json));
+            Of(answer).Should().Be(toNobody, JsonSerializer.Serialize(question, Json));
+        }
+
+        var open = await LookAsync(team.Reader, "leads", new { groupBy = "owner" });
+        Of(open).Should().Be(3);
+        Owners(open).Should().Equal("René Rep 3, 1 of nobody", "Olga Owner 2, 2 of nobody");
+        var everyone = await LookAsync(team.Reader, "leads", new { groupBy = "owner", state = "all" });
+        Owners(everyone).Should().Equal("Olga Owner 6, 5 of nobody", "René Rep 3, 1 of nobody");
+        Of(everyone.GetProperty("groups")[0].GetProperty("outcome"), "converted").Should().Be(1);
+        (await LookAsync(team.Reader, "leads", new { groupBy = "status" })).GetProperty("groups")[0].GetProperty("givenToNobody").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task SomebodysLeadsAreThoseTheyWereGiven_AndThoseTheyMadeAndGaveToNobody()
+    {
+        await using var team = await OpenAsync();
+        await WhoseAsync(team);
+    }
+
+    [SqlServerFact]
+    public Task SomebodysLeadsAreThoseTheyWereGiven_AndThoseTheyMadeAndGaveToNobody_OnSqlServer() => OnSqlServerAsync(WhoseAsync);
 
     /// <summary>On both hosts: who asked for something, by what they wrote and by what the team wrote down of a talk, and by nothing else.</summary>
     private static async Task WishesAsync(ClubTeam team)

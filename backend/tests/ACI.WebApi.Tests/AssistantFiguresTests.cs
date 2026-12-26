@@ -119,7 +119,8 @@ public class AssistantFiguresTests
         Groups(await AnswerAsync(await AskAsync(owner, "reasons", Question("step")))).Should().Equal(
             "Meeting 2, 0 without: No Response 1, Other Reason 1", "Outreach 2, 0 without: Children Not Permitted 1, No Response 1",
             "Contract 1, 0 without: Other (us) 1", "Not recorded 1, 1 without: ");
-        Groups(await AnswerAsync(await AskAsync(owner, "reasons", Question("owner")))).Select(g => g[..g.IndexOf(',')]).Should().Equal("Nobody 4", "owner@example.com 2");
+        Groups(await AnswerAsync(await AskAsync(owner, "reasons", Question("owner")))).Select(g => g[..g.IndexOf(',')])
+            .Should().Equal(["owner@example.com 6"], "those given to nobody count for whoever made them, as with deals");
     }
 
     [Fact]

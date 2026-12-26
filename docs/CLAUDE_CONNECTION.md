@@ -85,9 +85,9 @@ call, meeting and change that came this way, by "Anna Muster (Claude)".
 
 The same words mean the same in all of them, and what is not known is said to be not known:
 
-- **Whose it is.** A deal or a task that is given to nobody belongs to whoever made it, as on the pages of the
-  app (`WorkScope`). A lead that is given to nobody stays nobody's: leads of the website are made under the
-  owner's name. Only the next steps and the contracts that are out count it for whoever made it, as My Work does.
+- **Whose it is.** A lead, a deal or a task that is given to nobody belongs to whoever made it, as My Work has it
+  (`WorkScope`). Lists of leads and deals count these aside (`givenToNobody`), for each colleague too: leads of the
+  website are made under the owner's name. The filter "Assigned to me" of the page Leads leaves them out.
 - **A contract by the tracker.** Some contracts did not go out from CadenceE, and only the tracker of the lead knows
   of them. Who has one of these, or did not sign it, is named beside the list (`byTracker`), also after the lead
   became a deal, for as long as that is open. With a draft of theirs in CadenceE the answer says so: it may never

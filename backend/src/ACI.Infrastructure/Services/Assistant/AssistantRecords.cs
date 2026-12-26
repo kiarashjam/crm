@@ -130,6 +130,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         page.Fact("source", l.Source);
         page.Fact("introducedBy", l.ReferredByContactName);
         page.Fact("owner", l.AssignedToName);
+        page.Fact("madeBy", l.AssignedToUserId != null ? null : await _db.Leads.Where(x => x.Id == id).Select(x => x.User.Name).FirstOrDefaultAsync(ct));
         page.Fact("territory", l.TerritoryName);
         page.Fact("queue", l.QueueName);
         page.Fact("score", l.LeadScore);

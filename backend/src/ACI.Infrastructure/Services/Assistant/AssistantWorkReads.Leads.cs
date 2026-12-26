@@ -27,6 +27,8 @@ public sealed partial class AssistantWorkReads
         public string? Source { get; set; }
         public Guid? OwnerId { get; init; }
         public string? Owner { get; init; }
+        public Guid MakerId { get; init; }
+        public string? Maker { get; init; }
         public int? Score { get; init; }
         public bool IsConverted { get; init; }
         public bool Waits { get; init; }
@@ -65,6 +67,8 @@ public sealed partial class AssistantWorkReads
         Source = l.Source,
         OwnerId = l.AssignedToUserId,
         Owner = l.AssignedToUser != null ? l.AssignedToUser.Name : null,
+        MakerId = l.UserId,
+        Maker = l.User.Name,
         Score = l.LeadScore,
         IsConverted = l.IsConverted,
         Waits = !l.IsConverted && l.FirstResponseAtUtc == null && l.FirstResponseDueAtUtc != null,
@@ -109,15 +113,10 @@ public sealed partial class AssistantWorkReads
 
         var leads = all;
         if (asked.Ids(query.Ids) is { } ids) leads = leads.Where(l => ids.Contains(l.Id));
-        // As the Leads page's own filters: mine are those given to me.
+        // One rule for everybody, as for one's own under My work: also what somebody made and gave to nobody.
         var owner = MatchKeys.Fold(query.Owner);
-        if (owner == "me") leads = leads.Where(l => l.AssignedToUserId == userId);
-        else if (owner == "nobody") leads = leads.Where(l => l.AssignedToUserId == null);
-        else if (owner != "")
-        {
-            var colleague = await ColleagueAsync(asked, owner, organizationId, ct);
-            leads = leads.Where(l => l.AssignedToUserId == colleague);
-        }
+        if (owner == "nobody") leads = leads.Where(l => l.AssignedToUserId == null);
+        else if (owner != "" && (owner == "me" ? userId : await ColleagueAsync(asked, owner, organizationId, ct)) is Guid whose) leads = leads.Where(WorkScope.LeadOf(whose));
         if (state == "converted") leads = leads.Where(l => l.IsConverted);
         else if (state == "lost") leads = leads.Where(l => !l.IsConverted);
         if (query.From is DateOnly from) { var start = here.Start(from); leads = leads.Where(l => l.CreatedAtUtc >= start); }
@@ -175,7 +174,7 @@ public sealed partial class AssistantWorkReads
 
         var answer = new AssistantWorkList<AssistantLeadRow>(found.Count, asked.Page, null)
         {
-            State = state, Note = asked.Note, NeverContacted = spoken == null ? null : alone.Count, AskedLongAgo = wishes == null ? null : found.Count(AskedLongAgo),
+            State = state, GivenToNobody = found.Count(l => l.OwnerId == null), Note = asked.Note, NeverContacted = spoken == null ? null : alone.Count, AskedLongAgo = wishes == null ? null : found.Count(AskedLongAgo),
             Order = sort switch { nearest => NearestOrder, "score" => wishes == null ? BestOrder : BestWishesOrder, _ => null },
             OtherStates = state != "open" ? null : fitting.Where(l => !InState(l) && (anyTown ? l.Town == null : InTown(l)) && HasWords(l)).GroupBy(l => l.State).ToDictionary(g => g.Key, g => g.Count()),
             // Without the talks nobody can say of all whether a first call is still to come.
@@ -198,12 +197,13 @@ public sealed partial class AssistantWorkReads
             {
                 "status" => (null, l.Status),
                 "source" => (null, l.Source ?? NoSource),
-                "owner" => (l.OwnerId, l.Owner ?? "Nobody"),
+                "owner" => l.OwnerId is Guid given ? (given, l.Owner ?? "?") : (l.MakerId, l.Maker ?? "?"),
                 "step" => (null, l.Step ?? NoStep),
                 "loss_reason" => (null, l.Reason ?? NoReason),
                 "town" => (null, l.Town ?? NoTown),
                 _ => (null, MonthOf(here.DayOf(l.CreatedAtUtc))),
-            }, months: groupBy == "month", tell, inOrder: groupBy switch { "status" or null => (_, status) => StatusPlace(status), "step" => (_, step) => PlaceIn([.. LeadTracker.Steps.Select(s => s.Name)], step), _ => null });
+            }, months: groupBy == "month", (group, of) => (tell?.Invoke(group, of) ?? group) with { GivenToNobody = groupBy == "owner" ? of.Count(l => l.OwnerId == null) : null },
+                inOrder: groupBy switch { "status" or null => (_, status) => StatusPlace(status), "step" => (_, step) => PlaceIn([.. LeadTracker.Steps.Select(s => s.Name)], step), _ => null });
             answer = answer with { Groups = groups, MoreGroups = more, MonthOf = groupBy == "month" ? "came" : null };
         }
         if (groupBy != null && query.Take == null || asked.Take == 0) return answer;
@@ -236,7 +236,7 @@ public sealed partial class AssistantWorkReads
         {
             Note = asked.Note,
             Items = page.Select(l => new AssistantLeadRow(
-                l.Id, l.Name, l.Company, l.Town, l.TownIs, l.Phone, l.Email, l.State, l.Status, l.Step, NextOf(l, last[l.Id], here)?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
+                l.Id, l.Name, l.Company, l.Town, l.TownIs, l.Phone, l.Email, l.State, l.Status, l.Step, NextOf(l, last[l.Id], here)?.Action, l.Source, l.Owner, l.OwnerId == null ? l.Maker : null, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
                 last[l.Id].In(here.Zone), byTalks ? here.DayOf(AloneSince(l)) : null, l.Score, l.Reason, stopped.Contains(l.Id), l.Contract?.In(here.Zone),
                 words(l.Id).Ours, words(l.Id).Theirs) { AskedIn = wishes?[l.Id].Entry is Guid entry ? askedIn!.GetValueOrDefault(entry) : null }).ToList(),
         };
