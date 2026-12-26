@@ -509,11 +509,7 @@ public partial class ReportingService
     /// </summary>
     private async Task<ActivityFiguresDto> ActivityFiguresAsync(Guid userId, Guid? organizationId, Scoping scoping, Window window, CancellationToken ct)
     {
-        var visibleDeals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        var activities = organizationId == null
-            ? _db.Activities.AsNoTracking().Where(a => a.UserId == userId && a.OrganizationId == null)
-            : _db.Activities.AsNoTracking().Where(a => a.OrganizationId == organizationId);
-        activities = activities.Where(a => a.DealId == null || visibleDeals.Any(d => d.Id == a.DealId));
+        var activities = _db.Activities.AsNoTracking().VisibleTo(_db, userId, organizationId);
         var teamId = scoping.TeamId;
         activities = scoping.Scope switch
         {

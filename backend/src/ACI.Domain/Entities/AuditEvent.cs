@@ -41,6 +41,13 @@ public class AuditEvent : Common.BaseEntity
     /// </remarks>
     public string? Changes { get; set; }
 
+    /// <summary>
+    /// Whether the deal, or the one the task was on, was private when the line was written. The
+    /// line that says it was deleted decides by this who goes on reading its history. Null for
+    /// every other record, for a line a client sent, and for one from before this was kept.
+    /// </summary>
+    public bool? IsPrivate { get; set; }
+
     /// <summary>Null when the change had no signed-in user behind it (a worker, a public form).</summary>
     public Guid? ActorUserId { get; set; }
 

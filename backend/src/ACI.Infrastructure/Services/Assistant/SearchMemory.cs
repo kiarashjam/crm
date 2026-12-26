@@ -13,7 +13,8 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <param name="Texts">Only what people wrote: the leads their message, and the team or they themselves the entries. Few questions are about it, so it is made for the first of them.</param>
 /// <param name="OpenDeals">The deals that were not private then.</param>
 /// <param name="Addresses">The e-mail address of each colleague, by their id. The index has them twice: with it and without.</param>
-public sealed record SearchCopy(SearchIndex Index, Lazy<SearchIndex> Texts, IReadOnlySet<string> OpenDeals, IReadOnlyDictionary<string, string> Addresses);
+/// <param name="Left">What deleted private deals left behind: nothing but the record itself says any more who may see it.</param>
+public sealed record SearchCopy(SearchIndex Index, Lazy<SearchIndex> Texts, IReadOnlySet<string> OpenDeals, IReadOnlyDictionary<string, string> Addresses, IReadOnlyList<Guid>? Left = null);
 
 /// <summary>
 /// Keeps each workspace's copy for a minute, so that only the first of several questions reads

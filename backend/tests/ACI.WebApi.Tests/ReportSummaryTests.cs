@@ -163,11 +163,12 @@ public class ReportSummaryTests
         using var factory = new CustomWebApplicationFactory();
         var org = await OrgAsync(factory);
         var secret = Deal(org, "50000", "CHF", assignee: org.OwnerId, isPrivate: true);
+        var open = Deal(org, "1000", "CHF", assignee: org.OwnerId);
         await SeedAsync(org, db =>
         {
-            db.Deals.AddRange(secret, Deal(org, "1000", "CHF", assignee: org.OwnerId));
+            db.Deals.AddRange(secret, open);
             db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = org.OwnerId, OrganizationId = org.Id, Type = "call", DealId = secret.Id, CreatedAtUtc = October.AddDays(3) });
-            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = org.OwnerId, OrganizationId = org.Id, Type = "call", CreatedAtUtc = October.AddDays(3) });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = org.OwnerId, OrganizationId = org.Id, Type = "call", DealId = open.Id, CreatedAtUtc = October.AddDays(3) });
         });
 
         var rep = await GetJson(org.Rep, $"/api/reporting/summary?{OctoberQuery}");

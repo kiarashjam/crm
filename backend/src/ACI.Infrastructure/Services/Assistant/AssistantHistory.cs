@@ -88,16 +88,7 @@ public sealed class AssistantHistory : IAssistantHistory
             if (Unknown("kind", [of], kinds) is { } noSuchKind) return noSuchKind;
             kinds = [of];
         }
-        var deals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        var tasks = _db.TaskItems.VisibleTo(_db, userId, organizationId);
-        var seesAll = await _db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).AnyAsync(DealVisibility.SeesAllDeals, ct);
-        // Nothing says any more whether a deleted deal was a private one, or a deleted task was on
-        // one: its history stays with whoever made it and who may see every deal.
-        var lines = _db.AuditEvents.AsNoTracking().Where(e => e.OrganizationId == organizationId && kinds.Contains(e.EntityType)
-            && (seesAll
-                || (e.EntityType != LookKinds.Deal && e.EntityType != LookKinds.Task)
-                || (e.EntityType == LookKinds.Deal && (deals.Any(d => d.Id == e.EntityId) || (e.OwnerUserId == userId && !_db.Deals.Any(d => d.Id == e.EntityId))))
-                || (e.EntityType == LookKinds.Task && (tasks.Any(t => t.Id == e.EntityId) || (e.OwnerUserId == userId && !_db.TaskItems.Any(t => t.Id == e.EntityId))))));
+        var lines = (await _db.HistoryOfAsync(userId, organizationId, ct)).Where(e => kinds.Contains(e.EntityType));
         if (query.Record is { } record)
         {
             if (Unknown("kind", [record.Kind ?? ""], kinds) is { } noKind) return noKind;

@@ -10,14 +10,9 @@ namespace ACI.Infrastructure.Services.Assistant;
 /// <summary>What the team logged, as Claude is given it: the same entries, in the same words, on a record and in a list.</summary>
 internal static class AssistantTimeline
 {
-    /// <summary>
-    /// The entries this person may see. One on no record at all is what a deleted record left
-    /// behind, perhaps a private deal: it stays with whoever wrote it and who may see every deal.
-    /// </summary>
+    /// <summary>The entries this person may see, as the app shows them.</summary>
     public static IQueryable<Activity> TimelineOf(this AppDbContext db, Guid userId, Guid organizationId) =>
-        db.Activities.AsNoTracking().VisibleTo(db, userId, organizationId)
-            .Where(a => a.LeadId != null || a.ContactId != null || a.DealId != null || a.UserId == userId
-                || db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).Any(DealVisibility.SeesAllDeals));
+        db.Activities.AsNoTracking().VisibleTo(db, userId, organizationId);
 
     /// <summary>
     /// The entries that belong to a record. A lead and the contact it became are one person, and a

@@ -47,6 +47,9 @@ namespace ACI.Infrastructure.Migrations
                     b.Property<int?>("DurationMinutes")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("LeadId")
                         .HasColumnType("uniqueidentifier");
 
@@ -371,6 +374,9 @@ namespace ACI.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<bool?>("IsPrivate")
+                        .HasColumnType("bit");
 
                     b.Property<Guid?>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
@@ -5308,6 +5314,9 @@ namespace ACI.Infrastructure.Migrations
                     b.Property<DateTime?>("FirstViewedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("LeadId")
                         .HasColumnType("uniqueidentifier");
 
@@ -8928,6 +8937,9 @@ namespace ACI.Infrastructure.Migrations
 
                     b.Property<DateTime?>("DueDateUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("bit");
 
                     b.Property<Guid?>("LeadId")
                         .HasColumnType("uniqueidentifier");

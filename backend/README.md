@@ -278,6 +278,19 @@ Every read of one of these returns its `version`, and `GET /api/{records}/{id}` 
 | `PUT` | `/api/deals/{id}` | Update deal (see [Editing](#editing-a-lead-deal-contact-or-company)) |
 | `DELETE` | `/api/deals/{id}` | Delete deal |
 
+A private deal (`isPrivate`) is for whoever made it, whom it is given to, and who may see every deal
+(`deals.all`). Its tasks, activities, contracts, files and history follow it (`DealVisibility`): for
+anybody else they are left out of the lists and answer as records that do not exist, for reading as
+for changing and taking off.
+
+A deleted deal leaves its tasks, activities and contracts in the workspace, and the lead it came
+from stays converted, to its contact alone. What a private deal leaves keeps a mark (`IsPrivate`)
+and stays with whoever made it, whom it is given to, and who may see every deal. The history stays
+as well (`GET /api/audit`): each line about a deal or a task keeps whether the deal was private when
+it was written, and the line that says a record was deleted decides who goes on reading about it. Of
+an open one that is everybody; of a private one, and of one deleted before the lines kept this,
+whoever made it and who may see every deal.
+
 ### Leads
 
 | Method | Endpoint | Description |
@@ -524,6 +537,9 @@ giving several at once, which then gives none of them.
 | `GET` | `/api/activities/contact/{id}` | Activities for a contact |
 | `GET` | `/api/activities/deal/{id}` | Activities for a deal |
 | `POST` | `/api/activities` | Log an activity |
+
+An activity is logged on a lead, a contact or a deal. One that is on none of them any more, because
+its record was deleted, stays with whoever logged it and who may see every deal (`deals.all`).
 
 ### Email and the outbox
 

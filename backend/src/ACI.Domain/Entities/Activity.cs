@@ -14,6 +14,13 @@ public class Activity : Common.BaseEntity
     public Guid? ContactId { get; set; }
     public Guid? DealId { get; set; }
     public Guid? LeadId { get; set; }
+
+    /// <summary>
+    /// What a deleted private deal left behind: it stays with whoever wrote it and who may
+    /// see every deal. On a deal, the deal says who sees it.
+    /// </summary>
+    public bool IsPrivate { get; set; }
+
     public string? Participants { get; set; }
 
     /// <summary>

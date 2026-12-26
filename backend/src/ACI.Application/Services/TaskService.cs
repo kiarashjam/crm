@@ -920,6 +920,7 @@ public class TaskService : ITaskService
             LeadId = completed.LeadId,
             DealId = completed.DealId,
             ContactId = completed.ContactId,
+            IsPrivate = completed.IsPrivate,
             Notes = completed.Notes,
             Recurrence = recurrence,
             CreatedAtUtc = DateTime.UtcNow,

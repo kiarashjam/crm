@@ -47,6 +47,12 @@ public class Contract
     /// <summary>The deal, once the lead has been converted.</summary>
     public Guid? DealId { get; set; }
 
+    /// <summary>
+    /// What a deleted private deal left behind: it stays with whoever drafted or sent it and
+    /// who may see every deal. As long as there is a deal, the deal says who sees it.
+    /// </summary>
+    public bool IsPrivate { get; set; }
+
     public string Status { get; set; } = ContractStatuses.Draft;
 
     public string Title { get; set; } = string.Empty;

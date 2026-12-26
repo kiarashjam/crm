@@ -121,6 +121,9 @@ internal static partial class AuditTrail
         public HashSet<Guid> ChargeIds { get; } = new();
         public HashSet<Guid> CardIds { get; } = new();
         public HashSet<Guid> TabIds { get; } = new();
+        /// <summary>The deals that tasks are on, and whether each is a private one.</summary>
+        public HashSet<Guid> DealIds { get; } = new();
+        public Dictionary<Guid, bool> Deals { get; } = new();
         /// <summary>The records a change's links point at, by the field that holds the link.</summary>
         public Dictionary<string, HashSet<Guid>> LinkIds { get; } = new(StringComparer.Ordinal);
         public Dictionary<Guid, string> Users { get; set; } = new();
@@ -138,6 +141,15 @@ internal static partial class AuditTrail
         public string? Stage(Guid? id) => id is { } g && Stages.TryGetValue(g, out var n) ? n : null;
         public string? Status(Guid? id) => id is { } g && Statuses.TryGetValue(g, out var n) ? n : null;
         public string? Link(Guid? id) => id is { } g && LinkNames.TryGetValue(g, out var n) ? n : null;
+
+        /// <summary>Whether a deal, or the one a task is on, is private; null for any other record.</summary>
+        public bool? IsPrivate(object record) => record switch
+        {
+            Deal deal => deal.IsPrivate,
+            TaskItem { DealId: { } id } => Deals.TryGetValue(id, out var isPrivate) ? isPrivate : null,
+            TaskItem task => task.IsPrivate,
+            _ => null,
+        };
     }
 
     /// <summary>An event whose summary may need names resolved first.</summary>
@@ -166,6 +178,9 @@ internal static partial class AuditTrail
         foreach (var query in LinkNameQueries(db, lookups))
             foreach (var row in await query.ToListAsync(ct))
                 lookups.LinkNames[row.Id] = row.Name;
+        if (lookups.DealIds.Count > 0)
+            foreach (var deal in await DealsOfTasks(db, lookups).ToListAsync(ct))
+                lookups.Deals[deal.Id] = deal.IsPrivate;
         await FillLedgerAsync(db, lookups, ct);
         return Build(pending, lookups, currentUser);
     }
@@ -183,6 +198,9 @@ internal static partial class AuditTrail
         foreach (var query in LinkNameQueries(db, lookups))
             foreach (var row in query.ToList())
                 lookups.LinkNames[row.Id] = row.Name;
+        if (lookups.DealIds.Count > 0)
+            foreach (var deal in DealsOfTasks(db, lookups).ToList())
+                lookups.Deals[deal.Id] = deal.IsPrivate;
         FillLedger(db, lookups);
         return Build(pending, lookups, currentUser);
     }
@@ -217,6 +235,7 @@ internal static partial class AuditTrail
         if (pending.Count > 0 && currentUser?.UserId is { } actorId && string.IsNullOrWhiteSpace(currentUser.UserName))
             lookups.UserIds.Add(actorId);
         NameLinksInThisSave(db, lookups);
+        FindDealsOfTasks(db, pending, lookups);
         return (pending, lookups);
     }
 
@@ -440,6 +459,19 @@ internal static partial class AuditTrail
         return queries;
     }
 
+    /// <summary>The deals of the tasks in this save. One that is read already is taken as it is now, the others are asked for.</summary>
+    private static void FindDealsOfTasks(AppDbContext db, List<Pending> pending, Lookups lookups)
+    {
+        foreach (var line in pending)
+            if (line.Entry.Entity is TaskItem { DealId: { } id }) lookups.DealIds.Add(id);
+        if (lookups.DealIds.Count == 0) return;
+        foreach (var deal in db.ChangeTracker.Entries<Deal>())
+            if (lookups.DealIds.Remove(deal.Entity.Id)) lookups.Deals[deal.Entity.Id] = deal.Entity.IsPrivate;
+    }
+
+    private static IQueryable<Deal> DealsOfTasks(AppDbContext db, Lookups lookups) =>
+        db.Deals.IgnoreQueryFilters().AsNoTracking().Where(d => lookups.DealIds.Contains(d.Id));
+
     private static void AddAssigned(EntityEntry entry, Spec spec, HashSet<string> changed, string property, List<Pending> pending, Lookups lookups)
     {
         if (!changed.Contains(property)) return;
@@ -475,6 +507,7 @@ internal static partial class AuditTrail
             Action = p.Action,
             Summary = Truncate(p.Summary(lookups), 500) ?? string.Empty,
             Changes = p.Changes is { } changes ? AuditChanges.Write(changes(lookups)) : null,
+            IsPrivate = lookups.IsPrivate(p.Entry.Entity),
             ActorUserId = actorId,
             ActorName = Truncate(actorName, 200) ?? AuditVocabulary.SystemActor,
             CreatedAtUtc = now.AddTicks(i),

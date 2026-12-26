@@ -42,14 +42,7 @@ public sealed class ContactRepository : IContactRepository
     /// The activities the caller can see, which is what a contact's "last activity" counts:
     /// one on a private deal they cannot open is left out, as in ActivityRepository.
     /// </summary>
-    private IQueryable<Activity> ActivitiesSeenBy(Guid userId, Guid? organizationId)
-    {
-        var visibleDeals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        var inWorkspace = organizationId == null
-            ? _db.Activities.Where(a => a.UserId == userId && a.OrganizationId == null)
-            : _db.Activities.Where(a => a.OrganizationId == organizationId);
-        return inWorkspace.Where(a => a.DealId == null || visibleDeals.Any(d => d.Id == a.DealId));
-    }
+    private IQueryable<Activity> ActivitiesSeenBy(Guid userId, Guid? organizationId) => _db.Activities.VisibleTo(_db, userId, organizationId);
 
     /// <summary>
     /// The contacts list's filters and order, applied to the whole workspace in the database.

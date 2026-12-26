@@ -421,12 +421,16 @@ public class PrivateDealsTests
             new OrganizationMember { OrganizationId = org.Id, UserId = rep.Id, Role = OrgMemberRole.Member, JoinedAtUtc = now });
         var secret = new Deal { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Name = "Secret", Value = "1", IsPrivate = true, CreatedAtUtc = now };
         var open = new Deal { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Name = "Open", Value = "1", CreatedAtUtc = now };
-        db.Deals.AddRange(secret, open);
-        foreach (var dealId in new Guid?[] { secret.Id, open.Id, null })
+        var lead = new Lead { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Name = "Lead", Email = "lead@example.ch", Status = "New", CreatedAtUtc = now };
+        db.AddRange(secret, open, lead);
+        // On the private deal, on the open one, on the lead alone, and on the lead since the private deal it was on was deleted.
+        foreach (var (dealId, isPrivate) in new (Guid?, bool)[] { (secret.Id, false), (open.Id, false), (null, false), (null, true) })
         {
-            db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Title = "Task", DealId = dealId, CreatedAtUtc = now });
-            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Type = "call", DealId = dealId, CreatedAtUtc = now });
+            db.TaskItems.Add(new TaskItem { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Title = "Task", LeadId = lead.Id, DealId = dealId, IsPrivate = isPrivate, CreatedAtUtc = now });
+            db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Type = "call", LeadId = lead.Id, DealId = dealId, IsPrivate = isPrivate, CreatedAtUtc = now });
         }
+        // An activity on no record is what a deleted record left behind.
+        db.Activities.Add(new Activity { Id = Guid.NewGuid(), UserId = owner.Id, OrganizationId = org.Id, Type = "call", CreatedAtUtc = now });
         await db.SaveChangesAsync();
         // As the requests do: they read as the organization.
         using var acting = db.ActFor(org.Id, rep.Id);
@@ -434,10 +438,11 @@ public class PrivateDealsTests
         var activities = new ActivityRepository(db);
 
         (await tasks.GetPagedAsync(rep.Id, org.Id, 0, 50)).TotalCount.Should().Be(2);
-        (await tasks.GetPagedAsync(owner.Id, org.Id, 0, 50)).TotalCount.Should().Be(3);
+        (await tasks.GetPagedAsync(owner.Id, org.Id, 0, 50)).TotalCount.Should().Be(4);
         (await tasks.GetByDealIdAsync(secret.Id, rep.Id, org.Id)).Should().BeEmpty();
         (await tasks.GetCountByStatusAsync(rep.Id, org.Id, Domain.Enums.TaskStatus.Todo)).Should().Be(2);
         (await activities.GetPagedAsync(rep.Id, org.Id, 0, 50)).TotalCount.Should().Be(2);
+        (await activities.GetPagedAsync(owner.Id, org.Id, 0, 50)).TotalCount.Should().Be(5);
         (await activities.GetActivityCountsByOrgAsync(rep.Id, org.Id))[owner.Id].Should().Be(2);
         (await activities.GetLastActivityByDealIdsAsync(rep.Id, org.Id, new[] { secret.Id, open.Id })).Keys.Should().Equal(open.Id);
     }

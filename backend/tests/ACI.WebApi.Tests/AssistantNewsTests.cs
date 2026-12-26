@@ -117,6 +117,8 @@ public class AssistantNewsTests
                     CreatedAtUtc = Now, UpdatedAtUtc = Now, DecidedAtUtc = decidedBy == null ? null : Now, DecidedByUserId = decidedBy,
                 });
             }
+            var carla = new Contact { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Name = "carla@example.com", Email = "carla@example.com", CreatedAtUtc = Now };
+            db.Contacts.Add(carla);
             foreach (var (subject, isAnswer) in new[] { ("Re: Welcome", true), ("Out of office", false) })
             {
                 var sent = new OutboundMessage
@@ -124,7 +126,7 @@ public class AssistantNewsTests
                     Id = Guid.NewGuid(), OrganizationId = club, Source = OutboundSources.Composer, Status = OutboundStatuses.Sent, To = "carla@example.com", Subject = "Welcome", Body = "Hello",
                     CreatedAtUtc = Now, RepliedAtUtc = isAnswer ? Now : null,
                 };
-                var entry = new Activity { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, Type = "email", Subject = subject, Body = "I have three questions", CreatedAtUtc = Now };
+                var entry = new Activity { Id = Guid.NewGuid(), OrganizationId = club, UserId = ownerId, ContactId = carla.Id, Type = "email", Subject = subject, Body = "I have three questions", CreatedAtUtc = Now };
                 db.OutboundMessages.Add(sent);
                 db.Activities.Add(entry);
                 db.InboundEmails.Add(new InboundEmail
