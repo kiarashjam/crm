@@ -20,12 +20,14 @@ systems have the same addresses, so the hub treats them all alike.
 | 2 | `GET /api/assistant` | Who is signed in, their workspaces and which of them are open to Claude, and what is connected now. |
 | 3 | `POST /api/assistant/allow` `{ challenge, access, places }` | They press **Allow**. `access` is `read` or `change`, `places` the ids of the workspaces that are ticked: every one that is open to Claude, unless they leave some out, and ten at most. It takes a sign-in of the last ten minutes. The answer sends the browser to the hub with a one-time code (`AuthChallenges`, two minutes). |
 | 4 | `POST /api/assistant/connect` `{ code, verifier }` | The hub trades the code and its secret for keys of ninety days, one for each of these workspaces. Each is a connection of its own, a row in `AssistantConnections`, which holds only the key's SHA-256. |
-| 5 | `POST /api/assistant/session` `{ key, access }` | The hub opens a session in the workspace of this key: the CRM's own token, ten minutes long and marked as Claude's. With it come the names of all workspaces that the person belongs to now, so that Claude can say where it did not look. |
+| 5 | `POST /api/assistant/session` `{ key, access }` | The hub opens a session in the workspace of this key: the CRM's own token, ten minutes long and marked as Claude's. With it come whose it is (`account`: id, address and name as they are today) and the names of all workspaces that the person belongs to now, so that Claude can say where it did not look. |
+| 6 | `POST /api/assistant/end` `{ key }` | The hub needs a key no longer, for example because the person disconnected CadenceE in Claude. The one connection of this key ends at once, its open session too. The answer is 204 for every key, also for one that has ended or that nobody has. |
 
 What they ticked is allowed together or not at all: with a part of it, Claude would miss records, and
 nobody would know. After that, each connection stands by itself. Leaving one workspace, or one that is
 closed to Claude, ends nothing in the others. `/connect-claude` without a challenge shows what is
-connected. **Disconnect** there (`DELETE /api/assistant`) ends all of the person's connections.
+connected. **Disconnect** there (`DELETE /api/assistant`) ends all of the person's connections, and what
+they allowed a moment ago; `end` only the one of its key.
 
 Somebody with several workspaces gets links that name theirs, such as `/tasks?workspace=…`. The app
 changes to that workspace before it shows the page (`OpenInWorkspace`), if they belong to it.
@@ -170,7 +172,7 @@ on the public privacy page of that workspace names Claude (Anthropic) among thos
 
 | To stop | Do this |
 |---|---|
-| One person | They press **Disconnect** on `/connect-claude`. A new password does it too. |
+| One person | They press **Disconnect** on `/connect-claude`, or disconnect CadenceE in Claude. A new password does it too. |
 | One workspace | Turn **Claude for the team** off. Its connections are over: if it is turned on again, it starts with nobody connected. |
 | Changes, everywhere | Remove `ASSISTANT_CHANGES`. Every connection then only looks things up. |
 | Everything | Remove `ASSISTANT_HUB_URL`. That is a pause: connections work again when it is set again. |
@@ -204,7 +206,7 @@ The hub acts on `errorType`, never on the message.
 What the app itself refuses comes in the app's own words, with its `errorCode`: `Sso.Required` (403), for
 example, once a workspace requires single sign-on and the person had signed in another way to press Allow.
 
-`connect` and `session` answer 429 after 600 requests from one address in ten minutes: the address the
+`connect`, `session` and `end` answer 429 after 600 requests from one address in ten minutes: the address the
 request came from, not the one of the platform's proxy in front of the API. While the database does not
 answer, every address says so with 503, or with 500 when the database is just going down. The hub treats
 both alike, and its next try works again.

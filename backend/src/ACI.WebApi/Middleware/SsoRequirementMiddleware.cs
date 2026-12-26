@@ -37,7 +37,7 @@ public sealed class SsoRequirementMiddleware
     [
         "/api/organizations", "/api/invites/pending", "/api/invites/accept",
         // The door for Claude itself, address by address: what it looks up and changes below is the workspace's.
-        "/api/assistant", "/api/assistant/allow", "/api/assistant/connect", "/api/assistant/session",
+        "/api/assistant", "/api/assistant/allow", "/api/assistant/connect", "/api/assistant/session", "/api/assistant/end",
     ];
 
     private readonly RequestDelegate _next;

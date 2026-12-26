@@ -4,6 +4,7 @@ using ACI.Infrastructure.Services.SignIn;
 using ACI.WebApi.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace ACI.WebApi.Controllers;
@@ -11,7 +12,8 @@ namespace ACI.WebApi.Controllers;
 /// <summary>
 /// The door for Claude (docs/CLAUDE_CONNECTION.md): the app's page /connect-claude allows and ends
 /// a person's connections here, and Claude's side trades their one-time code for a key for each
-/// workspace and opens short sessions with these. Closed, every address refuses with not_open.
+/// workspace, opens short sessions with these, and ends the connection of one it no longer needs.
+/// Closed, every address refuses with not_open.
 /// </summary>
 /// <remarks>Not the CRM's own assistant, which is <see cref="AgentController"/>.</remarks>
 [ApiController]
@@ -19,7 +21,7 @@ namespace ACI.WebApi.Controllers;
 [Produces("application/json")]
 public class AssistantController : ControllerBase
 {
-    /// <summary>The rate limit of the two addresses that take no session (Program.cs).</summary>
+    /// <summary>The rate limit of the three addresses that take no session (Program.cs).</summary>
     public const string RateLimitPolicy = "assistant-door";
 
     private readonly AssistantConnections _connections;
@@ -85,4 +87,13 @@ public class AssistantController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<AssistantSessionDto>> OpenSession([FromBody] OpenAssistantSessionRequest request, CancellationToken ct) =>
         (await _connections.OpenSessionAsync(request, ct)).ToActionResult();
+
+    /// <summary>Claude's side ends the connection of a key it no longer needs, at once. The answer is the same for every key, also one that is unknown.</summary>
+    [HttpPost("end")]
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicy)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> End([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] EndAssistantConnectionRequest? request, CancellationToken ct) =>
+        (await _connections.EndByKeyAsync(request, ct)).ToNoContentResult();
 }

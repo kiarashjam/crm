@@ -35,7 +35,7 @@ public class AssistantConnection : Common.BaseEntity
     public DateTime? LastUsedAtUtc { get; set; }
     public DateTime UntilUtc { get; set; }
 
-    /// <summary>When the person disconnected Claude, or their workspace stopped letting it in.</summary>
+    /// <summary>When the person or Claude's side disconnected it, or their workspace stopped letting it in.</summary>
     public DateTime? EndedAtUtc { get; set; }
 
     public User User { get; set; } = null!;

@@ -107,6 +107,10 @@ public static class ClaudeDoor
     public static Task<HttpResponseMessage> OpenAsync(this WebApplicationFactory<Program> app, string key, string access = "read") =>
         app.CreateClient().PostAsync("/api/assistant/session", Body(new { key, access }));
 
+    /// <summary>Claude's side ends the connection of <paramref name="key"/>.</summary>
+    public static Task<HttpResponseMessage> EndAsync(this WebApplicationFactory<Program> app, string key) =>
+        app.CreateClient().PostAsync("/api/assistant/end", Body(new { key }));
+
     /// <summary>Claude, in a session opened with <paramref name="key"/>.</summary>
     public static async Task<HttpClient> ClaudeAsync(this WebApplicationFactory<Program> app, string key, string access = "read")
     {

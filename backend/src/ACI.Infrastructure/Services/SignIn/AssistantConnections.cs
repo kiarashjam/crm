@@ -194,7 +194,7 @@ public sealed class AssistantConnections
             .OrderBy(m => m.Organization.Name)
             .Select(m => new AssistantOwnPlaceDto(m.OrganizationId, m.Organization.Name, m.Organization.ClaudeForTeam))
             .ToListAsync(ct);
-        return new AssistantSessionDto(_tokens.GenerateAssistantToken(connection.User, session, connection.SignInMethod, expires), expires, places);
+        return new AssistantSessionDto(_tokens.GenerateAssistantToken(connection.User, session, connection.SignInMethod, expires), expires, Account(connection.User), places);
     }
 
     /// <summary>Whether the connection behind a session still stands. AssistantGate asks on every request, so ending one counts at once.</summary>
@@ -224,6 +224,19 @@ public sealed class AssistantConnections
             }
         }
         _logger.LogInformation("User {UserId} disconnected Claude", userId);
+        return Result.Success();
+    }
+
+    /// <summary>Claude's side ends the one connection of a key that it no longer needs, such as when the person disconnected it there. Whether there was one is not said.</summary>
+    public async Task<Result> EndByKeyAsync(EndAssistantConnectionRequest? request, CancellationToken ct = default)
+    {
+        if (!_door.IsOpen) return DomainErrors.AssistantDoor.NotOpen;
+
+        var keyHash = PasswordResetCrypto.HashRawToken(request?.Key ?? "");
+        var ended = await EndAsync(c => c.KeyHash == keyHash, ct);
+        await _db.SaveChangesAsync(ct);
+        foreach (var connection in ended)
+            _logger.LogInformation("Claude's side disconnected user {UserId} from organization {OrganizationId}", connection.UserId, connection.OrganizationId);
         return Result.Success();
     }
 
@@ -268,12 +281,13 @@ public sealed class AssistantConnections
             && c.Organization.Members.Any(m => m.UserId == c.UserId && m.JoinedAtUtc <= c.CreatedAtUtc));
     }
 
-    /// <summary>Ends those that have not ended yet; the caller saves.</summary>
-    private async Task EndAsync(Expression<Func<AssistantConnection, bool>> which, CancellationToken ct)
+    /// <summary>Ends those that have not ended yet, and gives them back; the caller saves.</summary>
+    private async Task<IReadOnlyList<AssistantConnection>> EndAsync(Expression<Func<AssistantConnection, bool>> which, CancellationToken ct)
     {
         var now = Now;
-        foreach (var connection in await _db.AssistantConnections.IgnoreQueryFilters().Where(c => c.EndedAtUtc == null).Where(which).ToListAsync(ct))
-            connection.EndedAtUtc = now;
+        var standing = await _db.AssistantConnections.IgnoreQueryFilters().Where(c => c.EndedAtUtc == null).Where(which).ToListAsync(ct);
+        foreach (var connection in standing) connection.EndedAtUtc = now;
+        return standing;
     }
 
     /// <summary>The person in each of these workspaces, by name; null when one of them does not let Claude in, or they do not belong to it.</summary>

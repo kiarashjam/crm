@@ -351,7 +351,7 @@ try
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
             }));
-        // The two steps of Claude's side that take no session (AssistantController). They all come
+        // The three steps of Claude's side that take no session (AssistantController). They all come
         // from its one server, so the allowance is for the whole company at work: each person
         // takes one or two every ten minutes. The codes and keys are 256-bit secrets, not guessable.
         options.AddPolicy(ACI.WebApi.Controllers.AssistantController.RateLimitPolicy, context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(

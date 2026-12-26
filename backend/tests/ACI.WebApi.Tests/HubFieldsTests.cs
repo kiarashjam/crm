@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using ACI.Domain.Entities;
 using ACI.Domain.Enums;
@@ -123,6 +124,23 @@ public class HubFieldsTests
         await Reads("/api/sequences", "", "name description status steps.order steps.type steps.dayOffset steps.subject steps.taskTitle");
         await Reads("/api/automations", "", "name enabled trigger actions.type actions.config actions.then actions.else runCount activeRuns failedRuns");
         await Reads("/api/campaigns", "", "name channel category subject status createdAtUtc scheduledAtUtc sentAtUtc recipientCount totals.delivered totals.opened totals.bounced totals.failed");
+
+        missing.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Every_field_of_the_door_itself_is_still_there()
+    {
+        await using var team = await ClubTeam.OpenAsync();
+        var missing = new List<string>();
+        void Reads(string step, JsonDocument answer, string fields) => missing.AddRange(fields.Split(' ').Where(field => !Has(answer.RootElement, field)).Select(field => $"{step}: {field}"));
+
+        using var connected = await ClaudeDoor.JsonAsync(await team.App.TradeAsync(await team.Rep.CodeAsync(team.Org)));
+        Reads("connect", connected, "access account.id account.email account.name keys.key keys.place.id keys.place.name");
+        var key = ClaudeDoor.KeysIn(connected).Single().Value;
+        using var session = await ClaudeDoor.JsonAsync(await team.App.OpenAsync(key));
+        Reads("session", session, "token expiresAt account.id account.email account.name places.id places.name places.open");
+        (await team.App.EndAsync(key)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         missing.Should().BeEmpty();
     }

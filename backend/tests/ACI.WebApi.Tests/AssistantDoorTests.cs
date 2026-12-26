@@ -90,6 +90,7 @@ public class AssistantDoorTests
         await (await owner.DeleteAsync("/api/assistant")).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open");
         await (await app.TradeAsync("a code")).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open");
         await (await app.OpenAsync("a key")).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open");
+        await (await app.EndAsync("a key")).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open");
         await (await owner.PutAsync($"/api/organizations/{club}/claude", Body(new { on = true }))).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open");
 
         await ShouldWorkAsync(owner.In(club));
@@ -312,7 +313,7 @@ public class AssistantDoorTests
         async Task<IEnumerable<(Guid, string?, bool)>> PlacesAsync()
         {
             using var session = await JsonAsync(await world.App.OpenAsync(key));
-            session.RootElement.GetRawText().Should().NotContain("@", "whose they are is not said here");
+            session.RootElement.GetProperty("places").GetRawText().Should().NotContain("@", "whose they are is not said here");
             return [.. session.RootElement.GetProperty("places").EnumerateArray()
                 .Select(p => (p.GetProperty("id").GetGuid(), p.GetProperty("name").GetString(), p.GetProperty("open").GetBoolean()))];
         }
@@ -321,6 +322,28 @@ public class AssistantDoorTests
 
         await world.App.ChangeAsync(db => db.OrganizationMembers.Remove(db.OrganizationMembers.Single(m => m.UserId == world.AnnaId && m.OrganizationId == world.Hill)));
         (await PlacesAsync()).Should().Equal((bakery, "Anna's bakery", false), (world.Lake, "Lake Club", true));
+    }
+
+    [Fact]
+    public async Task ASessionSaysWhoseItIs_ByTheAddressAndTheNameOfToday()
+    {
+        await using var world = await OpenWorldAsync();
+        var key = await world.App.KeyAsync(world.Anna, world.Lake);
+        async Task<(Guid, string?, string?)> AccountAsync()
+        {
+            using var session = await JsonAsync(await world.App.OpenAsync(key));
+            var account = session.RootElement.GetProperty("account");
+            return (account.GetProperty("id").GetGuid(), account.GetProperty("email").GetString(), account.GetProperty("name").GetString());
+        }
+
+        (await AccountAsync()).Should().Be((world.AnnaId, "anna@example.com", "anna@example.com"), "the same three as with the key");
+
+        await world.App.ChangeAsync(db =>
+        {
+            var anna = db.Users.Single(u => u.Id == world.AnnaId);
+            (anna.Email, anna.Name) = ("anna.frei@example.com", "Anna Frei");
+        });
+        (await AccountAsync()).Should().Be((world.AnnaId, "anna.frei@example.com", "Anna Frei"));
     }
 
     // ── the code ───────────────────────────────────────────────────────────
@@ -465,6 +488,43 @@ public class AssistantDoorTests
     }
 
     [Fact]
+    public async Task AKeyEndsItsOwnConnection_AndNoOther()
+    {
+        await using var world = await OpenWorldAsync();
+        var keys = await world.App.KeysAsync(world.Anna, [world.Lake, world.Hill]);
+        var (lake, hill) = (await world.App.ClaudeAsync(keys[world.Lake]), await world.App.ClaudeAsync(keys[world.Hill]));
+        var marcs = await world.App.ClaudeAsync(world.Marc, world.Hill);
+        // Allowed a moment ago and not traded yet: that is another connection, still to come.
+        var code = await world.Anna.CodeAsync(world.Lake);
+
+        await (await hill.PostAsync("/api/assistant/end", Body(new { key = keys[world.Lake] }))).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_for_assistant");
+        await ShouldWorkAsync(lake, "the key counts, and not whose session asks");
+        (await world.App.EndAsync(keys[world.Lake])).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        await (await lake.GetAsync("/api/tasks")).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+        await (await world.App.OpenAsync(keys[world.Lake])).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+        foreach (var other in new[] { hill, await world.App.ClaudeAsync(keys[world.Hill]), marcs }) await ShouldWorkAsync(other);
+        using (var page = await JsonAsync(await world.Anna.GetAsync("/api/assistant")))
+            page.RootElement.GetProperty("connections").EnumerateArray().Select(c => c.GetProperty("place").GetString()).Should().Equal(["Hill Club"], "her page says so too");
+        (await world.App.TradeAsync(code)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task EndingAnswersTheSameWhateverTheKey()
+    {
+        await using var world = await OpenWorldAsync();
+        var (standing, ended) = (await world.App.KeyAsync(world.Anna, world.Lake), await world.App.KeyAsync(world.Anna, world.Hill));
+
+        foreach (var body in new object?[] { new { key = ended }, new { key = ended }, new { key = "a key nobody was given" }, new { key = "" }, new { key = (string?)null }, new { }, null })
+        {
+            var res = await world.App.CreateClient().PostAsync("/api/assistant/end", body == null ? null : Body(body));
+            (res.StatusCode, await res.Content.ReadAsStringAsync()).Should().Be((HttpStatusCode.NoContent, ""), JsonSerializer.Serialize(body));
+        }
+
+        await ShouldWorkAsync(await world.App.ClaudeAsync(standing), "none of these was its key");
+    }
+
+    [Fact]
     public async Task ASessionThatNamesNoConnectionOfThisPersonInThisWorkspaceIsRefused()
     {
         await using var world = await OpenWorldAsync();
@@ -490,9 +550,9 @@ public class AssistantDoorTests
     public async Task ManyWrongKeysFromOneAddressDoNotKeepOthersOut()
     {
         await using var world = await OpenWorldAsync();
-        async Task<HttpStatusCode> TryAsync(string from)
+        async Task<HttpStatusCode> TryAsync(string from, string step = "session")
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/assistant/session") { Content = Body(new { key = "a guess", access = "read" }) };
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/assistant/{step}") { Content = Body(new { key = "a guess", access = "read" }) };
             // Behind the platform's own proxy every request comes from the proxy, which writes down who sent it.
             request.Headers.Add("X-Forwarded-For", $"198.51.100.7, {from}:50{Random.Shared.Next(100, 999)}");
             return (await world.App.CreateClient().SendAsync(request)).StatusCode;
@@ -503,7 +563,9 @@ public class AssistantDoorTests
 
         answers.Take(600).Should().AllBeEquivalentTo(HttpStatusCode.Unauthorized);
         answers.Last().Should().Be(HttpStatusCode.TooManyRequests);
+        (await TryAsync("203.0.113.1", "end")).Should().Be(HttpStatusCode.TooManyRequests, "it is the same allowance");
         (await TryAsync("203.0.113.2")).Should().Be(HttpStatusCode.Unauthorized, "Claude's side is not the one that guessed");
+        (await TryAsync("203.0.113.2", "end")).Should().Be(HttpStatusCode.NoContent);
     }
 
     // ── only listed addresses ──────────────────────────────────────────────
@@ -689,7 +751,7 @@ public class AssistantDoorTests
     /// <summary>The door itself, which works in no workspace: the person's page, and Claude's side of it.</summary>
     private static readonly string[] TheDoorItself =
     [
-        "GET /api/assistant", "DELETE /api/assistant", "POST /api/assistant/allow", "POST /api/assistant/connect", "POST /api/assistant/session",
+        "GET /api/assistant", "DELETE /api/assistant", "POST /api/assistant/allow", "POST /api/assistant/connect", "POST /api/assistant/session", "POST /api/assistant/end",
     ];
 
     [Fact]

@@ -50,11 +50,14 @@ public record AssistantKeyPlaceDto(Guid Id, string Name);
 
 public record OpenAssistantSessionRequest(string? Key, string? Access);
 
+/// <param name="Account">Whose it is, with their name and address of today.</param>
 /// <param name="Places">Every workspace the person belongs to now, so that Claude can say where it did not look.</param>
-public record AssistantSessionDto(string Token, DateTime ExpiresAt, IReadOnlyList<AssistantOwnPlaceDto> Places);
+public record AssistantSessionDto(string Token, DateTime ExpiresAt, AssistantAccountDto Account, IReadOnlyList<AssistantOwnPlaceDto> Places);
 
 /// <param name="Open">Whether it lets Claude in.</param>
 public record AssistantOwnPlaceDto(Guid Id, string Name, bool Open);
+
+public record EndAssistantConnectionRequest(string? Key);
 
 /// <summary>The workspace's switch "Claude for the team".</summary>
 public record SetClaudeForTeamRequest(bool On);
