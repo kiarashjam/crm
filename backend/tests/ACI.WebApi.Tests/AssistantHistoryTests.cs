@@ -175,8 +175,13 @@ public class AssistantHistoryTests
 
         list.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("on").ValueKind != JsonValueKind.Null).SelectMany(i => i.GetProperty("on").EnumerateArray())
             .Select(o => o.GetProperty("kind").GetString()).Distinct().Should().Equal("contact");
-        await (await world.Olivia.Client.PostAsync("/api/assistant/look/activity", Workspaces.Body(new { record = new { kind = "lead", id = world.Ids["lead"] } })))
-            .ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "unknown_choice");
+        // Asked for by the question itself, whether there is one or not.
+        foreach (var (address, question) in new (string, object)[]
+        {
+            ("activity", new { record = new { kind = "lead", id = world.Ids["lead"] } }), ("activity", new { record = new { kind = "deal", id = Guid.NewGuid() } }),
+            ("changes", new { record = new { kind = "deal", id = world.Hidden["deal"] } }), ("changes", new { of = "lead" }),
+        })
+            await (await world.Vera.Client.PostAsync($"/api/assistant/look/{address}", Workspaces.Body(question))).ShouldSayItIsOffAsync("sales", $"{address} {question}");
     }
 
     [Theory]

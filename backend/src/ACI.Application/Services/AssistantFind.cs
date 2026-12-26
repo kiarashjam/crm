@@ -32,6 +32,9 @@ public static class LookKinds
     public static IReadOnlyList<string> In(bool sales, bool club) =>
         All.Where(k => Modules.GetValueOrDefault(k) switch { WorkspaceModules.Sales => sales, WorkspaceModules.Club => club, _ => true }).ToList();
 
+    /// <summary>The module a kind belongs to alone; null for one that belongs to both.</summary>
+    public static string? ModuleOf(string kind) => Modules.GetValueOrDefault(kind);
+
     /// <summary>The kind of an entry on the timeline; null for the app's own updates, which nobody wrote.</summary>
     public static string? OfActivity(string type) => type switch
     {
@@ -86,7 +89,10 @@ public sealed record LookNameDto(string Kind, Guid Id, string Name);
 /// <summary>Opens one record of any kind for Claude, as the pages of the app would for this person.</summary>
 public interface IAssistantRecords
 {
-    /// <summary>The record, or <see cref="DomainErrors.AssistantFind.NotFound"/> for one that is not there, not this person's to see, or of a module that is off.</summary>
+    /// <summary>
+    /// The record, or <see cref="DomainErrors.AssistantFind.NotFound"/> for one that is not there or not this person's to see. A kind of a
+    /// module that is off is refused as such (<see cref="DomainErrors.Modules.Off"/>), whether the record is there or not.
+    /// </summary>
     Task<Result<LookRecordDto>> OpenAsync(string kind, Guid id, Guid userId, Guid organizationId, CancellationToken ct = default);
 }
 

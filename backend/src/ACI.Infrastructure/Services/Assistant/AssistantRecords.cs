@@ -78,7 +78,8 @@ public sealed partial class AssistantRecords : IAssistantRecords
             await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct),
             await _modules.IsOnAsync(organizationId, WorkspaceModules.Club, ct),
             await _workspace.ZoneAsync(organizationId, ct));
-        if (!LookKinds.In(who.Sales, who.Club).Contains(kind)) return DomainErrors.AssistantFind.NotFound;
+        // Said before anything is looked for: "not found" would read as if the person may not see it.
+        if (LookKinds.ModuleOf(kind) is { } module && !LookKinds.In(who.Sales, who.Club).Contains(kind)) return DomainErrors.Modules.Off(module);
         var page = kind switch
         {
             LookKinds.Lead => await LeadAsync(id, who, ct),

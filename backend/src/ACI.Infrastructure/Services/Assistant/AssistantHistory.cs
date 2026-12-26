@@ -33,7 +33,7 @@ public sealed class AssistantHistory : IAssistantHistory
     public async Task<Result<LookListDto<LookHistoryDto>>> ActivityAsync(LookActivityQuery query, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
         var sales = await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct);
-        var asked = await ReadAsync(query, userId, organizationId, ct);
+        var asked = await ReadAsync(query, sales, userId, organizationId, ct);
         if (asked.IsFailure) return asked.Error;
         var (who, from, to, skip, take, page) = asked.Value;
         if (Unknown("type", query.Types, ActivityService.ValidActivityTypes) is { } noType) return noType;
@@ -78,7 +78,7 @@ public sealed class AssistantHistory : IAssistantHistory
     public async Task<Result<LookListDto<LookChangeDto>>> ChangesAsync(LookChangesQuery query, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
         var sales = await _modules.IsOnAsync(organizationId, WorkspaceModules.Sales, ct);
-        var asked = await ReadAsync(query, userId, organizationId, ct);
+        var asked = await ReadAsync(query, sales, userId, organizationId, ct);
         if (asked.IsFailure) return asked.Error;
         var (who, from, to, skip, take, page) = asked.Value;
 
@@ -171,8 +171,10 @@ public sealed class AssistantHistory : IAssistantHistory
     private sealed record Asked(Guid? Who, DateTime? From, DateTime? To, int Skip, int Take, int Page);
 
     /// <summary>The filters both lists have, or what is wrong with one of them.</summary>
-    private async Task<Result<Asked>> ReadAsync(LookChangesQuery query, Guid userId, Guid organizationId, CancellationToken ct)
+    private async Task<Result<Asked>> ReadAsync(LookChangesQuery query, bool sales, Guid userId, Guid organizationId, CancellationToken ct)
     {
+        // Said first, as everywhere in the app. Of all that has a history only these two belong to a module.
+        if (!sales && (query.Of is LookKinds.Lead or LookKinds.Deal || query.Record?.Kind is LookKinds.Lead or LookKinds.Deal)) return DomainErrors.Modules.Off(WorkspaceModules.Sales);
         Guid? who = null;
         if (query.Who != null)
         {

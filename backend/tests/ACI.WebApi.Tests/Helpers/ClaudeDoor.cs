@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using ACI.Application.Configuration;
 using ACI.Application.Interfaces;
+using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 using ACI.Infrastructure.Services.SignIn;
@@ -152,6 +153,15 @@ public static class ClaudeDoor
         res.StatusCode.Should().Be(status, $"{because} {body}");
         using var problem = JsonDocument.Parse(body);
         problem.RootElement.GetProperty("errorType").GetString().Should().Be(errorType, because);
+    }
+
+    /// <summary>The answer for what belongs to a module that is off: which one that is, and that somebody can turn it on again.</summary>
+    public static async Task ShouldSayItIsOffAsync(this HttpResponseMessage res, string module, string because = "")
+    {
+        var body = await res.Content.ReadAsStringAsync();
+        res.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"{because} {body}");
+        using var problem = JsonDocument.Parse(body);
+        (problem.RootElement.GetProperty("errorCode").GetString(), problem.RootElement.GetProperty("detail").GetString()).Should().Be(("Module.Off", WorkspaceModules.Refusal(module)), because);
     }
 
     /// <summary>A refusal's words, where Claude's side looks for them.</summary>

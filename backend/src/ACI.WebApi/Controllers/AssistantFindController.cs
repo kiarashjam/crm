@@ -1,6 +1,7 @@
 using ACI.Application.Common;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
+using ACI.WebApi.Extensions;
 using ACI.WebApi.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,7 +14,8 @@ namespace ACI.WebApi.Controllers;
 /// </summary>
 /// <remarks>
 /// Nothing here changes anything. Every answer holds what this person sees in the app less what
-/// is closed to Claude; the kinds of a module that is off do not exist (<see cref="LookKinds"/>).
+/// is closed to Claude. Of a module that is off nothing is found or named, and whoever asks for one
+/// of its kinds (<see cref="LookKinds"/>) is told that it is off.
 /// </remarks>
 [ApiController]
 [Route("api/assistant/look")]
@@ -44,6 +46,7 @@ public class AssistantFindController : ControllerBase
 
     /// <summary>One record of any kind, with what belongs to it and what happened to it.</summary>
     /// <response code="400">There is no such kind (errorType unknown_choice).</response>
+    /// <response code="403">The kind belongs to a module that is off (errorCode Module.Off).</response>
     /// <response code="404">Not there, or not one this person may see: the same answer (errorType not_found).</response>
     [HttpGet("record/{kind}/{id:guid}")]
     public async Task<ActionResult<LookRecordDto>> Record(string kind, Guid id, CancellationToken ct)
@@ -74,6 +77,7 @@ public class AssistantFindController : ControllerBase
 
     /// <summary>What the team did, and what customers answered: a page of it, newest first.</summary>
     /// <response code="400">A filter names something there is not (errorType unknown_choice), or cannot be read (invalid).</response>
+    /// <response code="403">It asks for leads or deals, and the Sales module is off (errorCode Module.Off).</response>
     /// <response code="404">The record is not there, or not one this person may see (errorType not_found).</response>
     [HttpPost("activity")]
     public async Task<ActionResult<LookListDto<LookHistoryDto>>> Activity([FromBody] LookActivityQuery query, CancellationToken ct) =>
@@ -81,6 +85,7 @@ public class AssistantFindController : ControllerBase
 
     /// <summary>Who changed what on leads, deals, contacts, companies and tasks: a page of it, newest first.</summary>
     /// <response code="400">As for activity.</response>
+    /// <response code="403">As for activity.</response>
     /// <response code="404">As for activity.</response>
     [HttpPost("changes")]
     public async Task<ActionResult<LookListDto<LookChangeDto>>> Changes([FromBody] LookChangesQuery query, CancellationToken ct) =>
@@ -91,6 +96,7 @@ public class AssistantFindController : ControllerBase
     /// <summary>A refusal carries what Claude's side acts on (errorType) and passes on (message).</summary>
     private static ObjectResult Refusal(Error error)
     {
+        if (error.Code == DomainErrors.Modules.OffCode) return error.ToProblemResult(); // as everywhere else in the app
         var status = error == DomainErrors.AssistantFind.NotFound ? StatusCodes.Status404NotFound : StatusCodes.Status400BadRequest;
         return new ObjectResult(new ProblemDetails
         {

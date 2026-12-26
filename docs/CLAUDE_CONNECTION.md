@@ -222,6 +222,9 @@ The hub acts on `errorType`, never on the message.
 
 What the app itself refuses comes in the app's own words, with its `errorCode`: `Sso.Required` (403), for
 example, once a workspace requires single sign-on and the person had signed in another way to press Allow.
+`Module.Off` (403) is the answer to whoever asks for something of Sales or of the Club while that is switched off
+in the workspace, also for one record or its history, and whether that record is there or not. A search leaves
+such a part out, and names in `looked` the kinds that it went through.
 
 `connect`, `session` and `end` answer 429 after 600 requests from one address in ten minutes: the address the
 request came from, not the one of the platform's proxy in front of the API. While the database does not

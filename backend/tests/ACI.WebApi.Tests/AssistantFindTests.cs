@@ -681,13 +681,15 @@ public class AssistantFindTests
     [Theory]
     [InlineData("sales", "lead deal contract")]
     [InlineData("club", "member applicant event private_event booking space")]
-    public async Task WhatBelongsToAModuleThatIsOffIsNotThere_NorNamedOnOtherRecords(string module, string kinds)
+    public async Task WhatBelongsToAModuleThatIsOffSaysSo_AndIsNotNamedOnOtherRecords(string module, string kinds)
     {
         await using var world = await OpenAsync();
         await world.SwitchOffAsync(module);
 
+        // Of one that is there and of one that never was: the answer is about the module, and says nothing of what is in it.
         foreach (var kind in kinds.Split(' '))
-            await (await world.Olivia.Client.GetAsync($"/api/assistant/look/record/{kind}/{world.Ids[kind]}")).ShouldBeRefusedAsync(HttpStatusCode.NotFound, "not_found", kind);
+            foreach (var id in new[] { world.Ids[kind], Guid.NewGuid() })
+                await (await world.Vera.Client.GetAsync($"/api/assistant/look/record/{kind}/{id}")).ShouldSayItIsOffAsync(module, kind);
         foreach (var kind in LookKinds.All.Except(kinds.Split(' ')))
         {
             var record = await world.RecordAsync(world.Olivia.Client, kind);
