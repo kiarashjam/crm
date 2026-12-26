@@ -142,8 +142,10 @@ public sealed partial class AssistantWorkReads
             && (steps?.Contains(MatchKeys.Fold(l.Step ?? NoStep)) ?? true)
             && (statuses?.Contains(MatchKeys.Fold(l.Status)) ?? true)
             && (sources?.Contains(MatchKeys.Fold(l.Source ?? NoSource)) ?? true)).ToList();
-        // Whom nobody spoke to is told by what was put down, so where the question is about that, all of them are read.
-        var spoken = query.QuietSince == null && sort is not ("last_contact" or "score" or nearest) ? null : await LastTalks.OfLeadsAsync(_db, fitting.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
+        // Whom nobody spoke to is told by what was put down, so where the question is about that, all of them are read. Of those
+        // who wait for a first answer some have been met all the same, and "nobody has spoken to them" would be wrong of these.
+        var byTalks = query.QuietSince != null || sort is "last_contact" or "score" or nearest;
+        var spoken = !byTalks && query.WaitingOnly != true ? null : await LastTalks.OfLeadsAsync(_db, fitting.Select(l => l.Id).ToList(), userId, organizationId, here.Zone, ct);
         if (query.QuietSince is DateOnly quietSince) { var start = here.Start(quietSince); fitting = fitting.Where(l => !(spoken![l.Id].At >= start)).ToList(); }
         DateTime AloneSince(LeadFacts l) => spoken![l.Id].At ?? l.CreatedAtUtc;
 
@@ -224,7 +226,7 @@ public sealed partial class AssistantWorkReads
             Note = asked.Note,
             Items = page.Select(l => new AssistantLeadRow(
                 l.Id, l.Name, l.Company, l.Town, l.TownIs, l.Phone, l.Email, l.State, l.Status, l.Step, NextOf(l, last[l.Id], here)?.Action, l.Source, l.Owner, here.DayOf(l.CreatedAtUtc), l.Waits ? here.DaysSince(l.CreatedAtUtc) : null,
-                last[l.Id].In(here.Zone), spoken == null ? null : here.DayOf(AloneSince(l)), l.Score, l.Reason, stopped.Contains(l.Id), l.Contract?.In(here.Zone),
+                last[l.Id].In(here.Zone), byTalks ? here.DayOf(AloneSince(l)) : null, l.Score, l.Reason, stopped.Contains(l.Id), l.Contract?.In(here.Zone),
                 words(l.Id).Ours, words(l.Id).Theirs)).ToList(),
         };
     }

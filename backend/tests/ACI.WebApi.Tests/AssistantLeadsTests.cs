@@ -88,7 +88,11 @@ public class AssistantLeadsTests
         await Leaves(new { tag = "vip" }, "Waits too", "Called twice");
         Names(await LookAsync(team.Rep, "leads", new { owner = "me" })).Should().BeEquivalentTo(["Waits too", "Called twice"], "what he imported was given to nobody");
 
-        Names(await LookAsync(team.Rep, "leads", new { waitingOnly = true })).Should().Equal(["Waits longest", "Waits too"], "who waits longest comes first");
+        var waiting = await LookAsync(team.Rep, "leads", new { waitingOnly = true });
+        Names(waiting).Should().Equal(["Waits longest", "Waits too"], "who waits longest comes first");
+        waiting.GetProperty("neverContacted").GetInt32().Should().Be(2);
+        waiting.GetProperty("items")[0].GetProperty("aloneSince").ValueKind.Should().Be(JsonValueKind.Null, "the list goes by how long they wait, and not by the last talk");
+        (await LookAsync(team.Rep, "leads", new { })).GetProperty("neverContacted").ValueKind.Should().Be(JsonValueKind.Null, "all others are only read where the question is about it");
         Names(await LookAsync(team.Rep, "leads", new { quietSince = Day(-4) })).Should().Equal(["Imported", "Waits longest", "Called twice"], "and whom nobody has spoken to for longest");
         var alone = await LookAsync(team.Rep, "leads", new { sort = "last_contact" });
         Names(alone).Should().Equal(["Imported", "Waits longest", "Called twice", "Waits too", "Said yes"], "whoever came the day before yesterday was not left alone for longer than somebody nobody called for five days");
@@ -178,6 +182,12 @@ public class AssistantLeadsTests
         });
 
         Names(await LookAsync(team.Rep, "leads", new { notCalled = true })).Should().Equal(["Waits longest"], "they rang, nobody took it, and an e-mail is no call");
+
+        // What was put down in another way than with the button leaves the clock running: these two still wait, and nobody may say that nobody has spoken to them.
+        var waiting = await LookAsync(team.Rep, "leads", new { waitingOnly = true, take = 1 });
+        (waiting.GetProperty("total").GetInt32(), waiting.GetProperty("neverContacted").GetInt32()).Should().Be((2, 0), "of all of them, and not only of the page");
+        await team.App.ChangeAsync(db => db.Activities.RemoveRange(db.Activities.Where(a => a.Type == "email")));
+        (await LookAsync(team.Rep, "leads", new { waitingOnly = true })).GetProperty("neverContacted").GetInt32().Should().Be(1, "that they rang and nobody took it is no word of ours");
 
         var sources = (await LookAsync(team.Rep, "leads", new { groupBy = "source", state = "all" })).GetProperty("groups").EnumerateArray().ToDictionary(g => g.GetProperty("key").GetString()!, g => g.GetProperty("outcome").ToString());
         sources["Website"].Should().Be("""{"qualified":1,"converted":1,"won":1,"wonSum":{"CHF":4000.50}}""");

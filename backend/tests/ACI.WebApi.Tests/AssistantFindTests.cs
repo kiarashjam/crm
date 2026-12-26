@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using ACI.Application.Services;
 using ACI.Domain.Common;
@@ -544,6 +545,16 @@ public class AssistantFindTests
             "event: Advent market, did not come", "event: Regatta", "booking: Wine cellar, 14 people");
         Related(member).Where(r => r.Kind == "task").Select(r => r.Title).Should().BeEquivalentTo("Member at risk: Bruno Aebi", "Invite them for a coffee", "Win them back");
         member.GetProperty("related").EnumerateArray().First(r => r.GetProperty("title").GetString() == "Invite them for a coffee").GetProperty("detail").GetString().Should().Be("due, Anna Meier");
+        // And the other way round: whoever opens such a task, lists the tasks or looks for the name reads whom it is about.
+        var ids = member.GetProperty("related").EnumerateArray().Where(r => r.GetProperty("kind").GetString() == "task").ToDictionary(r => r.GetProperty("title").GetString()!, r => r.GetProperty("id").GetGuid());
+        foreach (var task in new[] { "Invite them for a coffee", "Win them back" }) Related(await RecordAsync(world.Vera.Client, "task", ids[task])).Should().Equal(("member", "Bruno Aebi"));
+        async Task<List<string>> About(object question) => (await AskAsync(world.Vera.Client, "work", question)).GetProperty("items").EnumerateArray()
+            .Select(t => $"{t.GetProperty("title")}: {string.Join(", ", t.GetProperty("about").EnumerateArray().Select(a => $"{a.GetProperty("kind")} {a.GetProperty("name")}"))}").Order().ToList();
+        (await About(new { what = "tasks", who = "team", words = "aebi" })).Should().Equal("Invite them for a coffee: member Bruno Aebi", "Member at risk: Bruno Aebi: ", "Win them back: member Bruno Aebi");
+        (await About(new { what = "tasks", who = "team", take = 100 })).Should().Contain("Invite them for a coffee: member Bruno Aebi").And.Contain("Win them back: member Bruno Aebi").And.Contain("Call Bruno: ");
+        // Without the club there are no members to name.
+        (await world.Olivia.Client.PutAsync($"/api/organizations/{world.Club}/modules", JsonContent.Create(new { club = false }))).EnsureSuccessStatusCode();
+        (await About(new { what = "tasks", who = "team", take = 100 })).Should().Contain("Invite them for a coffee: ").And.Contain("Win them back: ");
     }
 
     [Fact]

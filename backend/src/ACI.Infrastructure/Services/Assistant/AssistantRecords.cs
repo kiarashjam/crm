@@ -299,6 +299,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
         await LeadsAsync(page, l => l.Id == t.LeadId, who, ct);
         await DealsAsync(page, d => d.Id == t.DealId, who, ct);
         await ContactsAsync(page, c => c.Id == t.ContactId, who, ct);
+        if ((await TaskMembers.OfAsync(_db, [id], who.Org, ct)).TryGetValue(id, out var member)) await MembersAsync(page, m => m.Id == member.Id, who, ct);
         foreach (var c in await _db.TaskComments.AsNoTracking().Where(c => c.TaskItemId == id)
             .Select(c => new { c.CreatedAtUtc, c.Author.Name, c.Body }).ToListAsync(ct))
             page.Happened(c.CreatedAtUtc, "comment", c.Name, c.Body);

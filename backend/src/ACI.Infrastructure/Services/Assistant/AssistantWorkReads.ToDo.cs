@@ -128,17 +128,21 @@ public sealed partial class AssistantWorkReads
             Contact = t.Contact != null ? t.Contact.Name : t.Deal != null && t.Deal.Contact != null ? t.Deal.Contact.Name : null,
             ContactPhone = t.Contact != null ? t.Contact.Phone : t.Deal != null && t.Deal.Contact != null ? t.Deal.Contact.Phone : null,
         }).ToListAsync(ct);
-        var found = rows.Where(t => (query.Calls == null || SaysToPhone(t.Title) == query.Calls) && asked.Words.AreIn(t.Title, t.Lead, t.Deal, t.Contact)).ToList();
+        // Of a task on no record only what made it knows whom it is about. Words are looked for in all of them, otherwise the page is enough.
+        var alone = await _modules.IsOnAsync(scope.OrganizationId, WorkspaceModules.Club, ct) ? rows.Where(t => (t.LeadId ?? t.DealId ?? t.ContactId) == null).Select(t => t.Id).ToHashSet() : [];
+        var members = await TaskMembers.OfAsync(_db, asked.Words.Any ? alone : [], scope.OrganizationId, ct);
+        var found = rows.Where(t => (query.Calls == null || SaysToPhone(t.Title) == query.Calls) && asked.Words.AreIn(t.Title, t.Lead, t.Deal, t.Contact, members.GetValueOrDefault(t.Id).Name)).ToList();
         var inOrder = (status == completed
             ? found.OrderByDescending(t => t.CompletedAtUtc)
             : found.OrderBy(t => t.DueDateUtc ?? DateTime.MaxValue).ThenByDescending(t => t.Priority)).ThenBy(t => t.Id);
         var page = PageOf(asked, inOrder);
+        if (!asked.Words.Any) members = await TaskMembers.OfAsync(_db, page.Select(t => t.Id).Where(alone.Contains), scope.OrganizationId, ct);
         var people = await PeopleAsync(page.Select(t => t.LeadId), page.Select(t => t.DealId), page.Select(t => t.ContactId), scope, here, ct);
         var words = await LastTalks.WordsAsync(_db, page.Where(t => SaysToPhone(t.Title)).Select(t => people.Talk(t.LeadId, t.DealId, t.ContactId)).OfType<LastTalk>(), scope.OrganizationId, here.Zone, ct);
         return PageOf(asked, scope, found, inOrder, t =>
         {
             var due = t.DueDateUtc is DateTime at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : (DateTime?)null;
-            var about = new (string Kind, Guid? Id, string? Name)[] { (RecordTypes.Lead, t.LeadId, t.Lead), (RecordTypes.Deal, t.DealId, t.Deal), (RecordTypes.Contact, t.ContactId, t.Contact) };
+            var about = new (string Kind, Guid? Id, string? Name)[] { (RecordTypes.Lead, t.LeadId, t.Lead), (RecordTypes.Deal, t.DealId, t.Deal), (RecordTypes.Contact, t.ContactId, t.Contact), (RecordTypes.Member, members.GetValueOrDefault(t.Id).Id, members.GetValueOrDefault(t.Id).Name) };
             var talk = people.Talk(t.LeadId, t.DealId, t.ContactId);
             var (ours, theirs) = words(SaysToPhone(t.Title) ? talk : null);
             return new AssistantTaskRow(

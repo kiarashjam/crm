@@ -108,7 +108,10 @@ The same words mean the same in all of them, and what is not known is said to be
   reached. How many of those days have passed is counted beside the list. The last note is said with its title, for many a
   call is only written down in one.
 - **A task about a member** has no member of its own. It is found by their contact, by their name in the title, or by the
-  rule that made it.
+  rule or the risk list that made it (`TaskMembers`), and then it says for whom it is: "Invite them for a coffee" names
+  nobody.
+- **Never contacted** is counted by what was put down, and not by the status: beside the leads that wait for a first
+  answer, and where a list goes by the last contact.
 - **How many people come on a day** counts all bookings of that day, whatever state the list beside it was asked for.
   Where nobody was ticked off at an event, that is said in words: "0" would say that nobody came.
 - **A company's membership** that was ended by hand ends on that day, and not on the one on which it would have renewed.

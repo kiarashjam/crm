@@ -55,13 +55,9 @@ public sealed partial class AssistantRecords
         await PastBookingsAsync(page, id, now, who, ct);
         await SignUpsAsync(page, id, now, who, ct);
         await VisitsAsync(page, id, who, ct);
-        // A task has no member of its own: the ones that CadenceE makes for a member at risk have the name in the title, and of
-        // the others ("Invite them for a coffee") only the rule that made them knows whom they are about.
         var name = $"{m.FirstName} {m.LastName}";
         var named = !string.IsNullOrWhiteSpace(m.FirstName) && !string.IsNullOrWhiteSpace(m.LastName);
-        var made = await _db.ClubMemberRisks.AsNoTracking().Where(r => r.OrganizationId == who.Org && r.MemberId == id && r.SaveTaskId != null).Select(r => r.SaveTaskId!.Value).ToListAsync(ct);
-        made.AddRange(await _db.AutomationRuns.AsNoTracking().Where(r => r.OrganizationId == who.Org && r.MemberId == id)
-            .Join(_db.AutomationRunSteps.Where(s => s.TaskId != null), r => r.Id, s => s.RunId, (_, s) => s.TaskId!.Value).ToListAsync(ct));
+        var made = await TaskMembers.MadeForAsync(_db, id, who.Org, ct);
         await TasksAsync(page, t => (m.ContactId != null && t.ContactId == m.ContactId) || (named && t.Title.Contains(name)) || made.Contains(t.Id), who, ct);
         return page;
     }
