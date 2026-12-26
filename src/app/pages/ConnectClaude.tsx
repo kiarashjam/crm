@@ -14,6 +14,8 @@ import { leaveFor } from '@/app/lib/leavePage';
 const PRIMARY = 'w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-600 px-6 font-semibold text-white hover:bg-orange-500 disabled:opacity-60';
 const SECONDARY = 'w-full inline-flex h-11 items-center justify-center rounded-xl border-2 border-slate-200 px-6 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60';
 const LINK = 'text-sm font-medium text-orange-700 hover:text-orange-800';
+/** The server takes no more (AssistantConnections): Claude asks each of them for every answer. */
+const MOST_PLACES = 10;
 
 /**
  * Where a person lets Claude use the CRM as them. Claude sends their browser here with a
@@ -89,11 +91,12 @@ function SignInFirst({ why, onSignIn, late }: { why: string; onSignIn: () => voi
 
 function Allow({ status, challenge, onSignIn }: { status: ClaudeStatus; challenge: string; onSignIn: () => void }) {
   const { t, tx } = useT();
-  const open = status.places.filter((p) => p.open);
-  const closed = status.places.filter((p) => !p.open);
+  const open = status.places.filter((p) => p.open && !p.ssoSignInNeeded);
+  const others = status.places.filter((p) => !open.includes(p));
   const [access, setAccess] = useState<ClaudeAccess>('read');
-  // With several to choose from none is chosen beforehand: it decides whose records Claude sees.
-  const [place, setPlace] = useState(open.length === 1 ? open[0]!.id : '');
+  // All of theirs: with one left out, Claude would say that there is nothing where there is something.
+  const [places, setPlaces] = useState(() => open.slice(0, MOST_PLACES).map((p) => p.id));
+  const isFull = places.length === MOST_PLACES;
   // Two presses in one moment both come before the page shows that it is busy, and would make two codes.
   const pressed = useRef(false);
   const allow = useMutation({ mutationFn: allowClaude, onSuccess: ({ continueTo }) => leaveFor(continueTo), onError: () => { pressed.current = false; } });
@@ -111,11 +114,12 @@ function Allow({ status, challenge, onSignIn }: { status: ClaudeStatus; challeng
     e.preventDefault();
     if (pressed.current) return;
     pressed.current = true;
-    allow.mutate({ challenge, access, place });
+    allow.mutate({ challenge, access, places });
   };
 
   if (refusal === 'sign_in_again') return <SignInFirst late why={t('claude.again')} onSignIn={onSignIn} />;
   if (refusal === 'sso_required') return <SignInFirst late why={t('claude.ssoRequired')} onSignIn={onSignIn} />;
+  if (open.length === 0 && others.some((p) => p.open)) return <SignInFirst why={t('claude.ssoRequired')} onSignIn={onSignIn} />;
   return (
     <form onSubmit={submit} className="space-y-6">
       <div>
@@ -128,8 +132,13 @@ function Allow({ status, challenge, onSignIn }: { status: ClaudeStatus; challeng
           <p className="text-slate-600">{t('claude.sees')}</p>
           <fieldset className="space-y-2">
             <legend className="mb-2 font-semibold text-slate-900">{t('claude.where')}</legend>
-            {open.map((p) => <Choice key={p.id} group="place" text={p.name} checked={place === p.id} onChoose={() => setPlace(p.id)} />)}
-            {closed.map((p) => <Choice key={p.id} group="place" text={p.name} hint={t('claude.placeClosed')} disabled />)}
+            {open.map((p) => (
+              // At least one: without any, the browser asks for the first that can be ticked.
+              <Choice key={p.id} several group="place" text={p.name} required={places.length === 0} checked={places.includes(p.id)}
+                {...(isFull && !places.includes(p.id) && { disabled: true, hint: t('claude.placesFull') })}
+                onChoose={() => setPlaces((was) => (was.includes(p.id) ? was.filter((id) => id !== p.id) : [...was, p.id]))} />
+            ))}
+            {others.map((p) => <Choice key={p.id} several group="place" text={p.name} hint={t(p.open ? 'claude.placeSso' : 'claude.placeClosed')} disabled />)}
           </fieldset>
           {status.changes ? (
             <fieldset className="space-y-2">
@@ -158,12 +167,13 @@ function Allow({ status, challenge, onSignIn }: { status: ClaudeStatus; challeng
   );
 }
 
-function Choice({ group, text, hint, checked = false, disabled, onChoose }: {
-  group: string; text: string; hint?: string; checked?: boolean; disabled?: boolean; onChoose?: () => void;
+/** One of a group, or with `several` as many as they like. */
+function Choice({ group, several = false, text, hint, checked = false, disabled, required = !several, onChoose }: {
+  group: string; several?: boolean; text: string; hint?: string; checked?: boolean; disabled?: boolean; required?: boolean; onChoose?: () => void;
 }) {
   return (
     <label className={`flex items-start gap-3 rounded-xl border p-3 ${checked ? 'border-orange-500 bg-orange-50' : 'border-slate-200'} ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
-      <input type="radio" name={group} required className="mt-0.5 h-5 w-5 shrink-0 accent-orange-600" checked={checked} disabled={disabled} onChange={() => onChoose?.()} />
+      <input type={several ? 'checkbox' : 'radio'} name={group} required={required} className="mt-0.5 h-5 w-5 shrink-0 accent-orange-600" checked={checked} disabled={disabled} onChange={() => onChoose?.()} />
       <span className="min-w-0 break-words text-slate-900">
         {text}
         {hint && <span className="block text-sm text-slate-500">{hint}</span>}
@@ -180,8 +190,9 @@ function Connections({ status, onChanged }: { status: ClaudeStatus; onChanged: (
   const connected = status.connections.length > 0;
   return (
     <div className="space-y-4 text-slate-600">
-      {status.connections.map((c) => (
-        <div key={c.since} className="rounded-xl border border-slate-200 p-3">
+      {status.connections.map((c, i) => (
+        // Several workspaces are allowed in one moment, and two can have the same name.
+        <div key={`${c.since} ${i}`} className="rounded-xl border border-slate-200 p-3">
           <p className="break-words font-medium text-slate-900">{c.place}</p>
           <p>{c.access === 'change' && status.changes ? t('claude.mayChange') : t('claude.mayRead')}</p>
           <p className="text-sm">

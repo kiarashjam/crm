@@ -13,8 +13,8 @@ export interface ClaudeStatus {
   account: { name: string; email: string };
   /** Those that still work. `place` is the workspace's name. */
   connections: { access: ClaudeAccess; place: string; since: string; lastUsed: string | null; until: string }[];
-  /** `owner` is an address: two workspaces can have the same name. */
-  places: { id: string; name: string; open: boolean; owner: string }[];
+  /** `owner` is an address: two workspaces can have the same name. `ssoSignInNeeded`: this sign-in is not enough for it. */
+  places: { id: string; name: string; open: boolean; owner: string; ssoSignInNeeded: boolean }[];
   /** They signed in too long ago to allow a connection. */
   signInAgain: boolean;
   /** They run CadenceE, and so may open a workspace to Claude. Closing one takes managing it. */
@@ -23,7 +23,7 @@ export interface ClaudeStatus {
 
 export const getClaude = (req?: RequestOptions) => authFetchJson<ClaudeStatus>('/api/assistant', { signal: req?.signal });
 
-export const allowClaude = (request: { challenge: string; access: ClaudeAccess; place: string }) =>
+export const allowClaude = (request: { challenge: string; access: ClaudeAccess; places: string[] }) =>
   authFetchJson<{ continueTo: string }>('/api/assistant/allow', { method: 'POST', body: JSON.stringify(request) });
 
 export const disconnectClaude = () => authFetchJson<void>('/api/assistant', { method: 'DELETE' });

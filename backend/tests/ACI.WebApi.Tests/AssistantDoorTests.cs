@@ -22,7 +22,7 @@ namespace ACI.WebApi.Tests;
 
 /// <summary>
 /// The door for Claude (docs/CLAUDE_CONNECTION.md): closed until it is switched on, opened by one
-/// person for themselves and one workspace, and never more than that person may do there.
+/// person for themselves and the workspaces they tick, and never more than that person may do in each.
 /// </summary>
 public class AssistantDoorTests
 {
@@ -137,9 +137,10 @@ public class AssistantDoorTests
         using (var connected = await JsonAsync(await world.App.TradeAsync(await world.Anna.CodeAsync(world.Lake))))
         {
             var answer = connected.RootElement;
-            key = answer.GetProperty("key").GetString()!;
+            key = KeysIn(connected).Should().ContainSingle().Subject.Value;
             answer.GetProperty("access").GetString().Should().Be("read");
-            answer.GetProperty("place").GetString().Should().Be("Lake Club");
+            var place = answer.GetProperty("keys")[0].GetProperty("place");
+            (place.GetProperty("id").GetGuid(), place.GetProperty("name").GetString()).Should().Be((world.Lake, "Lake Club"));
             answer.GetProperty("account").GetProperty("id").GetGuid().Should().Be(world.AnnaId);
             answer.GetProperty("account").GetProperty("email").GetString().Should().Be("anna@example.com");
             answer.GetProperty("account").GetProperty("name").GetString().Should().Be("anna@example.com");
@@ -175,7 +176,7 @@ public class AssistantDoorTests
             .Match<Domain.Entities.AuthChallenge>(c => c.KeyHash != code && !c.Payload.Contains(code) && !c.Payload.Contains(Verifier));
 
         using var connected = await JsonAsync(await world.App.TradeAsync(code));
-        var key = connected.RootElement.GetProperty("key").GetString()!;
+        var key = KeysIn(connected).Single().Value;
         key.Should().HaveLength(43, "256 random bits, base64url");
         (await world.App.Services.Read(db => db.AssistantConnections.Single().KeyHash)).Should().HaveLength(64).And.NotContain(key);
         (await world.App.Services.Read(db => db.AuthChallenges.Count())).Should().Be(0);
@@ -228,15 +229,98 @@ public class AssistantDoorTests
         await using var world = await OpenWorldAsync();
         foreach (var body in new object[]
         {
-            new { access = "read", place = world.Lake },
-            new { challenge = "too-short", access = "read", place = world.Lake },
-            new { challenge = new string('!', 43), access = "read", place = world.Lake },
-            new { challenge = Challenge, access = "everything", place = world.Lake },
+            new { access = "read", places = new[] { world.Lake } },
+            new { challenge = "too-short", access = "read", places = new[] { world.Lake } },
+            new { challenge = new string('!', 43), access = "read", places = new[] { world.Lake } },
+            new { challenge = Challenge, access = "everything", places = new[] { world.Lake } },
             new { challenge = Challenge, access = "read" },
-            new { challenge = Challenge, access = "read", place = "Lake Club" },
+            new { challenge = Challenge, access = "read", places = Array.Empty<Guid>() },
+            new { challenge = Challenge, access = "read", places = new[] { "Lake Club" } },
+            new { challenge = Challenge, access = "read", places = new[] { $"{world.Lake}", "" } },
+            new { challenge = Challenge, access = "read", places = Enumerable.Range(0, 11).Select(_ => Guid.NewGuid()) },
         })
             await (await world.Anna.PostAsync("/api/assistant/allow", Body(body))).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid", body.ToString()!);
         await (await world.App.OpenAsync("a key", "everything")).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+    }
+
+    // ── several workspaces ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task OnePressAllowsEveryWorkspaceThatIsTicked_EachWithAKeyOfItsOwn()
+    {
+        await using var world = await OpenWorldAsync();
+        foreach (var (home, title) in new[] { (world.Lake, "At the lake"), (world.Hill, "On the hill") })
+            (await world.Anna.In(home).PostAsync("/api/tasks", Body(new { title }))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // The same one twice is one.
+        var keys = await world.App.KeysAsync(world.Anna, [world.Lake, world.Hill, world.Lake]);
+
+        keys.Keys.Should().BeEquivalentTo([world.Lake, world.Hill]);
+        keys.Values.Should().OnlyHaveUniqueItems();
+        async Task<IEnumerable<string?>> TasksAsync(HttpClient claude)
+        {
+            using var read = await JsonAsync(await claude.GetAsync("/api/tasks"));
+            return [.. read.RootElement.GetProperty("items").EnumerateArray().Select(t => t.GetProperty("title").GetString())];
+        }
+        var (lake, hill) = (await world.App.ClaudeAsync(keys[world.Lake]), await world.App.ClaudeAsync(keys[world.Hill]));
+        (await TasksAsync(lake)).Should().Equal("At the lake");
+        (await TasksAsync(hill)).Should().Equal("On the hill");
+        using (var page = await JsonAsync(await world.Anna.GetAsync("/api/assistant")))
+            page.RootElement.GetProperty("connections").EnumerateArray().Select(c => c.GetProperty("place").GetString()).Should().BeEquivalentTo("Lake Club", "Hill Club");
+
+        // Leaving one ends that one. Disconnecting ends them all.
+        await HappensAsync(world, "no longer a member");
+        await (await lake.GetAsync("/api/tasks")).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+        await (await world.App.OpenAsync(keys[world.Lake])).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+        (await TasksAsync(hill)).Should().Equal(["On the hill"], "she still works there");
+        await HappensAsync(world, "disconnected");
+        await (await hill.GetAsync("/api/tasks")).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+    }
+
+    [Fact]
+    public async Task WhatIsTickedIsAllowedTogetherOrNotAtAll()
+    {
+        // With a part of it Claude would miss records, and nobody would know why.
+        await using var world = await OpenWorldAsync();
+        var bakery = await CreateAsync(world.App, world.AnnaId, "Anna's bakery");
+        foreach (var (other, why) in new[] { (bakery, "it does not let Claude in"), (Guid.NewGuid(), "there is no such workspace") })
+            await (await world.Anna.AllowAsync([world.Lake, other])).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open", why);
+        await (await world.Marc.AllowAsync([world.Hill, world.Lake])).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "not_open", "he works on the hill only");
+
+        // Two minutes later one of them may be over.
+        var code = await world.Anna.CodeAsync([world.Hill, world.Lake]);
+        await HappensAsync(world, "no longer a member");
+        await (await world.App.TradeAsync(code)).ShouldBeRefusedAsync(HttpStatusCode.BadRequest, "invalid");
+        (await world.App.Services.Read(db => db.AssistantConnections.Count())).Should().Be(0);
+
+        // And one that wants a sign-in with Google or Microsoft says so, whatever the other one takes.
+        (await world.Owner.PutAsync($"/api/organizations/{world.Hill}/sso", Body(new { required = true, domains = Array.Empty<string>() })))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        await AddMemberAsync(world.App, world.Lake, world.AnnaId, OrgMemberRole.Member);
+        var refused = await world.Anna.AllowAsync([world.Lake, world.Hill]);
+        await refused.ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "sso_required");
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Hill Club").And.NotContain("Lake Club");
+        (await (await world.App.SessionOfAsync(world.AnnaId, SignInMethods.Sso)).AllowAsync([world.Lake, world.Hill])).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ASessionSaysToWhichWorkspacesThePersonBelongs_SoThatClaudeCanSayWhereItDidNotLook()
+    {
+        await using var world = await OpenWorldAsync();
+        var bakery = await CreateAsync(world.App, world.AnnaId, "Anna's bakery");
+        var key = await world.App.KeyAsync(world.Anna, world.Lake);
+        async Task<IEnumerable<(Guid, string?, bool)>> PlacesAsync()
+        {
+            using var session = await JsonAsync(await world.App.OpenAsync(key));
+            session.RootElement.GetRawText().Should().NotContain("@", "whose they are is not said here");
+            return [.. session.RootElement.GetProperty("places").EnumerateArray()
+                .Select(p => (p.GetProperty("id").GetGuid(), p.GetProperty("name").GetString(), p.GetProperty("open").GetBoolean()))];
+        }
+
+        (await PlacesAsync()).Should().Equal((bakery, "Anna's bakery", false), (world.Hill, "Hill Club", true), (world.Lake, "Lake Club", true));
+
+        await world.App.ChangeAsync(db => db.OrganizationMembers.Remove(db.OrganizationMembers.Single(m => m.UserId == world.AnnaId && m.OrganizationId == world.Hill)));
+        (await PlacesAsync()).Should().Equal((bakery, "Anna's bakery", false), (world.Lake, "Lake Club", true));
     }
 
     // ── the code ───────────────────────────────────────────────────────────
@@ -588,8 +672,15 @@ public class AssistantDoorTests
         (await refused.Content.ReadAsStringAsync()).Should().Contain("Sso.Required");
         await (await world.App.OpenAsync(key)).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
         await (await world.Anna.AllowAsync(world.Lake)).ShouldBeRefusedAsync(HttpStatusCode.Forbidden, "sso_required");
+        async Task<IEnumerable<string?>> NeedAnotherSignInAsync(HttpClient person)
+        {
+            using var page = await JsonAsync(await person.GetAsync("/api/assistant"));
+            return [.. page.RootElement.GetProperty("places").EnumerateArray().Where(p => p.GetProperty("ssoSignInNeeded").GetBoolean()).Select(p => p.GetProperty("name").GetString())];
+        }
+        (await NeedAnotherSignInAsync(world.Anna)).Should().Equal(["Lake Club"], "the page says so before she ticks it");
 
         var withGoogle = await world.App.SessionOfAsync(world.AnnaId, SignInMethods.Sso);
+        (await NeedAnotherSignInAsync(withGoogle)).Should().BeEmpty();
         await ShouldWorkAsync(await world.App.ClaudeAsync(withGoogle, world.Lake));
         (await world.App.Services.Read(db => db.AssistantConnections.OrderBy(c => c.CreatedAtUtc).Select(c => c.SignInMethod).ToList()))
             .Should().Equal([SignInMethods.Password, SignInMethods.Sso], "each connection keeps how the person really signed in");

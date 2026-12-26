@@ -1,4 +1,5 @@
 import { safeReturnTo } from '@/app/api/signIn';
+import { workspaceOfLink } from '@/app/lib/workspaceLink';
 
 /** The page an invitation email links to, with the invitation's token in `?token=`. */
 export const INVITE_ACCEPT_PATH = '/invites/accept';
@@ -35,13 +36,14 @@ export function pageAskedFor(state: unknown): string | null {
 }
 
 /**
- * Where a finished sign-in goes, for the page it was started from. An invitation, the page that lets Claude in and a page
- * of the workspace the person stays in open at once. Every other page is read in a workspace, and which one is chosen on
- * the workspaces page: it comes first, as after any sign-in, and leads on (`state.from`, see `returnPath`).
+ * Where a finished sign-in goes, for the page it was started from. An invitation, the page that lets Claude in, a page
+ * whose link names its workspace and one of the workspace the person stays in open at once. Every other page is read in a
+ * workspace, and which one is chosen on the workspaces page: it comes first, as after any sign-in, and leads on
+ * (`state.from`, see `returnPath`).
  */
 export function landing(page: string | null | undefined, staysInWorkspace = false): { to: string; state?: { from: string } } | null {
   const path = safeReturnTo(page);
   if (!path) return null;
-  const opensAtOnce = staysInWorkspace || CONNECT_CLAUDE.test(path) || path === INVITE_ACCEPT_PATH || path.startsWith(`${INVITE_ACCEPT_PATH}?`);
+  const opensAtOnce = staysInWorkspace || workspaceOfLink(path) !== null || CONNECT_CLAUDE.test(path) || path === INVITE_ACCEPT_PATH || path.startsWith(`${INVITE_ACCEPT_PATH}?`);
   return opensAtOnce ? { to: path } : { to: '/organizations', state: { from: path } };
 }

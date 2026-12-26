@@ -35,10 +35,10 @@ public interface IAuthChallenges
 
     /// <summary>
     /// The same, and what <paramref name="becomes"/> makes of the step is saved in the same write, so
-    /// nothing comes between the end of one and the start of the other. It may make nothing (null):
-    /// the step is used up all the same.
+    /// nothing comes between the end of one and the start of the other. It may make nothing: the step
+    /// is used up all the same.
     /// </summary>
-    Task<AuthChallenge?> TakeAsync(string purpose, string secret, Func<AuthChallenge, Task<object?>> becomes, CancellationToken ct = default);
+    Task<AuthChallenge?> TakeAsync(string purpose, string secret, Func<AuthChallenge, Task<IReadOnlyCollection<object>>> becomes, CancellationToken ct = default);
 }
 
 /// <summary>

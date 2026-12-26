@@ -70,13 +70,17 @@ public static class ClaudeDoor
         res.StatusCode.Should().Be(HttpStatusCode.NoContent, await res.Content.ReadAsStringAsync());
     }
 
-    public static Task<HttpResponseMessage> AllowAsync(this HttpClient person, Guid workspace, string access = "read") =>
-        person.PostAsync("/api/assistant/allow", Body(new { challenge = Challenge, access, place = workspace }));
+    public static Task<HttpResponseMessage> AllowAsync(this HttpClient person, Guid workspace, string access = "read") => person.AllowAsync([workspace], access);
+
+    public static Task<HttpResponseMessage> AllowAsync(this HttpClient person, Guid[] workspaces, string access = "read") =>
+        person.PostAsync("/api/assistant/allow", Body(new { challenge = Challenge, access, places = workspaces }));
 
     /// <summary>"Allow", and the code in the address the browser is then sent to.</summary>
-    public static async Task<string> CodeAsync(this HttpClient person, Guid workspace, string access = "read")
+    public static Task<string> CodeAsync(this HttpClient person, Guid workspace, string access = "read") => person.CodeAsync([workspace], access);
+
+    public static async Task<string> CodeAsync(this HttpClient person, Guid[] workspaces, string access = "read")
     {
-        using var allowed = await JsonAsync(await person.AllowAsync(workspace, access));
+        using var allowed = await JsonAsync(await person.AllowAsync(workspaces, access));
         var address = allowed.RootElement.GetProperty("continueTo").GetString()!;
         address.Should().StartWith($"{Hub}/connect/back/crm?code=");
         return address[(address.IndexOf('=') + 1)..];
@@ -86,11 +90,19 @@ public static class ClaudeDoor
         app.CreateClient().PostAsync("/api/assistant/connect", Body(new { code, verifier }));
 
     /// <summary>A new connection's key: "Allow", then the code traded.</summary>
-    public static async Task<string> KeyAsync(this WebApplicationFactory<Program> app, HttpClient person, Guid workspace, string access = "read")
+    public static async Task<string> KeyAsync(this WebApplicationFactory<Program> app, HttpClient person, Guid workspace, string access = "read") =>
+        (await app.KeysAsync(person, [workspace], access)).Single().Value;
+
+    /// <summary>The key for each of several workspaces, allowed with one press.</summary>
+    public static async Task<Dictionary<Guid, string>> KeysAsync(this WebApplicationFactory<Program> app, HttpClient person, Guid[] workspaces, string access = "read")
     {
-        using var connected = await JsonAsync(await app.TradeAsync(await person.CodeAsync(workspace, access)));
-        return connected.RootElement.GetProperty("key").GetString()!;
+        using var connected = await JsonAsync(await app.TradeAsync(await person.CodeAsync(workspaces, access)));
+        return KeysIn(connected);
     }
+
+    /// <summary>What the trade of a code gives: a key for each workspace.</summary>
+    public static Dictionary<Guid, string> KeysIn(JsonDocument connected) => connected.RootElement.GetProperty("keys").EnumerateArray()
+        .ToDictionary(one => one.GetProperty("place").GetProperty("id").GetGuid(), one => one.GetProperty("key").GetString()!);
 
     public static Task<HttpResponseMessage> OpenAsync(this WebApplicationFactory<Program> app, string key, string access = "read") =>
         app.CreateClient().PostAsync("/api/assistant/session", Body(new { key, access }));

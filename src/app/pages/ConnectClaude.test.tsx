@@ -24,8 +24,8 @@ const BASE = 'http://api.test';
 const CHALLENGE = 'x'.repeat(43);
 const PAGE = `/connect-claude/${CHALLENGE}`;
 const BACK = 'https://claude.example.com/connect/back/crm';
-const LAKE = { id: 'org-lake', name: 'Lake Club', open: true, owner: 'nora@example.com' };
-const HILL = { id: 'org-hill', name: 'Hill Club', open: false, owner: 'nora@example.com' };
+const LAKE = { id: 'org-lake', name: 'Lake Club', open: true, owner: 'nora@example.com', ssoSignInNeeded: false };
+const HILL = { ...LAKE, id: 'org-hill', name: 'Hill Club', open: false };
 const STATUS: ClaudeStatus = {
   changes: true, cancelTo: BACK, account: { name: 'Anna Muster', email: 'anna@example.com' },
   connections: [], places: [HILL, LAKE], mayOpen: false, signInAgain: false,
@@ -99,14 +99,14 @@ describe('letting Claude in', () => {
     expect(screen.getByText(/anna@example\.com/)).toBeInTheDocument();
     expect(screen.getByText(/look up what you may see yourself/)).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Only look things up' })).toBeChecked();
-    // The one workspace that lets Claude in is chosen; the other is listed, and cannot be.
-    expect(screen.getByRole('radio', { name: 'Lake Club' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: /Hill Club/ })).toBeDisabled();
+    // The workspace that lets Claude in is ticked; the other is listed, and cannot be.
+    expect(screen.getByRole('checkbox', { name: 'Lake Club' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Hill Club Not open to Claude' })).toBeDisabled();
     expect(sent).toEqual([]);
 
     await press('Allow');
     await waitFor(() => expect(leave.leaveFor).toHaveBeenCalledWith(`${BACK}?code=abc`));
-    expect(sent).toEqual([{ challenge: CHALLENGE, access: 'read', place: 'org-lake' }]);
+    expect(sent).toEqual([{ challenge: CHALLENGE, access: 'read', places: ['org-lake'] }]);
     // The browser is leaving: a second press would make a second code.
     expect(screen.getByRole('button', { name: 'Going back to Claude…' })).toBeDisabled();
   });
@@ -143,19 +143,46 @@ describe('letting Claude in', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it('asks for changes only when the person says so, in the workspace they choose', async () => {
+  it('lets Claude into every workspace of theirs, unless they leave one out', async () => {
     answers({ status: { places: [LAKE, { ...HILL, open: true }] } });
     show();
-    const hill = await screen.findByRole('radio', { name: 'Hill Club' });
-    expect(hill).not.toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Lake Club' })).not.toBeChecked();
+    expect(await screen.findByRole('checkbox', { name: 'Hill Club' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Lake Club' })).toBeChecked();
+    await press('Allow');
+    await waitFor(() => expect(sent).toEqual([{ challenge: CHALLENGE, access: 'read', places: ['org-lake', 'org-hill'] }]));
+  });
+
+  it('asks for changes only when the person says so, in the workspaces they ticked, and in one at least', async () => {
+    answers({ status: { places: [LAKE, { ...HILL, open: true }] } });
+    show();
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Lake Club' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Hill Club' }));
     await press('Allow');
     expect(sent).toEqual([]);
 
-    await userEvent.click(hill);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Hill Club' }));
     await userEvent.click(screen.getByRole('radio', { name: /Also make changes\. I confirm each one\./ }));
     await press('Allow');
-    await waitFor(() => expect(sent).toEqual([{ challenge: CHALLENGE, access: 'change', place: 'org-hill' }]));
+    await waitFor(() => expect(sent).toEqual([{ challenge: CHALLENGE, access: 'change', places: ['org-hill'] }]));
+  });
+
+  it('lets Claude into ten workspaces at most', async () => {
+    const club = (n: number) => ({ ...LAKE, id: `org-${n}`, name: `Club ${String(n).padStart(2, '0')}` });
+    answers({ status: { places: Array.from({ length: 11 }, (_, i) => club(i + 1)) } });
+    show();
+    expect(await screen.findByRole('checkbox', { name: 'Club 11 Ten at most. To add it, leave another one out.' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Club 01' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Club 11' }));
+    await press('Allow');
+    await waitFor(() => expect(sent).toEqual([{ challenge: CHALLENGE, access: 'read', places: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => `org-${n}`) }]));
+  });
+
+  it('says which workspace wants a sign-in with Google or Microsoft, and lets Claude into the others', async () => {
+    answers({ status: { places: [LAKE, { ...HILL, open: true, ssoSignInNeeded: true }] } });
+    show();
+    expect(await screen.findByRole('checkbox', { name: 'Hill Club To add it, sign in again with Google or Microsoft.' })).toBeDisabled();
+    await press('Allow');
+    await waitFor(() => expect(sent).toEqual([{ challenge: CHALLENGE, access: 'read', places: ['org-lake'] }]));
   });
 
   it('offers no changes where they are switched off', async () => {
@@ -177,6 +204,7 @@ describe('letting Claude in', () => {
 
   it.each<[string, Answers]>([
     ['before anything is asked, when they signed in long ago', { status: { signInAgain: true } }],
+    ['before anything is asked, when their only workspace wants Google or Microsoft', { status: { places: [{ ...LAKE, ssoSignInNeeded: true }, HILL] } }],
     ['when the server says so at Allow', { allow: () => refusal('sign_in_again') }],
     ['when the workspace wants Google or Microsoft', { allow: () => refusal('sso_required') }],
   ])('asks for a new sign-in, which comes back here: %s', async (_, answer) => {
@@ -238,6 +266,16 @@ describe('without a challenge', () => {
     await press('Disconnect');
     expect(await screen.findByRole('heading', { name: 'Claude is not connected' })).toBeInTheDocument();
     expect(screen.queryByText('Lake Club')).not.toBeInTheDocument();
+  });
+
+  it('shows each workspace that was allowed with one press, also two of one name', async () => {
+    const mistakes = vi.spyOn(console, 'error');
+    answers({ status: { connections: [CONNECTION, CONNECTION, { ...CONNECTION, place: 'Hill Club' }] } });
+    show('/connect-claude');
+    expect(await screen.findAllByText('Lake Club')).toHaveLength(2);
+    expect(screen.getByText('Hill Club')).toBeInTheDocument();
+    expect(mistakes).not.toHaveBeenCalled();
+    mistakes.mockRestore();
   });
 
   it('says that it only looks things up once changes are switched off for everybody', async () => {

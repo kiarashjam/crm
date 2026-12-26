@@ -61,9 +61,9 @@ public sealed class AuthChallengeStore : IAuthChallenges
     }
 
     public Task<AuthChallenge?> TakeAsync(string purpose, string secret, CancellationToken ct = default) =>
-        TakeAsync(purpose, secret, _ => Task.FromResult<object?>(null), ct);
+        TakeAsync(purpose, secret, _ => Task.FromResult<IReadOnlyCollection<object>>([]), ct);
 
-    public async Task<AuthChallenge?> TakeAsync(string purpose, string secret, Func<AuthChallenge, Task<object?>> becomes, CancellationToken ct = default)
+    public async Task<AuthChallenge?> TakeAsync(string purpose, string secret, Func<AuthChallenge, Task<IReadOnlyCollection<object>>> becomes, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(secret)) return null;
         var hash = Hash(secret);
@@ -88,22 +88,22 @@ public sealed class AuthChallengeStore : IAuthChallenges
         }
     }
 
-    private async Task<AuthChallenge?> TakeOnceAsync(string purpose, string hash, Func<AuthChallenge, Task<object?>> becomes, CancellationToken ct)
+    private async Task<AuthChallenge?> TakeOnceAsync(string purpose, string hash, Func<AuthChallenge, Task<IReadOnlyCollection<object>>> becomes, CancellationToken ct)
     {
         var step = await _db.AuthChallenges.FirstOrDefaultAsync(c => c.Purpose == purpose && c.KeyHash == hash, ct);
         if (step == null) return null;
         var expired = step.ExpiresAtUtc < _clock.GetUtcNow().UtcDateTime;
-        var next = expired ? null : await becomes(step);
+        var next = expired ? [] : await becomes(step);
 
         // Deleting is what claims it: of two requests racing with the same secret, the
         // second deletes nothing and is refused, so a step is finished once.
         _db.AuthChallenges.Remove(step);
-        if (next != null) _db.Add(next);
+        _db.AddRange(next);
         // Leaves nothing pending behind for a second try, or for the caller's next save.
         void Forget()
         {
             _db.Entry(step).State = EntityState.Detached;
-            if (next != null) _db.Entry(next).State = EntityState.Detached;
+            foreach (var one in next) _db.Entry(one).State = EntityState.Detached;
         }
         try
         {

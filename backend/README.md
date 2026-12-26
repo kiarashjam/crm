@@ -184,11 +184,11 @@ requests per address per minute. Passkeys are on once the app's address is known
 
 ### Claude, with one's own account
 
-A person can let Claude use one workspace as them (`/api/assistant`, not the CRM's own assistant
-below). Such a session is an ordinary token of ten minutes with a mark, and `AssistantGate` lets it
-reach only the addresses in `AssistantAddresses`: a new endpoint is closed to it until somebody adds
-it there. Those under `/api/assistant/look/` are made for it: the search, any record, lists and figures.
-Closed until `ASSISTANT_HUB_URL` is set. All of it is in
+A person can let Claude use their workspaces as them (`/api/assistant`, not the CRM's own assistant
+below), each with a connection of its own. Such a session is an ordinary token of ten minutes with a
+mark, and `AssistantGate` lets it reach only the addresses in `AssistantAddresses`: a new endpoint is
+closed to it until somebody adds it there. Those under `/api/assistant/look/` are made for it: the
+search, any record, lists and figures. Closed until `ASSISTANT_HUB_URL` is set. All of it is in
 [docs/CLAUDE_CONNECTION.md](../docs/CLAUDE_CONNECTION.md).
 
 ### Editing a lead, deal, contact or company

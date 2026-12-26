@@ -10,8 +10,8 @@ namespace ACI.WebApi.Controllers;
 
 /// <summary>
 /// The door for Claude (docs/CLAUDE_CONNECTION.md): the app's page /connect-claude allows and ends
-/// a person's connections here, and Claude's side trades their one-time code for a key and opens
-/// short sessions with it. Closed, every address refuses with not_open.
+/// a person's connections here, and Claude's side trades their one-time code for a key for each
+/// workspace and opens short sessions with these. Closed, every address refuses with not_open.
 /// </summary>
 /// <remarks>Not the CRM's own assistant, which is <see cref="AgentController"/>.</remarks>
 [ApiController]
@@ -66,7 +66,7 @@ public class AssistantController : ControllerBase
         return (await _connections.EndAllAsync(userId, ct)).ToNoContentResult();
     }
 
-    /// <summary>Claude's side trades the one-time code for a key.</summary>
+    /// <summary>Claude's side trades the one-time code for a key for each workspace.</summary>
     /// <response code="400">The code or its verifier is wrong, used or too old (invalid).</response>
     [HttpPost("connect")]
     [AllowAnonymous]
@@ -76,7 +76,7 @@ public class AssistantController : ControllerBase
     public async Task<ActionResult<AssistantKeyDto>> Connect([FromBody] ConnectAssistantRequest request, CancellationToken ct) =>
         (await _connections.ConnectAsync(request, ct)).ToActionResult();
 
-    /// <summary>Claude's side opens a session of ten minutes with the key.</summary>
+    /// <summary>Claude's side opens a session of ten minutes with a key.</summary>
     /// <response code="401">The key is unknown or no longer good, whatever the reason (connection_ended).</response>
     [HttpPost("session")]
     [AllowAnonymous]

@@ -28,23 +28,33 @@ public record AssistantAccountDto(Guid Id, string Email, string Name);
 public record AssistantConnectionDto(string Access, string Place, DateTime Since, DateTime? LastUsed, DateTime Until);
 
 /// <param name="Owner">The address of whose it is. Two workspaces can have the same name, and anybody can add somebody to theirs.</param>
-public record AssistantPlaceDto(Guid Id, string Name, bool Open, string Owner);
+/// <param name="SsoSignInNeeded">It lets Claude in, but wants a sign-in with Google or Microsoft, and this one was another.</param>
+public record AssistantPlaceDto(Guid Id, string Name, bool Open, string Owner, bool SsoSignInNeeded = false);
 
 /// <param name="Challenge">The one from the page's address: base64url(SHA-256(verifier)).</param>
 /// <param name="Access">"read" or "change".</param>
-/// <param name="Place">The workspace's id.</param>
-public record AllowAssistantRequest(string? Challenge, string? Access, string? Place);
+/// <param name="Places">The ids of the workspaces they ticked: somebody can belong to several.</param>
+public record AllowAssistantRequest(string? Challenge, string? Access, IReadOnlyList<string>? Places);
 
 public record AssistantAllowedDto(string ContinueTo);
 
 public record ConnectAssistantRequest(string? Code, string? Verifier);
 
-/// <param name="Place">The workspace's name, which Claude's side shows the person.</param>
-public record AssistantKeyDto(string Key, string Access, AssistantAccountDto Account, string Place);
+/// <param name="Keys">One for each workspace that was ticked, so that each can end by itself.</param>
+public record AssistantKeyDto(string Access, AssistantAccountDto Account, IReadOnlyList<AssistantPlaceKeyDto> Keys);
+
+public record AssistantPlaceKeyDto(string Key, AssistantKeyPlaceDto Place);
+
+/// <param name="Name">What Claude's side calls it when it talks to the person.</param>
+public record AssistantKeyPlaceDto(Guid Id, string Name);
 
 public record OpenAssistantSessionRequest(string? Key, string? Access);
 
-public record AssistantSessionDto(string Token, DateTime ExpiresAt);
+/// <param name="Places">Every workspace the person belongs to now, so that Claude can say where it did not look.</param>
+public record AssistantSessionDto(string Token, DateTime ExpiresAt, IReadOnlyList<AssistantOwnPlaceDto> Places);
+
+/// <param name="Open">Whether it lets Claude in.</param>
+public record AssistantOwnPlaceDto(Guid Id, string Name, bool Open);
 
 /// <summary>The workspace's switch "Claude for the team".</summary>
 public record SetClaudeForTeamRequest(bool On);

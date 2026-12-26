@@ -38,19 +38,22 @@ public class AssistantDoorOnSqlServerTests
     }
 
     [SqlServerFact]
-    public Task ACodeSentByManyAtOnceGivesOneKey() => RunAsync(async (app, _, owner, club) =>
+    public Task ACodeSentByManyAtOnceGivesOneKeyForEachWorkspace() => RunAsync(async (app, _, owner, club) =>
     {
+        using var created = await JsonAsync(await owner.PostAsync("/api/organizations", Body(new { name = "Hill Club" })));
+        var other = created.RootElement.GetProperty("id").GetGuid();
+        await owner.LetClaudeInAsync(other);
         // Rounds, because which request wins, and whether the others lose by waiting or in a
         // deadlock, is a matter of luck.
         for (var round = 1; round <= 20; round++)
         {
-            var code = await owner.CodeAsync(club);
+            var code = await owner.CodeAsync([club, other]);
 
             var answers = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => app.TradeAsync(code))));
 
             answers.Select(a => a.StatusCode).Order().Should().Equal(
                 [HttpStatusCode.OK, .. Enumerable.Repeat(HttpStatusCode.BadRequest, 7)], $"round {round}");
-            (await app.Services.Read(db => db.AssistantConnections.Count())).Should().Be(round);
+            (await app.Services.Read(db => db.AssistantConnections.Count())).Should().Be(2 * round);
         }
     });
 

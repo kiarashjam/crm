@@ -18,12 +18,14 @@ namespace ACI.Infrastructure.Services.SignIn;
 
 /// <summary>
 /// The door for Claude (docs/CLAUDE_CONNECTION.md): a person allows it on /connect-claude, for
-/// themselves and one workspace. Claude's side gets a one-time code through their browser,
-/// trades it for a key, and opens sessions of ten minutes with the key.
+/// themselves and the workspaces they tick. Claude's side gets a one-time code through their
+/// browser, trades it for a key for each workspace, and opens sessions of ten minutes with a key.
 /// </summary>
 /// <remarks>
-/// A person has connections in several workspaces and Claude's side names none, so every read
-/// here ignores the workspace filter and says whose connection it wants instead.
+/// One connection is one person in one workspace, with a key of its own: leaving one workspace, or
+/// one that closes, ends nothing in the others. A person has connections in several workspaces and
+/// Claude's side names none, so every read here ignores the workspace filter and says whose
+/// connection it wants instead.
 /// </remarks>
 public sealed class AssistantConnections
 {
@@ -33,6 +35,9 @@ public sealed class AssistantConnections
 
     /// <summary>A session copied from a browser must not become a connection of ninety days, so allowing one takes a sign-in this recent.</summary>
     private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
+
+    /// <summary>Claude's side asks all of them for each answer, so many of them would make every answer slow. The page lets nobody tick more.</summary>
+    private const int MostPlaces = 10;
 
     private readonly AppDbContext _db;
     private readonly IAuthChallenges _codes;
@@ -60,7 +65,7 @@ public sealed class AssistantConnections
     }
 
     /// <summary>What the person allowed, kept with the code until Claude's side trades it for a key.</summary>
-    private sealed record Allowed(string Challenge, string Access, Guid OrganizationId, string SignInMethod, string SecurityStamp, string SecretId);
+    private sealed record Allowed(string Challenge, string Access, IReadOnlyList<Guid> OrganizationIds, string SignInMethod, string SecurityStamp, string SecretId);
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
@@ -75,10 +80,12 @@ public sealed class AssistantConnections
             .ToListAsync(ct);
         var places = await _db.OrganizationMembers.Where(m => m.UserId == userId)
             .OrderBy(m => m.Organization.Name)
-            .Select(m => new AssistantPlaceDto(m.OrganizationId, m.Organization.Name, m.Organization.ClaudeForTeam, m.Organization.OwnerUser.Email))
+            .Select(m => new AssistantPlaceDto(m.OrganizationId, m.Organization.Name, m.Organization.ClaudeForTeam, m.Organization.OwnerUser.Email, false))
             .ToListAsync(ct);
+        var refusing = await _sso.RefusingAsync([.. places.Where(p => p.Open).Select(p => p.Id)], userId, SignInMethods.Of(session), ct);
         return new AssistantStatusDto(
-            Open: true, _door.Changes, back, Account(user), connections, places,
+            Open: true, _door.Changes, back, Account(user), connections,
+            [.. places.Select(p => p with { SsoSignInNeeded = refusing.Contains(p.Id) })],
             SignInAgain: !SignedInJustNow(session, user), MayOpen: await _platform.IsPlatformAdminAsync(userId, ct));
     }
 
@@ -88,74 +95,85 @@ public sealed class AssistantConnections
         if (_door.BackUrl is not { } back) return DomainErrors.AssistantDoor.NotOpen;
         if (!SingleSignOnService.IsS256Challenge(request.Challenge)
             || request.Access is not (AssistantSession.Read or AssistantSession.Change)
-            || !Guid.TryParse(request.Place, out var organizationId))
+            || Ids(request.Places) is not { } organizationIds)
             return DomainErrors.AssistantDoor.Invalid;
         if (request.Access == AssistantSession.Change && !_door.Changes) return DomainErrors.AssistantDoor.ChangesOff;
 
-        if (await MemberAsync(userId, organizationId, ct) is not { } member) return DomainErrors.AssistantDoor.NotOpen;
-        if (!SignedInJustNow(session, member.User)) return DomainErrors.AssistantDoor.SignInAgain;
+        // All of what they ticked or nothing: with a part of it, Claude would miss records and nobody would know.
+        if (await MembersAsync(userId, organizationIds, ct) is not { } members) return DomainErrors.AssistantDoor.NotOpen;
+        var user = members[0].User;
+        if (!SignedInJustNow(session, user)) return DomainErrors.AssistantDoor.SignInAgain;
         var signInMethod = SignInMethods.Of(session);
-        if (!await _sso.AdmitsAsync(organizationId, userId, signInMethod, ct)) return DomainErrors.AssistantDoor.SsoRequired(member.Organization.Name);
+        var refusing = await _sso.RefusingAsync(organizationIds, userId, signInMethod, ct);
+        if (members.FirstOrDefault(m => refusing.Contains(m.OrganizationId)) is { } strict) return DomainErrors.AssistantDoor.SsoRequired(strict.Organization.Name);
 
         var code = AuthChallengeStore.NewSecret();
         await _codes.CreateAsync(
             AuthChallengePurposes.AssistantCode, code, userId,
-            JsonSerializer.Serialize(new Allowed(request.Challenge!, request.Access, organizationId, signInMethod, Stamp(member.User), _tokens.SecretId)),
+            JsonSerializer.Serialize(new Allowed(request.Challenge!, request.Access, organizationIds, signInMethod, Stamp(user), _tokens.SecretId)),
             CodeLifetime, ct);
         return new AssistantAllowedDto($"{back}?code={code}");
     }
 
-    /// <summary>Trades the code, and the secret whose hash was in the page's address, for a key.</summary>
+    /// <summary>Trades the code, and the secret whose hash was in the page's address, for a key for each workspace.</summary>
     public async Task<Result<AssistantKeyDto>> ConnectAsync(ConnectAssistantRequest request, CancellationToken ct = default)
     {
         if (!_door.IsOpen) return DomainErrors.AssistantDoor.NotOpen;
 
         // Taking the code is the one conditional write that uses it up, so of two requests with the
-        // same code one gets a key. A wrong verifier uses it up too: the browser starts again. The
-        // connection is saved in that same write: whoever ends everything at this very moment finds
-        // the code or the connection, never neither.
-        var key = AuthChallengeStore.NewSecret();
-        (AssistantConnection Connection, OrganizationMember Member)? made = null;
+        // same code one gets keys. A wrong verifier uses it up too: the browser starts again. The
+        // connections are saved in that same write: whoever ends everything at this very moment finds
+        // the code or the connections, never neither.
+        IReadOnlyList<Made> made = [];
         var step = await _codes.TakeAsync(AuthChallengePurposes.AssistantCode, request.Code ?? "", async code =>
         {
-            made = await ConnectionOfAsync(code, request.Verifier, key, ct);
-            return made?.Connection;
+            made = await ConnectionsOfAsync(code, request.Verifier, ct);
+            return [.. made.Select(m => m.Connection)];
         }, ct);
-        if (step == null || made is not var (connection, member)) return DomainErrors.AssistantDoor.Invalid;
+        if (step == null || made.Count == 0) return DomainErrors.AssistantDoor.Invalid;
 
-        _logger.LogInformation("User {UserId} connected Claude to organization {OrganizationId} ({Access})", connection.UserId, connection.OrganizationId, connection.Access);
-        return new AssistantKeyDto(key, connection.Access, Account(member.User), member.Organization.Name);
+        foreach (var (_, connection, _) in made)
+            _logger.LogInformation("User {UserId} connected Claude to organization {OrganizationId} ({Access})", connection.UserId, connection.OrganizationId, connection.Access);
+        return new AssistantKeyDto(
+            made[0].Connection.Access, Account(made[0].Member.User),
+            [.. made.Select(m => new AssistantPlaceKeyDto(m.Key, new AssistantKeyPlaceDto(m.Member.OrganizationId, m.Member.Organization.Name)))]);
     }
 
-    /// <summary>What an allowed code becomes; null when it was not made for this verifier, or when what it stands on is over.</summary>
-    private async Task<(AssistantConnection, OrganizationMember)?> ConnectionOfAsync(AuthChallenge code, string? verifier, string key, CancellationToken ct)
+    private sealed record Made(string Key, AssistantConnection Connection, OrganizationMember Member);
+
+    /// <summary>What an allowed code becomes; nothing when it was not made for this verifier, or when what it stands on is over.</summary>
+    private async Task<IReadOnlyList<Made>> ConnectionsOfAsync(AuthChallenge code, string? verifier, CancellationToken ct)
     {
         if (code.UserId is not { } userId || JsonSerializer.Deserialize<Allowed>(code.Payload) is not { } allowed
             || SingleSignOnService.S256(verifier ?? "") != allowed.Challenge)
-            return null;
+            return [];
 
-        // Two minutes are enough for a new password or session secret, or for the workspace to change its mind.
-        if (await MemberAsync(userId, allowed.OrganizationId, ct) is not { } member
-            || Stamp(member.User) != allowed.SecurityStamp || _tokens.SecretId != allowed.SecretId)
-            return null;
+        // Two minutes are enough for a new password or session secret, or for a workspace to change its mind.
+        if (await MembersAsync(userId, allowed.OrganizationIds, ct) is not { } members
+            || Stamp(members[0].User) != allowed.SecurityStamp || _tokens.SecretId != allowed.SecretId)
+            return [];
 
         var now = Now;
-        return (new AssistantConnection
+        return [.. members.Select(member =>
         {
-            Id = Guid.NewGuid(),
-            UserId = userId,
-            OrganizationId = allowed.OrganizationId,
-            Access = allowed.Access,
-            SignInMethod = allowed.SignInMethod,
-            SecurityStamp = allowed.SecurityStamp,
-            SecretId = allowed.SecretId,
-            KeyHash = PasswordResetCrypto.HashRawToken(key),
-            CreatedAtUtc = now,
-            UntilUtc = now + KeyLifetime,
-        }, member);
+            var key = AuthChallengeStore.NewSecret();
+            return new Made(key, new AssistantConnection
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                OrganizationId = member.OrganizationId,
+                Access = allowed.Access,
+                SignInMethod = allowed.SignInMethod,
+                SecurityStamp = allowed.SecurityStamp,
+                SecretId = allowed.SecretId,
+                KeyHash = PasswordResetCrypto.HashRawToken(key),
+                CreatedAtUtc = now,
+                UntilUtc = now + KeyLifetime,
+            }, member);
+        })];
     }
 
-    /// <summary>Opens a session with the key: the CRM's own kind, ten minutes long and marked as Claude's.</summary>
+    /// <summary>Opens a session with a key, in its one workspace: the CRM's own kind, ten minutes long and marked as Claude's.</summary>
     public async Task<Result<AssistantSessionDto>> OpenSessionAsync(OpenAssistantSessionRequest request, CancellationToken ct = default)
     {
         if (!_door.IsOpen) return DomainErrors.AssistantDoor.NotOpen;
@@ -172,7 +190,11 @@ public sealed class AssistantConnections
         await _db.SaveChangesAsync(ct);
         var session = new AssistantSession(connection.Id, connection.OrganizationId, request.Access);
         var expires = Now + SessionLifetime;
-        return new AssistantSessionDto(_tokens.GenerateAssistantToken(connection.User, session, connection.SignInMethod, expires), expires);
+        var places = await _db.OrganizationMembers.Where(m => m.UserId == connection.UserId)
+            .OrderBy(m => m.Organization.Name)
+            .Select(m => new AssistantOwnPlaceDto(m.OrganizationId, m.Organization.Name, m.Organization.ClaudeForTeam))
+            .ToListAsync(ct);
+        return new AssistantSessionDto(_tokens.GenerateAssistantToken(connection.User, session, connection.SignInMethod, expires), expires, places);
     }
 
     /// <summary>Whether the connection behind a session still stands. AssistantGate asks on every request, so ending one counts at once.</summary>
@@ -254,10 +276,19 @@ public sealed class AssistantConnections
             connection.EndedAtUtc = now;
     }
 
-    /// <summary>The person in a workspace that lets Claude in; null when it does not, or they do not belong to it.</summary>
-    private Task<OrganizationMember?> MemberAsync(Guid userId, Guid organizationId, CancellationToken ct) =>
-        _db.OrganizationMembers.AsNoTracking().Include(m => m.User).Include(m => m.Organization)
-            .FirstOrDefaultAsync(m => m.UserId == userId && m.OrganizationId == organizationId && m.Organization.ClaudeForTeam, ct);
+    /// <summary>The person in each of these workspaces, by name; null when one of them does not let Claude in, or they do not belong to it.</summary>
+    private async Task<IReadOnlyList<OrganizationMember>?> MembersAsync(Guid userId, IReadOnlyList<Guid> organizationIds, CancellationToken ct)
+    {
+        var members = await _db.OrganizationMembers.AsNoTracking().Include(m => m.User).Include(m => m.Organization)
+            .Where(m => m.UserId == userId && organizationIds.Contains(m.OrganizationId) && m.Organization.ClaudeForTeam)
+            .OrderBy(m => m.Organization.Name).ThenBy(m => m.OrganizationId)
+            .ToListAsync(ct);
+        return members.Count > 0 && members.Count == organizationIds.Count ? members : null;
+    }
+
+    /// <summary>The workspaces that were ticked, each once; null when there is none, or something that is no id.</summary>
+    private static IReadOnlyList<Guid>? Ids(IReadOnlyList<string>? places) =>
+        places is { Count: > 0 and <= MostPlaces } && places.All(place => Guid.TryParse(place, out _)) ? [.. places.Select(Guid.Parse).Distinct()] : null;
 
     /// <summary>Whether the session began in the last minutes and, unlike the check every request passes, with the stamp of this very moment.</summary>
     private bool SignedInJustNow(ClaimsPrincipal session, User user) =>

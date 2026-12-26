@@ -2,7 +2,7 @@
 
 The team can use CadenceE from Claude: look things up and, where that is allowed, make changes, each
 after a yes ([the whole list](#what-claude-can-do-for-somebody)). Each person connects their own account,
-for one workspace, and Claude can do no more there than that person. **It is closed until
+for the workspaces that they tick, and Claude can do no more there than that person. **It is closed until
 `ASSISTANT_HUB_URL` is set**, and then in each workspace until somebody who runs the platform opens it
 there: **Settings → Claude → Claude for the team**, off by default.
 
@@ -18,12 +18,17 @@ systems have the same addresses, so the hub treats them all alike.
 |---|---|---|
 | 1 | `/connect-claude/{challenge}` in the browser | The hub keeps a secret and sends its SHA-256, the challenge. The person signs in as always and comes back to this page (`pageToResume`). |
 | 2 | `GET /api/assistant` | Who is signed in, their workspaces and which of them are open to Claude, and what is connected now. |
-| 3 | `POST /api/assistant/allow` `{ challenge, access, place }` | They press **Allow**. `access` is `read` or `change`, `place` the workspace's id. It takes a sign-in of the last ten minutes. The answer sends the browser to the hub with a one-time code (`AuthChallenges`, two minutes). |
-| 4 | `POST /api/assistant/connect` `{ code, verifier }` | The hub trades the code and its secret for a key of ninety days. The connection is a row in `AssistantConnections`, which holds only the key's SHA-256. |
-| 5 | `POST /api/assistant/session` `{ key, access }` | The hub opens a session: the CRM's own token, ten minutes long and marked as Claude's. |
+| 3 | `POST /api/assistant/allow` `{ challenge, access, places }` | They press **Allow**. `access` is `read` or `change`, `places` the ids of the workspaces that are ticked: every one that is open to Claude, unless they leave some out, and ten at most. It takes a sign-in of the last ten minutes. The answer sends the browser to the hub with a one-time code (`AuthChallenges`, two minutes). |
+| 4 | `POST /api/assistant/connect` `{ code, verifier }` | The hub trades the code and its secret for keys of ninety days, one for each of these workspaces. Each is a connection of its own, a row in `AssistantConnections`, which holds only the key's SHA-256. |
+| 5 | `POST /api/assistant/session` `{ key, access }` | The hub opens a session in the workspace of this key: the CRM's own token, ten minutes long and marked as Claude's. With it come the names of all workspaces that the person belongs to now, so that Claude can say where it did not look. |
 
-`/connect-claude` without a challenge shows what is connected. **Disconnect** there
-(`DELETE /api/assistant`) ends all of the person's connections.
+What they ticked is allowed together or not at all: with a part of it, Claude would miss records, and
+nobody would know. After that, each connection stands by itself. Leaving one workspace, or one that is
+closed to Claude, ends nothing in the others. `/connect-claude` without a challenge shows what is
+connected. **Disconnect** there (`DELETE /api/assistant`) ends all of the person's connections.
+
+Somebody with several workspaces gets links that name theirs, such as `/tasks?workspace=…`. The app
+changes to that workspace before it shows the page (`OpenInWorkspace`), if they belong to it.
 
 ## What a session of Claude's can reach
 
@@ -34,7 +39,7 @@ systems have the same addresses, so the hub treats them all alike.
 - **Only while the connection stands**, asked of the database each time. A new password, a disconnect,
   leaving the workspace, closing the workspace to Claude, a new `Jwt__SecretKey` or ninety days end it,
   for open sessions too. Somebody who left and is added again connects again.
-- **Only the workspace it was allowed for.** The workspace is in the token. `X-Organization-Id` does
+- **Only the workspace of its connection.** The workspace is in the token. `X-Organization-Id` does
   not count.
 
 After that come the usual rules, unchanged: the person's role, the modules, private deals, and the
@@ -183,7 +188,7 @@ The hub acts on `errorType`, never on the message.
 
 | `errorType` | Status | When |
 |---|---|---|
-| `not_open` | 403 | The setting is empty, or this workspace is not open to Claude |
+| `not_open` | 403 | The setting is empty, or one of these workspaces is not open to Claude |
 | `platform_admins_only` | 403 | Opening a workspace to Claude, by somebody who does not run the platform |
 | `invalid` | 400 | The code or its secret is wrong, used or too old |
 | `connection_ended` | 401 | The key or the session is no longer good, whatever the reason |

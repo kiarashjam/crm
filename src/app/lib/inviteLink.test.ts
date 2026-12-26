@@ -56,6 +56,8 @@ describe('landing', () => {
     expect(landing('/invites/accept?token=abc')).toEqual({ to: '/invites/accept?token=abc' });
     expect(landing('/invites/accepted')).toEqual({ to: '/organizations', state: { from: '/invites/accepted' } });
     expect(landing('/members', true)).toEqual({ to: '/members' });
+    const named = '/leads/abc-123?workspace=0b8f7c1e-3d3f-4c3a-9b0e-2f6a7d1c5e90';
+    expect(landing(named)).toEqual({ to: named });
   });
 
   it('leaves it to the usual landing when no page was asked for, or one outside the app', () => {
