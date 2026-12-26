@@ -1136,6 +1136,10 @@ public class LeadService : ILeadService
         // conversion marks it (see ConvertAsync).
         for (var attempt = 1; ; attempt++)
         {
+            // The deal loses its lead with it, so it is for whoever may see that deal.
+            if (lead.ConvertedToDealId is Guid became && await _dealRepository.IsHiddenAsync(became, userId, organizationId, ct))
+                return DomainErrors.Deal.NotFound;
+
             lead.IsConverted = false;
             lead.ConvertedAtUtc = null;
             // The deal and the company it became stay in the workspace; the lead only stops

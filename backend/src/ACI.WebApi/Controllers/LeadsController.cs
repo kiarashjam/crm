@@ -447,7 +447,7 @@ public class LeadsController : ControllerBase
     /// <returns>The lead as it is now.</returns>
     /// <response code="200">The conversion was undone.</response>
     /// <response code="401">User is not authenticated.</response>
-    /// <response code="404">Lead not found.</response>
+    /// <response code="404">Lead not found, or the deal it became is a private one the caller cannot see (Deal.NotFound).</response>
     /// <response code="409">The lead is not converted (Lead.NotConverted).</response>
     [HttpPost("{id:guid}/unconvert")]
     [ProducesResponseType(typeof(LeadDto), StatusCodes.Status200OK)]

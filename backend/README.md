@@ -816,6 +816,15 @@ currency, set as columns in the PDF), `{{deal.total}}` and `{{deal.vatIncluded}}
 rate included in the price). `GET /api/contracts/for-deal/{dealId}` lists a deal's contracts and
 those of the lead it came from, to whoever may open the deal.
 
+A contract is shown and changed by the rule of its deal: the one it names, or, where it names only
+a lead, the one that lead became. To someone who may not open a private deal, its contracts answer
+404 on every endpoint of `/api/contracts`, as an unknown id does, and are left out of the lead's
+list (`GET /api/contracts/for-lead/{leadId}`), of a member's page and of the state a private event
+gives (`contractStatus`), and their signed copies out of the lead's files; nor can they draft one,
+or file a signed copy, for a lead that became such a deal, or undo that lead's conversion. A
+contract that names only the lead stays on the deal when the lead is deleted, or merged into one
+that became another deal. The page the counterparty signs on is not concerned.
+
 A **membership contract** names the tier it admits its counterparty at (`membershipTier`, one of
 the club's tiers on sale). It can ask a **deposit** paid on signing (`depositAmount`, in the
 club's currency): only by someone who may take payments (money.manage), and only when the club
@@ -841,8 +850,7 @@ paid on Stripe's page after the void) is never put on anyone's account: it stays
 contract's trail (`deposit_to_refund`) tells staff to pay it back.
 
 **Countersigning** a contract (`POST /api/contracts/{id}/countersign`) now also marks its deal
-won through the deal service (won stage, stage history, `deal.won` rules and webhooks; a deal the
-countersigner may not open is marked won as the contract's drafter), approves the application
+won through the deal service (won stage, stage history, `deal.won` rules and webhooks), approves the application
 behind it at the signed tier (starting one, source `contract`, for a membership contract with
 none), admits the member the deal's welcome handoff already made rather than a second one, puts
 the held deposit on their account, and fires `contract.countersigned`, each once. Someone who may
@@ -852,7 +860,7 @@ whose approval takes the deposit.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/deals/{dealId}/membership` | The members a deal brought in (handoff or contract), the applications of its lead, contact and contracts, its contact's household (Club module; 404 for a deal the reader may not open) |
-| `GET` | `/api/members/{memberId}/links` | Now also `dealId`, `dealName` and `contracts` (each with its `deposit`), leaving out a deal the reader may not open and the contracts drafted on it |
+| `GET` | `/api/members/{memberId}/links` | Now also `dealId`, `dealName` and `contracts` (each with its `deposit`), leaving out a deal the reader may not open and its contracts |
 
 ### Organizations & Team
 

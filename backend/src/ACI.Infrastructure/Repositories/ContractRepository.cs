@@ -13,25 +13,26 @@ public class ContractRepository : IContractRepository
 
     public ContractRepository(AppDbContext db) => _db = db;
 
-    public async Task<Contract?> GetByIdAsync(Guid id, Guid organizationId, CancellationToken ct = default)
-        // Organisation is part of the predicate, not checked afterwards: a contract
-        // in another organisation must be indistinguishable from one that does not
-        // exist.
-        => await _db.Contracts
-            .FirstOrDefaultAsync(c => c.Id == id && c.OrganizationId == organizationId, ct);
+    public async Task<Contract?> GetByIdAsync(Guid id, Guid userId, Guid organizationId, CancellationToken ct = default)
+        // Organisation and deal are part of the predicate, not checked afterwards: a
+        // contract in another organisation, or on a private deal this person may not
+        // see, must be indistinguishable from one that does not exist.
+        => await _db.Contracts.VisibleTo(_db, userId, organizationId)
+            .FirstOrDefaultAsync(c => c.Id == id, ct);
 
     public async Task<IReadOnlyList<Contract>> GetForLeadAsync(
-        Guid leadId, Guid organizationId, CancellationToken ct = default)
-        => await _db.Contracts
-            .Where(c => c.LeadId == leadId && c.OrganizationId == organizationId)
+        Guid leadId, Guid userId, Guid organizationId, CancellationToken ct = default)
+        => await _db.Contracts.VisibleTo(_db, userId, organizationId)
+            .Where(c => c.LeadId == leadId)
             .OrderByDescending(c => c.CreatedAtUtc)
             .ToListAsync(ct);
 
-    public async Task<IReadOnlyList<Contract>> GetForDealAsync(Guid dealId, Guid organizationId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<Contract>> GetForDealAsync(
+        Guid dealId, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
         var leads = _db.Leads.Where(l => l.OrganizationId == organizationId && l.ConvertedToDealId == dealId).Select(l => (Guid?)l.Id);
-        return await _db.Contracts
-            .Where(c => c.OrganizationId == organizationId && (c.DealId == dealId || (c.DealId == null && leads.Contains(c.LeadId))))
+        return await _db.Contracts.VisibleTo(_db, userId, organizationId)
+            .Where(c => c.DealId == dealId || (c.DealId == null && leads.Contains(c.LeadId)))
             .OrderByDescending(c => c.CreatedAtUtc)
             .ToListAsync(ct);
     }

@@ -170,8 +170,7 @@ internal static class LastTalks
             return new[] { e.LeadId, e.ContactId, e.DealId }.OfType<Guid>().Distinct().Select(id => (Id: id, e.Type, At: e.OccurredAtUtc, Talk: talk));
         }).ToLookup(e => e.Id);
         // A contract is as hidden as the private deal it belongs to.
-        var deals = db.Deals.VisibleTo(db, userId, organizationId);
-        var contracts = (await These(db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId && (c.SentAtUtc != null || c.ClientSignedAtUtc != null) && (c.DealId == null || deals.Any(d => d.Id == c.DealId))),
+        var contracts = (await These(db.Contracts.AsNoTracking().VisibleTo(db, userId, organizationId).Where(c => c.SentAtUtc != null || c.ClientSignedAtUtc != null),
                 records, c => (c.LeadId != null && records.Contains(c.LeadId.Value)) || (c.DealId != null && records.Contains(c.DealId.Value)))
             .Select(c => new
             {

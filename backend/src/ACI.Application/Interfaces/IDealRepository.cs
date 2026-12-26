@@ -30,6 +30,9 @@ public interface IDealRepository
     Task<IReadOnlyList<Deal>> SearchAsync(Guid userId, Guid? organizationId, string query, CancellationToken ct = default, int? take = null);
     
     // Single item methods
+    /// <summary>Whether this is a private deal that this person may not see. One that is gone is not.</summary>
+    Task<bool> IsHiddenAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default);
+
     Task<Deal?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default);
 
     /// <summary>

@@ -139,7 +139,8 @@ public class ContractService : IContractService
         if ((request.DealId ?? lead?.ConvertedToDealId) is Guid dealId && _deals != null)
         {
             deal = await _deals.GetByIdAsync(dealId, userId, organizationId, ct);
-            if (deal is null && request.DealId.HasValue) return Result.Failure<ContractDto>(DomainErrors.Contract.DealNotFound);
+            if (deal is null && (request.DealId.HasValue || await _deals.IsHiddenAsync(dealId, userId, organizationId, ct)))
+                return Result.Failure<ContractDto>(DomainErrors.Contract.DealNotFound);
         }
         // A deal's contract is with the lead it came from, when it came from one: countersigning
         // then moves that lead's pipeline and finds the membership application started on it.
@@ -298,7 +299,7 @@ public class ContractService : IContractService
     public async Task<Result<ContractDto>> UpdateDraftAsync(
         Guid contractId, Guid userId, Guid organizationId, UpdateContractRequest request, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<ContractDto>(DomainErrors.Contract.NotFound);
 
         // The gate that matters most. Editing after sending would mean the
@@ -363,7 +364,7 @@ public class ContractService : IContractService
     public async Task<Result<SendContractResult>> SendAsync(
         Guid contractId, Guid userId, Guid organizationId, bool resend, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<SendContractResult>(DomainErrors.Contract.NotFound);
 
         var action = resend ? ContractActions.Resend : ContractActions.Send;
@@ -583,7 +584,7 @@ public class ContractService : IContractService
         Contract? contract = null;
         if (request.ContractId is Guid contractId)
         {
-            contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+            contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
             if (contract is null) return Result.Failure<ContractDto>(DomainErrors.Contract.NotFound);
             if (ContractStateMachine.IsTerminal(contract.Status))
                 return Result.Failure<ContractDto>(DomainErrors.Contract.NotAllowedInThisState);
@@ -603,6 +604,9 @@ public class ContractService : IContractService
         {
             lead = await _leads.GetByIdAsync(lid, userId, organizationId, ct);
             if (lead is null && request.LeadId.HasValue) return Result.Failure<ContractDto>(DomainErrors.Contract.LeadNotFound);
+            // Nor for a lead that became such a deal.
+            if (deal is null && lead?.ConvertedToDealId is Guid became && _deals != null && await _deals.IsHiddenAsync(became, userId, organizationId, ct))
+                return Result.Failure<ContractDto>(DomainErrors.Contract.DealNotFound);
         }
         if (deal is null && lead is null) return Result.Failure<ContractDto>(DomainErrors.Contract.SignedCopyNeedsRecord);
 
@@ -676,7 +680,7 @@ public class ContractService : IContractService
     public async Task<Result<ContractDto>> CountersignAsync(
         Guid contractId, Guid userId, Guid organizationId, SignContractRequest request, string? ip, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<ContractDto>(DomainErrors.Contract.NotFound);
 
         // Refused unless the counterparty has already signed, so an "executed"
@@ -744,9 +748,10 @@ public class ContractService : IContractService
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Done as the person who countersigned. A private deal they may not open is marked won as
-    /// the person who drafted the contract on it, who could: the signature is the workspace's
-    /// fact whoever adds it. A deal already won is left as it is, its close date included.
+    /// Done as the person who countersigned, who may open the deal as they may the contract. One
+    /// made private at that very moment is marked won as the person who drafted the contract on
+    /// it: the signature is the workspace's fact whoever adds it. A deal already won is left as
+    /// it is, its close date included.
     /// </para>
     /// <para>
     /// The contract is executed whatever happens here; a deal that cannot be marked won (deleted
@@ -880,7 +885,7 @@ public class ContractService : IContractService
     public async Task<Result<bool>> ResendExecutedCopyAsync(
         Guid contractId, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<bool>(DomainErrors.Contract.NotFound);
         if (contract.Status != ContractStatuses.Countersigned)
             return Result.Failure<bool>(DomainErrors.Contract.NotAllowedInThisState);
@@ -1014,9 +1019,9 @@ public class ContractService : IContractService
     }
 
     public async Task<Result<ContractDocument>> GetDocumentAsync(
-        Guid contractId, Guid organizationId, CancellationToken ct = default)
+        Guid contractId, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<ContractDocument>(DomainErrors.Contract.NotFound);
 
         // Signed outside CadenceE: its document is the signed copy that was uploaded.
@@ -1183,7 +1188,7 @@ public class ContractService : IContractService
     public async Task<Result<ContractDto>> VoidAsync(
         Guid contractId, Guid userId, Guid organizationId, string? reason, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<ContractDto>(DomainErrors.Contract.NotFound);
         if (!ContractStateMachine.Can(contract.Status, ContractActions.Void))
             return Result.Failure<ContractDto>(DomainErrors.Contract.NotAllowedInThisState);
@@ -1209,17 +1214,17 @@ public class ContractService : IContractService
 
     /* ---------------------------------------------------------- read paths */
 
-    public async Task<Result<ContractDto>> GetAsync(Guid contractId, Guid organizationId, CancellationToken ct = default)
+    public async Task<Result<ContractDto>> GetAsync(Guid contractId, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
-        var contract = await _contracts.GetByIdAsync(contractId, organizationId, ct);
+        var contract = await _contracts.GetByIdAsync(contractId, userId, organizationId, ct);
         if (contract is null) return Result.Failure<ContractDto>(DomainErrors.Contract.NotFound);
         return Result.Success(await ToDtoAsync(contract, ct));
     }
 
     public async Task<IReadOnlyList<ContractDto>> ListForLeadAsync(
-        Guid leadId, Guid organizationId, CancellationToken ct = default)
+        Guid leadId, Guid userId, Guid organizationId, CancellationToken ct = default)
     {
-        var list = await _contracts.GetForLeadAsync(leadId, organizationId, ct);
+        var list = await _contracts.GetForLeadAsync(leadId, userId, organizationId, ct);
         var dtos = new List<ContractDto>(list.Count);
         foreach (var c in list) dtos.Add(await ToDtoAsync(c, ct));
         return dtos;
@@ -1232,7 +1237,7 @@ public class ContractService : IContractService
         // not open the deal itself.
         if (_deals != null && await _deals.GetByIdAsync(dealId, userId, organizationId, ct) is null)
             return Result.Failure<IReadOnlyList<ContractDto>>(DomainErrors.Contract.DealNotFound);
-        var list = await _contracts.GetForDealAsync(dealId, organizationId, ct);
+        var list = await _contracts.GetForDealAsync(dealId, userId, organizationId, ct);
         var dtos = new List<ContractDto>(list.Count);
         foreach (var c in list) dtos.Add(await ToDtoAsync(c, ct));
         return Result.Success<IReadOnlyList<ContractDto>>(dtos);

@@ -421,6 +421,33 @@ public class ClubPrivateEventsTests
         (await factory.Services.Read(db => db.ClubMembers.Count())).Should().Be(0);
     }
 
+    [Fact]
+    public async Task HowTheContractStandsIsSaidToWhoeverMayOpenItsDeal()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var (owner, _, org) = await ClubAsync(factory);
+        var desk = await JoinAsync(factory, owner, org, "desk@pavillon46.ch", "front_desk");
+        var deal = Id(await Json(await owner.PostAsync("/api/deals", Body(new { name = "Acme launch", amount = 5000m, currency = "CHF" })), "add the deal"));
+        var party = Id(await EventAsync(owner, new { title = "Acme product launch", companyId = await CompanyAsync(owner), dealId = deal, startAtUtc = At(Evening), endAtUtc = At(Evening.AddHours(3)), guestCount = 40 }));
+        await Json(await owner.PostAsync($"/api/private-events/{party}/contract", null), "draft the contract");
+        async Task<(string? Deal, string? Contract)> Said(HttpClient who, string address)
+        {
+            var answer = await Json(await who.GetAsync(address), address);
+            var said = answer.ValueKind == JsonValueKind.Array ? answer.EnumerateArray().Single() : answer;
+            string? Text(string name) => said.TryGetProperty(name, out var value) ? value.GetString() : null;
+            return (Text("dealName"), Text("contractStatus"));
+        }
+        (await Said(desk, $"/api/private-events/{party}")).Should().Be(("Acme launch", "draft"));
+
+        await Json(await owner.PutAsync($"/api/deals/{deal}", Body(new { isPrivate = true })), "make the deal private");
+
+        foreach (var address in new[] { $"/api/private-events/{party}", "/api/private-events" })
+        {
+            (await Said(desk, address)).Should().Be(((string?)null, (string?)null), address);
+            (await Said(owner, address)).Should().Be(("Acme launch", "draft"), address);
+        }
+    }
+
     // ── guests ───────────────────────────────────────────────────────────────
 
     [Fact]

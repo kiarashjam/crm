@@ -225,8 +225,9 @@ function EventView({ event: e, onSaved }: { event: PrivateEvent; onSaved: () => 
             <CardShell id={`pe-contract-${e.id}`} title="Contract" icon={<FileSignature className="h-3.5 w-3.5" aria-hidden="true" />}>
               {e.contractId ? (
                 <p>
-                  A contract is {e.contractStatus ? e.contractStatus.replace(/_/g, ' ') : 'drafted'}.{' '}
-                  {e.dealId && <Link to={`/deals/${e.dealId}`} className="font-medium text-amber-800 hover:underline">Open it on the deal</Link>}
+                  {/* How it stands is said to whoever may see its deal. */}
+                  {e.contractStatus ? `A contract is ${e.contractStatus.replace(/_/g, ' ')}.` : 'There is a contract, on a deal that you do not see.'}{' '}
+                  {e.dealId && e.contractStatus && <Link to={`/deals/${e.dealId}`} className="font-medium text-amber-800 hover:underline">Open it on the deal</Link>}
                 </p>
               ) : !e.dealId ? (
                 <p className="text-slate-600">Link the event to its deal to draft its contract there.</p>

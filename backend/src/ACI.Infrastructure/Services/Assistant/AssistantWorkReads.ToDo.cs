@@ -266,11 +266,7 @@ public sealed partial class AssistantWorkReads
         MeetingBookingService.WebsiteOf(await db.OnboardingSettings.AsNoTracking().FirstOrDefaultAsync(s => s.OrganizationId == organizationId, ct)) != null;
 
     /// <summary>The contracts this person may see: one is as hidden as the private deal it belongs to.</summary>
-    private IQueryable<Contract> ContractsIn(Guid userId, Guid organizationId)
-    {
-        var deals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        return _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId && (c.DealId == null || deals.Any(d => d.Id == c.DealId)));
-    }
+    private IQueryable<Contract> ContractsIn(Guid userId, Guid organizationId) => _db.Contracts.AsNoTracking().VisibleTo(_db, userId, organizationId);
 
     private async Task<Result<object>> ContractsOutAsync(Asked asked, Place here, Scope scope, AssistantToDoQuery query, CancellationToken ct)
     {

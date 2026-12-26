@@ -142,6 +142,22 @@ describe("a private event's page", () => {
     expect(screen.getByText('Voided on the client’s account')).toBeInTheDocument();
   });
 
+  it('says how the contract stands to whoever may see its deal, and only that there is one to anyone else', async () => {
+    const onADeal = { ...PARTY, dealId: 'd-1', dealName: 'Acme party', contractId: 'c-1' };
+    api.get.mockResolvedValue({ ...onADeal, contractStatus: 'signed_by_client' });
+    const first = show();
+    expect(await screen.findByText(/A contract is signed by client\./)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open it on the deal' })).toHaveAttribute('href', '/deals/d-1');
+    first.unmount();
+
+    api.get.mockResolvedValue({ ...onADeal, dealName: undefined });
+    show();
+    expect(await screen.findByText(/There is a contract, on a deal that you do not see\./)).toBeInTheDocument();
+    expect(screen.queryByText(/A contract is/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open it on the deal' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Draft the contract' })).not.toBeInTheDocument();
+  });
+
   it('lets the door check a guest in, and nothing more', async () => {
     as([PERMISSION.FrontDesk]);
     api.checkIn.mockResolvedValue({ ...PARTY, guests: [{ id: 'g-tom', name: 'Tom Berger', checkedInAtUtc: '2026-12-13T17:30:00Z' }], guestsCheckedIn: 1 });

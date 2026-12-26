@@ -463,11 +463,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
     }
 
     /// <summary>A contract is as hidden as the private deal it belongs to.</summary>
-    private IQueryable<Contract> ContractsIn(Asker who)
-    {
-        var deals = _db.Deals.VisibleTo(_db, who.UserId, who.Org);
-        return _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == who.Org && (c.DealId == null || deals.Any(d => d.Id == c.DealId)));
-    }
+    private IQueryable<Contract> ContractsIn(Asker who) => _db.Contracts.AsNoTracking().VisibleTo(_db, who.UserId, who.Org);
 
     private async Task ContractsAsync(Page page, Expression<Func<Contract, bool>> which, Asker who, CancellationToken ct)
     {
@@ -504,7 +500,7 @@ public sealed partial class AssistantRecords : IAssistantRecords
     {
         page.Fact("tags", await _db.RecordTags.AsNoTracking().Where(t => t.OrganizationId == who.Org && t.RecordId == page.Id)
             .Select(t => t.Tag.Name).OrderBy(n => n).ToListAsync(ct));
-        page.Fact("files", await _db.Attachments.AsNoTracking().Where(a => a.OrganizationId == who.Org && a.EntityType == type && a.RecordId == page.Id)
+        page.Fact("files", await _db.Attachments.AsNoTracking().VisibleTo(_db, who.UserId, who.Org).Where(a => a.EntityType == type && a.RecordId == page.Id)
             .OrderByDescending(a => a.UploadedAtUtc).Select(a => a.FileName).Take(Page.MaxRelated).ToListAsync(ct));
         var fields = await _fields.ListDefinitionsAsync(who.UserId, who.Org, type, ct);
         if (fields.Count == 0) return;

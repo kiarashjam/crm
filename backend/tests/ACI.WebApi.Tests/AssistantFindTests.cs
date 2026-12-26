@@ -356,9 +356,10 @@ public class AssistantFindTests
 
         foreach (var client in new[] { world.Anna.Client, world.Vera.Client })
         {
-            foreach (var kind in LookKinds.All)
+            // The contract names only the lead, so it is on the deal that the lead became.
+            foreach (var kind in LookKinds.All.Where(k => k != LookKinds.Contract))
                 (await world.RecordAsync(client, kind)).GetRawText().Should().NotContain(Private, kind);
-            foreach (var (kind, id) in world.Hidden)
+            foreach (var (kind, id) in world.Hidden.Append(new(LookKinds.Contract, world.Ids["contract"])))
                 await (await client.GetAsync($"/api/assistant/look/record/{kind}/{id}")).ShouldBeRefusedAsync(HttpStatusCode.NotFound, "not_found", kind);
         }
         foreach (var client in new[] { world.Ben.Client, world.Olivia.Client })

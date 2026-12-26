@@ -33,10 +33,11 @@ public interface IContractService
         Guid userId, Guid organizationId, CreateContractDraftRequest request, CancellationToken ct = default);
 
     Task<Result<ContractDto>> GetAsync(
-        Guid contractId, Guid organizationId, CancellationToken ct = default);
+        Guid contractId, Guid userId, Guid organizationId, CancellationToken ct = default);
 
+    /// <summary>The contracts of a lead, without those of a private deal the person may not see.</summary>
     Task<IReadOnlyList<ContractDto>> ListForLeadAsync(
-        Guid leadId, Guid organizationId, CancellationToken ct = default);
+        Guid leadId, Guid userId, Guid organizationId, CancellationToken ct = default);
 
     /// <summary>
     /// The contracts of a deal the person may see: those drafted on it and those of the lead
@@ -91,7 +92,7 @@ public interface IContractService
     /// is watermarked so it cannot be passed off as an executed one.
     /// </remarks>
     Task<Result<ContractDocument>> GetDocumentAsync(
-        Guid contractId, Guid organizationId, CancellationToken ct = default);
+        Guid contractId, Guid userId, Guid organizationId, CancellationToken ct = default);
 
     /// <summary>
     /// The same document, for the person holding a signing link.

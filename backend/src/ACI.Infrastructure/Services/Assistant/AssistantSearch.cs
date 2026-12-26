@@ -223,8 +223,16 @@ public sealed class AssistantSearch : IAssistantSearch
             Add(LookKinds.Task, t.Id, t.Title, Say([lead, contact, deal, .. t.Completed ? ["done"] : t.Status == TaskStatus.Cancelled ? ["cancelled"] : new[] { t.DueDateUtc == null ? "without a day" : null, $"given to {t.To ?? "nobody"}" }]), t.DueDateUtc,
                 [new("title", t.Title, 0.85), new("on", lead, 0.9), new("on", contact, 0.9), new("on", deal, 0.9)], deal: t.DealId);
         }
+        // A contract is on the deal it names, for as long as that one is there, or, where it names none, on the one its lead became.
         foreach (var c in await _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == org)
-            .Select(c => new { c.Id, c.Title, c.CounterpartyName, c.CounterpartyEmail, c.DealId, Days = new ContractDays(null, c.Status, c.CreatedAtUtc, c.SentAtUtc, null, c.ClientSignedAtUtc, c.CounterSignedAtUtc, c.UpdatedAtUtc) }).ToListAsync(ct))
+            .Select(c => new
+            {
+                c.Id, c.Title, c.CounterpartyName, c.CounterpartyEmail,
+                DealId = c.DealId != null
+                    ? _db.Deals.Where(d => d.Id == c.DealId).Select(d => (Guid?)d.Id).FirstOrDefault()
+                    : _db.Leads.Where(l => l.Id == c.LeadId).Select(l => l.ConvertedToDealId).FirstOrDefault(),
+                Days = new ContractDays(null, c.Status, c.CreatedAtUtc, c.SentAtUtc, null, c.ClientSignedAtUtc, c.CounterSignedAtUtc, c.UpdatedAtUtc),
+            }).ToListAsync(ct))
         {
             var days = c.Days;
             // The day it went out stands in brackets, where it does not say that the contract waits.

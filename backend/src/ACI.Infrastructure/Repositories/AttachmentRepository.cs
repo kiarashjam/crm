@@ -14,9 +14,9 @@ public sealed class AttachmentRepository : IAttachmentRepository
         _db = db;
     }
 
-    private static IQueryable<Attachment> InWorkspace(IQueryable<Attachment> q, Guid userId, Guid? organizationId) =>
+    private IQueryable<Attachment> InWorkspace(IQueryable<Attachment> q, Guid userId, Guid? organizationId) =>
         organizationId is { } orgId
-            ? q.Where(a => a.OrganizationId == orgId)
+            ? q.VisibleTo(_db, userId, orgId)
             : q.Where(a => a.OrganizationId == null && a.OwnerUserId == userId);
 
     // Everything but the bytes, so listing a record's files never reads them.

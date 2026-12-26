@@ -49,6 +49,7 @@ internal static class RecordDependents
             var type = group.Key;
             var ids = group.Select(r => r.Id).ToList();
             await UnlinkClubAsync(db, type, ids, ct);
+            if (type == RecordTypes.Lead) await KeepContractsAsync(db, ids, ct);
             var attachmentIds = await db.Attachments.IgnoreQueryFilters()
                 .Where(a => a.EntityType == type && ids.Contains(a.RecordId)).Select(a => a.Id).ToListAsync(ct);
             var valueSets = await db.CustomFieldValues.IgnoreQueryFilters()
@@ -106,6 +107,17 @@ internal static class RecordDependents
                 application.Version = Guid.NewGuid();
             }
         }
+    }
+
+    /// <summary>
+    /// A contract that names only a lead is on the deal that lead became, and stays on it when the
+    /// lead is deleted: it names the deal from then on.
+    /// </summary>
+    private static async Task KeepContractsAsync(AppDbContext db, List<Guid> leadIds, CancellationToken ct)
+    {
+        var became = db.ChangeTracker.Entries<Lead>().Where(e => leadIds.Contains(e.Entity.Id)).ToDictionary(e => e.Entity.Id, e => e.Entity.ConvertedToDealId);
+        foreach (var contract in await db.Contracts.IgnoreQueryFilters().Where(c => c.DealId == null && c.LeadId != null && leadIds.Contains(c.LeadId.Value)).ToListAsync(ct))
+            if (contract.LeadId is Guid lead && became.TryGetValue(lead, out var deal)) contract.DealId ??= deal;
     }
 
     /// <summary>

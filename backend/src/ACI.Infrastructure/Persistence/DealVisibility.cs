@@ -25,6 +25,16 @@ public static class DealVisibility
                     || db.OrganizationMembers.Where(m => m.OrganizationId == organizationId && m.UserId == userId).Any(SeesAllDeals)));
 
     /// <summary>
+    /// The workspace's private deals that the caller cannot see. One that is gone is not among
+    /// them: a contract goes on naming its deal after that deal was deleted.
+    /// </summary>
+    public static IQueryable<Deal> HiddenFrom(this IQueryable<Deal> deals, AppDbContext db, Guid userId, Guid? organizationId)
+    {
+        var visibleDeals = db.Deals.VisibleTo(db, userId, organizationId);
+        return deals.Where(d => d.OrganizationId == organizationId && !visibleDeals.Any(v => v.Id == d.Id));
+    }
+
+    /// <summary>
     /// The workspace's activities, less those on a private deal the caller cannot see.
     /// They carry the deal's name and what was said on the call, and Recent Activity and
     /// the Reports chart read them from here, so they are as hidden as the deal is.
@@ -50,6 +60,30 @@ public static class DealVisibility
             ? tasks.Where(t => t.UserId == userId && t.OrganizationId == null)
             : tasks.Where(t => t.OrganizationId == organizationId);
         return inWorkspace.Where(t => t.DealId == null || visibleDeals.Any(d => d.Id == t.DealId));
+    }
+
+    /// <summary>
+    /// The workspace's contracts, less those of a private deal the caller cannot see. A
+    /// contract's deal is the one it names, or, where it names only a lead, the one that lead
+    /// became: drafted before there was a deal, it is listed on the deal all the same.
+    /// </summary>
+    public static IQueryable<Contract> VisibleTo(this IQueryable<Contract> contracts, AppDbContext db, Guid userId, Guid organizationId)
+    {
+        var hiddenDeals = db.Deals.HiddenFrom(db, userId, organizationId);
+        return contracts.Where(c => c.OrganizationId == organizationId
+            && !hiddenDeals.Any(d => d.Id == c.DealId)
+            && (c.DealId != null || !db.Leads.Any(l => l.Id == c.LeadId && hiddenDeals.Any(d => d.Id == l.ConvertedToDealId))));
+    }
+
+    /// <summary>
+    /// The workspace's files, less the signed copy of a contract the caller cannot see. One signed
+    /// before there was a deal is kept with the lead, which everybody sees.
+    /// </summary>
+    public static IQueryable<Attachment> VisibleTo(this IQueryable<Attachment> files, AppDbContext db, Guid userId, Guid organizationId)
+    {
+        var visibleContracts = db.Contracts.VisibleTo(db, userId, organizationId);
+        return files.Where(a => a.OrganizationId == organizationId
+            && (!db.Contracts.Any(c => c.SignedCopyAttachmentId == a.Id) || visibleContracts.Any(c => c.SignedCopyAttachmentId == a.Id)));
     }
 
     // Who may see every deal, in SQL: MemberPermissions.Effective holding SeeAllDeals.

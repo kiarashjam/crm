@@ -106,6 +106,9 @@ public sealed class DealRepository : IDealRepository
         return await matches.ToListAsync(ct);
     }
 
+    public Task<bool> IsHiddenAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
+        _db.Deals.HiddenFrom(_db, userId, organizationId).AnyAsync(d => d.Id == id, ct);
+
     public async Task<Deal?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
         await IncludeRelated(FilterByUserAndOrg(_db.Deals, userId, organizationId)).FirstOrDefaultAsync(d => d.Id == id, ct);
 

@@ -44,8 +44,8 @@ public class ContractServiceTests
         // True = the save landed. The tests that exercise a lost race override this.
         _contracts.Setup(r => r.UpdateAsync(It.IsAny<Contract>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
-        _contracts.Setup(r => r.GetByIdAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid id, Guid org, CancellationToken _) =>
+        _contracts.Setup(r => r.GetByIdAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, Guid _, Guid org, CancellationToken _) =>
                 _store.FirstOrDefault(c => c.Id == id && c.OrganizationId == org));
         _contracts.Setup(r => r.GetBySigningTokenHashAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string hash, CancellationToken _) =>
@@ -827,13 +827,13 @@ public class ContractServiceTests
     {
         var draft = await DraftReadyToSendAsync();
         // Never sent: nothing to disagree with yet.
-        (await _sut.GetAsync(draft.Id, OrgId)).Value.BodyMatchesHashAtSend.Should().BeTrue();
+        (await _sut.GetAsync(draft.Id, UserId, OrgId)).Value.BodyMatchesHashAtSend.Should().BeTrue();
 
         await _sut.SendAsync(draft.Id, UserId, OrgId, resend: false);
-        (await _sut.GetAsync(draft.Id, OrgId)).Value.BodyMatchesHashAtSend.Should().BeTrue();
+        (await _sut.GetAsync(draft.Id, UserId, OrgId)).Value.BodyMatchesHashAtSend.Should().BeTrue();
 
         _store.Single(c => c.Id == draft.Id).Body += " tampered";
-        (await _sut.GetAsync(draft.Id, OrgId)).Value.BodyMatchesHashAtSend.Should().BeFalse();
+        (await _sut.GetAsync(draft.Id, UserId, OrgId)).Value.BodyMatchesHashAtSend.Should().BeFalse();
     }
 
     [Fact]
@@ -855,7 +855,7 @@ public class ContractServiceTests
         row.SentAtUtc = DateTime.SpecifyKind(row.SentAtUtc!.Value, DateTimeKind.Unspecified);
         row.ClientSignedAtUtc = DateTime.SpecifyKind(row.ClientSignedAtUtc!.Value, DateTimeKind.Unspecified);
 
-        var dto = (await _sut.GetAsync(draft.Id, OrgId)).Value;
+        var dto = (await _sut.GetAsync(draft.Id, UserId, OrgId)).Value;
         dto.CreatedAtUtc.Kind.Should().Be(DateTimeKind.Utc);
         dto.SentAtUtc!.Value.Kind.Should().Be(DateTimeKind.Utc);
         dto.ClientSignedAtUtc!.Value.Kind.Should().Be(DateTimeKind.Utc);
@@ -871,7 +871,7 @@ public class ContractServiceTests
         var draft = await DraftReadyToSendAsync();
         await _sut.SendAsync(draft.Id, UserId, OrgId, resend: false);
 
-        var dto = (await _sut.GetAsync(draft.Id, OrgId)).Value;
+        var dto = (await _sut.GetAsync(draft.Id, UserId, OrgId)).Value;
         dto.SigningLinkExpiresAtUtc.Should().NotBeNull();
         dto.SigningLinkExpiresAtUtc!.Value.Should().BeAfter(DateTime.UtcNow.AddDays(29));
         dto.SigningLinkExpiresAtUtc.Value.Kind.Should().Be(DateTimeKind.Utc);
