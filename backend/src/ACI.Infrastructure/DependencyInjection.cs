@@ -21,8 +21,8 @@ public static class DependencyInjection
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? "Server=(localdb)\\mssqllocaldb;Database=ACI;Trusted_Connection=True;MultipleActiveResultSets=true";
 
-        services.AddDbContext<AppDbContext>(options =>
-            options.UseSqlServer(connectionString));
+        services.AddDbContext<AppDbContext>((provider, options) =>
+            options.UseSqlServer(connectionString).AddInterceptors(provider.GetRequiredService<ACI.Infrastructure.Services.Assistant.SearchFreshness>()));
 
         services.Configure<EmailSettings>(configuration.GetSection(EmailSettings.SectionName));
         services.AddSingleton<IEmailSender, SmtpEmailSender>();
@@ -41,6 +41,13 @@ public static class DependencyInjection
         services.Configure<PasskeySettings>(configuration.GetSection(PasskeySettings.SectionName));
         services.AddSingleton<ACI.Infrastructure.Services.SignIn.PasskeyChallengeSource>();
         services.AddScoped<IPasskeys, ACI.Infrastructure.Services.SignIn.PasskeyService>();
+        // The door for Claude: closed until ASSISTANT_HUB_URL is set (docs/CLAUDE_CONNECTION.md).
+        services.Configure<AssistantDoorOptions>(door =>
+        {
+            door.HubUrl = configuration["ASSISTANT_HUB_URL"];
+            door.Changes = bool.TryParse(configuration["ASSISTANT_CHANGES"], out var changes) && changes;
+        });
+        services.AddScoped<ACI.Infrastructure.Services.SignIn.AssistantConnections>();
 
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IContactRepository, ContactRepository>();
@@ -232,6 +239,21 @@ public static class DependencyInjection
         services.AddScoped<IAssistantSettingsService, ACI.Infrastructure.Services.Assistant.AssistantSettingsService>();
         services.AddScoped<IClubAssistantReads, ACI.Infrastructure.Services.Assistant.ClubAssistantReads>();
         services.AddScoped<IMorningBrief, ACI.Infrastructure.Services.Assistant.MorningBriefService>();
+        services.AddScoped<IAssistantClub, ACI.Infrastructure.Services.Assistant.AssistantClub>();
+        services.AddScoped<IAssistantNews, ACI.Infrastructure.Services.Assistant.AssistantNews>();
+        services.AddScoped<IAssistantFigures, ACI.Infrastructure.Services.Assistant.AssistantFigures>();
+        services.AddScoped<IAssistantRecords, ACI.Infrastructure.Services.Assistant.AssistantRecords>();
+        services.AddScoped<IAssistantWorkspace, ACI.Infrastructure.Services.Assistant.AssistantWorkspace>();
+        services.AddScoped<IAssistantHistory, ACI.Infrastructure.Services.Assistant.AssistantHistory>();
+        services.AddScoped<IAssistantSearch, ACI.Infrastructure.Services.Assistant.AssistantSearch>();
+        services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchMemory>();
+        services.AddSingleton<ACI.Infrastructure.Services.Assistant.SearchFreshness>();
+        services.AddScoped<IAssistantKnown, ACI.Infrastructure.Services.Assistant.AssistantKnown>();
+        services.AddScoped<IAssistantWorkReads, ACI.Infrastructure.Services.Assistant.AssistantWorkReads>();
+        services.AddScoped<IAssistantLeadOwners, ACI.Infrastructure.Services.Assistant.AssistantLeadOwners>();
+        services.AddScoped<IAssistantEffects, AssistantEffects>();
+        services.AddScoped<IAssistantTags, AssistantTags>();
+        services.AddScoped<IAssistantApplications, AssistantApplications>();
 
         services.AddDataProtection().SetApplicationName("ACI");
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();

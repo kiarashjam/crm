@@ -26,6 +26,7 @@ public class EndpointPermissionTests
         ["PasskeysController.*"] = "the caller's own passkeys, and signing in with one",
         ["SettingsController.*"] = "the caller's own preferences",
         ["NotificationsController.*"] = "the caller's own bell",
+        ["AssistantController.*"] = "letting Claude work as the caller, and ending it; what it may then do takes the caller's permissions",
         ["OrganizationsController.Create"] = "a new organization of their own",
         ["InvitesController.Accept"] = "their own membership",
         ["JoinRequestsController.Create"] = "asking to join, which a member of the team then accepts",
@@ -34,6 +35,7 @@ public class EndpointPermissionTests
         ["OrganizationsController.UpdateSettings"] = "OrganizationService: settings.manage",
         ["OrganizationsController.UpdateModules"] = "WorkspaceModuleService: settings.manage",
         ["OrganizationsController.UpdateSso"] = "OrganizationSsoService: the owner alone",
+        ["OrganizationsController.UpdateClaude"] = "AssistantConnections: settings.manage",
         ["OrganizationsController.UpdateEmailSending"] = "EmailSendingService: settings.manage",
         ["OrganizationsController.LiftEmailSuppression"] = "EmailSendingService: settings.manage",
         ["OrganizationsController.AddMember"] = "OrganizationService: members.manage, and no more than the caller holds",
@@ -62,6 +64,16 @@ public class EndpointPermissionTests
         // A member signed in to the member portal: no member of the team, so no permission of the
         // team's; the member's token reaches only their own records (MemberPortalService).
         ["MemberPortalController.*"] = "a member's own club account in the member portal, by their own session",
+        ["AssistantClubController.*"] = "reads only: what Claude looks up about the club, as anyone in the workspace reads its pages",
+        ["AssistantNewsController.News"] = "reads only: what changed, without the private deals of others",
+        ["AssistantNewsController.Colleague"] = "reads only: what one colleague did, without the private deals of others",
+        ["AssistantReasonsController.*"] = "reads only: why leads and deals were lost, without the private deals of others",
+        ["AssistantFindController.*"] = "reads only: a POST because of all it can be asked",
+        ["AssistantSalesController.*"] = "reads only: the deals and leads the caller can see, a POST because of all they can be asked",
+        ["AssistantWorkController.Work"] = "reads only, as the lists of AssistantSalesController do",
+        ["AssistantWorkController.Companies"] = "reads only, as the lists of AssistantSalesController do",
+        ["AssistantWorkController.Effects"] = "changes nothing, and asks for the right that the change itself needs (AssistantEffects)",
+        ["AssistantWorkController.Tags"] = "TagService: the right to change the record, records.edit or for a member club.members",
     };
 
     private sealed record Endpoint(Type Controller, MethodInfo Action, string Verb)

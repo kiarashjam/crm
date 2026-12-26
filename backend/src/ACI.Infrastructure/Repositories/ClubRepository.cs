@@ -296,6 +296,19 @@ public sealed class ClubRepository : IClubRepository
         await _db.SaveChangesAsync(ct);
     }
 
+    public Task<ClubVisit?> VisitAsync(Guid id, Guid? organizationId, CancellationToken ct = default) =>
+        _db.ClubVisits.AsNoTracking().FirstOrDefaultAsync(v => v.Id == id && v.OrganizationId == organizationId, ct);
+
+    public async Task TakeBackVisitAsync(ClubVisit visit, CancellationToken ct = default)
+    {
+        // Nothing links the two rows but the moment they were both saved with.
+        var earned = await _db.LoyaltyLedger.FirstOrDefaultAsync(e => e.OrganizationId == visit.OrganizationId && e.MemberId == visit.MemberId
+            && e.Reason == "Visit" && e.CreatedAtUtc == visit.VisitedAtUtc && e.Points == visit.PointsAwarded, ct);
+        if (earned != null) _db.LoyaltyLedger.Remove(earned);
+        _db.ClubVisits.Remove(visit);
+        await _db.SaveChangesAsync(ct);
+    }
+
     public async Task<bool> DeleteVisitAsync(Guid id, Guid? organizationId, CancellationToken ct = default)
     {
         var row = await _db.ClubVisits.FirstOrDefaultAsync(v => v.Id == id && v.OrganizationId == organizationId, ct);

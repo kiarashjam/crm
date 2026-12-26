@@ -234,6 +234,34 @@ public class EditConflictTests
         problem.RootElement.GetProperty("detail").GetString().Should().Contain("Reload");
     }
 
+    [Fact]
+    public async Task ADatabaseThatDoesNotAnswerIsNotTheFaultOfWhoeverAsked()
+    {
+        var handler = new ACI.WebApi.Middleware.GlobalExceptionHandler(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ACI.WebApi.Middleware.GlobalExceptionHandler>.Instance, new ProductionHost());
+        async Task<int> StatusOf(Exception exception)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            await handler.TryHandleAsync(context, exception, CancellationToken.None);
+            return context.Response.StatusCode;
+        }
+
+        // What Entity Framework throws when the connection fails.
+        (await StatusOf(new InvalidOperationException("likely due to a transient failure", new SqliteException("unable to open database file", 14)))).Should().Be(503);
+        (await StatusOf(new InvalidOperationException("Sequence contains no elements"))).Should().Be(400);
+
+        // It hands on others as they are. Real ones: nobody listens there, and somebody who takes the call and says nothing.
+        using var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        var taken = ((System.Net.IPEndPoint)silent.LocalEndpoint).Port;
+        foreach (var port in new[] { 1, taken })
+        {
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection($"Server=tcp:127.0.0.1,{port};Connect Timeout=1;ConnectRetryCount=0;Encrypt=False;Pooling=False");
+            var lost = (await connection.Invoking(c => c.OpenAsync()).Should().ThrowAsync<Microsoft.Data.SqlClient.SqlException>()).Which;
+            (await StatusOf(lost)).Should().Be(503, "port {0} gave {1} ({2})", port, lost.Number, lost.Class);
+        }
+    }
+
     private sealed class ProductionHost : Microsoft.Extensions.Hosting.IHostEnvironment
     {
         public string EnvironmentName { get; set; } = "Production";

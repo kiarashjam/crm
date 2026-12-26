@@ -117,8 +117,10 @@ public sealed class ClubAssistantReads : IClubAssistantReads
     public async Task<string> RenewalsDueAsync(Guid organizationId, int days, CancellationToken ct = default)
     {
         var window = Math.Clamp(days, 1, 120);
+        var (currency, zone) = await WorkspaceAsync(organizationId, ct);
         var now = DateTime.UtcNow;
-        var ending = Live(organizationId).Where(m => m.Status == "Active" && m.RenewsAtUtc >= now && m.RenewsAtUtc < now.AddDays(window));
+        var today = RegionalSettings.StartOfDayUtc(RegionalSettings.TodayIn(zone, now), zone); // a membership that ends today has not ended
+        var ending = Live(organizationId).Where(m => m.Status == "Active" && m.RenewsAtUtc >= today && m.RenewsAtUtc < now.AddDays(window));
         // A membership staff marked "not renewing" on the renewals board is not renewing, as the
         // morning brief says too; the model is told how many were left out, so it can say so.
         var due = ending.NotMarkedNotRenewing(_db);
@@ -130,7 +132,6 @@ public sealed class ClubAssistantReads : IClubAssistantReads
         var rows = await due.OrderBy(m => m.RenewsAtUtc).Take(MaxRows)
             .Select(m => new { m.Id, m.FirstName, m.LastName, m.Tier, m.RenewsAtUtc, m.DuesAmount, m.DuesFrequency }).ToListAsync(ct);
         if (rows.Count == 0) return $"No active memberships renew in the next {window} days.{marked}";
-        var (currency, zone) = await WorkspaceAsync(organizationId, ct);
         var lines = new List<string> { $"Memberships renewing in the next {window} days ({rows.Count} of {total}):" };
         lines.AddRange(rows.Select(m => $"- {Name(m.FirstName, m.LastName)} · {m.Tier} · renews {Day(m.RenewsAtUtc, zone)} · dues {Money(m.DuesAmount, currency)} {m.DuesFrequency.ToLowerInvariant()} · id {m.Id}"));
         if (marked.Length > 0) lines.Add(marked.Trim());

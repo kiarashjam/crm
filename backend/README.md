@@ -182,6 +182,15 @@ second factors against the code's allowance, and the anonymous endpoints are lim
 requests per address per minute. Passkeys are on once the app's address is known
 (`Passkeys:RelyingPartyId` and `Passkeys:Origins`, else `Email:FrontendBaseUrl`).
 
+### Claude, with one's own account
+
+A person can let Claude use one workspace as them (`/api/assistant`, not the CRM's own assistant
+below). Such a session is an ordinary token of ten minutes with a mark, and `AssistantGate` lets it
+reach only the addresses in `AssistantAddresses`: a new endpoint is closed to it until somebody adds
+it there. Those under `/api/assistant/look/` are made for it: the search, any record, lists and figures.
+Closed until `ASSISTANT_HUB_URL` is set. All of it is in
+[docs/CLAUDE_CONNECTION.md](../docs/CLAUDE_CONNECTION.md).
+
 ### Editing a lead, deal, contact or company
 
 Every read of one of these returns its `version`, and `GET /api/{records}/{id}` and the
@@ -847,6 +856,7 @@ whose approval takes the deposit.
 | `GET` | `/api/invites/pending` | List pending invites |
 | `POST` | `/api/invites/accept` | Accept invite |
 | `POST` | `/api/joinrequests/{orgId}` | Request to join org |
+| `PUT` | `/api/organizations/{id}/claude` | `{ on }`: whether people may use the workspace from Claude with their own account (`settings.manage`, and for `true` also an address of `PLATFORM_ADMIN_EMAILS`); off, the default, ends the connections made in it |
 
 ### Modules: Sales and Club
 
@@ -1240,6 +1250,9 @@ Both have localhost defaults (`http://localhost:5160` and `http://localhost:5173
 as absolute: on a server, set them, or the providers are sent a callback they refuse.
 `Sso:Microsoft:Tenant` is `organizations` (any work or school account, the default), `common`
 (those and personal Microsoft accounts), `consumers`, or one tenant's id (only that directory).
+
+`ASSISTANT_HUB_URL` and `ASSISTANT_CHANGES` (off until set) open the CRM to Claude; SECRETS_SETUP.md,
+section 5d.
 
 ---
 

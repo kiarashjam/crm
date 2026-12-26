@@ -58,6 +58,14 @@ export const MEMBER_STATUSES: MemberStatus[] = ['Pending', 'Active', 'Lapsed', '
 export const DUES_FREQUENCIES: DuesFrequency[] = ['Monthly', 'Quarterly', 'SemiAnnual', 'Annual'];
 
 const day = 86_400_000;
+
+/** A membership holds until the end of its last day, so on that day it renews soon and is not overdue yet. */
+export function renewalOf(member: Pick<Member, 'renewsAtUtc' | 'status'>): 'overdue' | 'soon' | null {
+  const over = new Date(member.renewsAtUtc).setHours(24, 0, 0, 0);
+  if (over <= Date.now()) return member.status === 'Active' ? 'overdue' : null;
+  return Date.parse(member.renewsAtUtc) - Date.now() < 30 * day ? 'soon' : null;
+}
+
 const seed: Member[] = [
   {
     id: 'mem-seed-1',

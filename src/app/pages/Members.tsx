@@ -46,6 +46,7 @@ import {
   updateMember,
   deleteMember,
   computeMemberStats,
+  renewalOf,
   MEMBER_STATUSES,
   DUES_FREQUENCIES,
   type Member,
@@ -605,9 +606,7 @@ export default function Members() {
             ) : (
             <div className={view.density === 'compact' ? 'space-y-2' : 'space-y-3'}>
               {filtered.map((m, index) => {
-                const renewsAt = Date.parse(m.renewsAtUtc);
-                const renewSoon = renewsAt - Date.now() < 30 * day && renewsAt > Date.now();
-                const overdue = renewsAt < Date.now() && m.status === 'Active';
+                const renewal = renewalOf(m);
                 return (
                   <StaggerItem
                     key={m.id}
@@ -631,12 +630,12 @@ export default function Members() {
                               {statusLabel(t, m.status)}
                             </span>
                             <StartBadge member={m} />
-                            {overdue && (
+                            {renewal === 'overdue' && (
                               <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium bg-rose-50 text-rose-700 ring-1 ring-rose-200">
                                 <AlertCircle className="w-3 h-3" /> {t('members.overdue')}
                               </span>
                             )}
-                            {renewSoon && (
+                            {renewal === 'soon' && (
                               <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-50 text-amber-700 ring-1 ring-amber-200">
                                 {t('members.renewsSoon')}
                               </span>

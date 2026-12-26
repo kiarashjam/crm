@@ -65,6 +65,10 @@ public partial interface IClubLedger
     Task<IReadOnlyList<ChargeDto>> ChargesAsync(Guid? organizationId, Guid? memberId = null, CancellationToken ct = default);
     Task<IReadOnlyList<PaymentDto>> PaymentsAsync(Guid? organizationId, Guid? memberId = null, CancellationToken ct = default);
     Task<Result<ChargeDto>> PostChargeAsync(Guid? organizationId, PostChargeRequest request, string? idempotencyKey = null, CancellationToken ct = default);
+
+    /// <summary>Whose account a charge for this member would go on, and in which currency; nothing is posted.</summary>
+    Task<AlsoForeseen> ForeseeChargeAsync(Guid? organizationId, Guid memberId, decimal amount, CancellationToken ct = default);
+
     Task<Result<PaymentDto>> RecordPaymentAsync(Guid? organizationId, RecordPaymentRequest request, string? idempotencyKey = null, CancellationToken ct = default);
     Task<Result<ChargeDto>> VoidChargeAsync(Guid? organizationId, Guid chargeId, string? reason, CancellationToken ct = default);
 

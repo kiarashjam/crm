@@ -33,6 +33,8 @@ Disallow: /club-reports$
 Disallow: /communications$
 Disallow: /companies$
 Disallow: /companies/
+Disallow: /connect-claude$
+Disallow: /connect-claude/
 Disallow: /contacts$
 Disallow: /contacts/
 Disallow: /corporate-memberships$

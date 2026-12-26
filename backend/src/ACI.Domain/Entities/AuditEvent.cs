@@ -60,6 +60,8 @@ public static class AuditVocabulary
         "lead", "contact", "company", "deal", "task", "sequence", "automation",
         // Club money: written by the server alone, from the save that changed it.
         "charge", "payment", "gift_card", "tab", "subscription", "donation", "member",
+        // An application to the club that Claude moved for somebody (IAssistantApplications).
+        "application",
         // A person's data exported or erased, and the retention runs: written by the server,
         // and naming nobody where the line is about an erasure.
         "privacy",

@@ -18,7 +18,7 @@ import {
 } from '@/app/components/ui/dialog';
 import { MAIN_CONTENT_ID } from '@/app/components/SkipLink';
 import { cn } from '@/app/components/ui/utils';
-import { invitationToResume } from '@/app/lib/inviteLink';
+import { landing, pageAskedFor, pageToResume } from '@/app/lib/inviteLink';
 import { BrandName } from '@/app/components/BrandName';
 import { useT, type Language, type MessageKey } from '@/app/i18n';
 import { LanguageSwitcher } from '@/app/i18n/LanguageSwitcher';
@@ -52,9 +52,12 @@ export default function Login() {
   const keepPickedLanguage = () => {
     if (pickedLanguage !== undefined) void choose(pickedLanguage);
   };
-  // An invitation link opened while signed out: go back to it, token and all.
-  const resumeInvitation = invitationToResume(location.state);
-  const afterSignIn = resumeInvitation ?? safeReturnTo(fromSso?.returnTo);
+  // A page opened while signed out, by a link from an email or from Claude: go on to it, token and all.
+  const asked = pageToResume(location.state) ?? safeReturnTo(fromSso?.returnTo) ?? pageAskedFor(location.state);
+  const goOn = (userId: string, home: string) => {
+    const next = landing(asked, fromSso?.kept?.userId === userId);
+    navigate(next?.to ?? home, { replace: true, state: next?.state });
+  };
   // A passkey in place of the code only where the server takes passkeys (the same answer
   // the other ways in below read) and this browser can use one.
   const signInOptions = useQuery({ queryKey: ['sign-in-options'], queryFn: getSignInOptions, staleTime: 5 * 60_000, retry: 1 });
@@ -101,7 +104,7 @@ export default function Login() {
         keepPickedLanguage();
         keepWorkspaceFor(res.user, fromSso?.kept);
         toast.success(messages.auth.signedIn);
-        navigate(afterSignIn ?? '/dashboard', { replace: true });
+        goOn(res.user.id, '/dashboard');
         return;
       }
 
@@ -123,7 +126,7 @@ export default function Login() {
       if (mode === 'register') trackEvent('signup_completed');
       keepPickedLanguage();
       toast.success(mode === 'register' ? messages.auth.accountCreated : messages.auth.signedIn);
-      navigate(resumeInvitation ?? (isUsingRealApi() ? '/organizations' : '/dashboard'), { replace: true });
+      goOn(res.user.id, isUsingRealApi() ? '/organizations' : '/dashboard');
     } catch (e) {
       const msg = e instanceof Error ? e.message : messages.errors.generic;
       setError(msg);
@@ -150,7 +153,7 @@ export default function Login() {
     keepPickedLanguage();
     keepWorkspaceFor(res.user, fromSso?.kept);
     toast.success(messages.auth.signedIn);
-    navigate(afterSignIn ?? (isUsingRealApi() ? '/organizations' : '/dashboard'), { replace: true });
+    goOn(res.user.id, isUsingRealApi() ? '/organizations' : '/dashboard');
   };
 
   const answerWithPasskey = async () => {
@@ -391,7 +394,7 @@ export default function Login() {
                     onSignedIn={signedInAnotherWay}
                     onError={setError}
                     withPasskey={mode === 'login'}
-                    returnTo={afterSignIn}
+                    returnTo={asked}
                     language={pickedLanguage}
                   />
 

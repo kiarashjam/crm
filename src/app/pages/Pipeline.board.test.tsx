@@ -3,8 +3,8 @@
 // to download every deal and add them up here, so a column could only total the cards
 // it had.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { Deal, DealBoard, DealBoardColumn } from '@/app/api/types';
 import { formatMoney } from '@/app/lib/money';
 import { announceDataChanged, resourcesChangedBy } from '@/app/api/dataChanged';
@@ -105,14 +105,53 @@ beforeEach(() => {
   api.getDealBoard.mockImplementation(async () => board());
 });
 
-const show = async () => {
-  render(withQueries(<MemoryRouter><Pipeline /></MemoryRouter>));
+const show = async (address = '/deals') => {
+  render(withQueries(<MemoryRouter initialEntries={[address]}><Pipeline /><Address /></MemoryRouter>));
   await screen.findAllByText('Alpine Club', undefined, { timeout: 5000 });
 };
 
 const enquiryColumn = () => screen.getByRole('heading', { name: 'Enquiry' }).closest('div.flex.flex-col') as HTMLElement;
 /** The read was handed a signal, so a board for filters changed since is cancelled. */
 const cancellable = expect.objectContaining({ signal: expect.any(AbortSignal) });
+
+/** Where the page says it is. */
+const Address = () => <output data-testid="address">{useLocation().search}</output>;
+
+describe('a link that opens the board with its filters set', () => {
+  it('asks for those deals only, shows the filters, and takes them out of the address', async () => {
+    await show('/deals?mine=true&overdueOnly=true&search=gala&stage=Enquiry&sort=value&tag=t-vip');
+
+    expect(api.getDealBoard).toHaveBeenCalledWith(expect.objectContaining({ mine: true, overdueOnly: true, search: 'gala', sort: 'value', tag: ['t-vip'] }), cancellable);
+    expect(api.getDealBoard.mock.calls.every(([query]) => query.mine && query.overdueOnly && query.search === 'gala')).toBe(true);
+    expect(screen.queryByRole('heading', { name: 'Signed' })).toBeNull();
+    expect(screen.getByTestId('address').textContent).toBe('?tag=t-vip');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove overdue filter' }));
+    await waitFor(() => expect(api.getDealBoard).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true, overdueOnly: undefined }), cancellable));
+  });
+
+  it('opens the pipeline it names, and the first one when there is none of that name', async () => {
+    const events = '44444444-4444-4444-4444-444444444444';
+    const [memberships] = await api.getPipelines();
+    api.getPipelines.mockResolvedValue([memberships, { ...memberships, id: events, name: 'Events', displayOrder: 1 }]);
+    await show('/deals?pipeline=events');
+    expect(api.getDealBoard).toHaveBeenLastCalledWith(expect.objectContaining({ pipelineId: events }), cancellable);
+    cleanup();
+
+    await show('/deals?pipeline=Weddings');
+    expect(api.getDealBoard).toHaveBeenLastCalledWith(expect.objectContaining({ pipelineId: PIPELINE }), cancellable);
+  });
+
+  it('shows the overdue deals when their figure or "Review Now" is chosen', async () => {
+    api.getDealBoard.mockImplementation(async () => ({ ...board(), summary: { ...board().summary, overdue: 3 } }));
+    await show();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review Now' }));
+
+    await waitFor(() => expect(api.getDealBoard).toHaveBeenLastCalledWith(expect.objectContaining({ overdueOnly: true }), cancellable));
+    expect(screen.getByRole('button', { name: /Overdue deals, 3/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
 
 describe('the board from the server', () => {
   it("asks for the pipeline on screen and shows each stage's own count and money, not the loaded cards'", async () => {

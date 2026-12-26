@@ -147,7 +147,8 @@ public sealed record LeadMeetingDto(
 
 /// <summary>A request approved or declined here.</summary>
 /// <param name="Emailed">Whether the website wrote to the person: the confirmation, or that the time could not be taken.</param>
-public sealed record MeetingDecisionDto(LeadMeetingDto Meeting, bool Emailed);
+/// <param name="Already">Whether this was its answer already, so that nothing happened now.</param>
+public sealed record MeetingDecisionDto(LeadMeetingDto Meeting, bool Emailed, bool Already = false);
 
 /// <summary>
 /// A meeting asked for, approved, declined or cancelled on the workspace's website, as the

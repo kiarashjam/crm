@@ -31,6 +31,7 @@ import {
 } from '@/app/components/ui/tabs';
 import {
   deleteMember,
+  renewalOf,
   type Member,
   type MemberTier,
   type MemberStatus,
@@ -264,9 +265,7 @@ export default function MemberDetail() {
     );
   }
 
-  const renewsAt = Date.parse(member.renewsAtUtc);
-  const overdue = renewsAt < Date.now() && member.status === 'Active';
-  const renewSoon = renewsAt - Date.now() < 30 * 86_400_000 && renewsAt > Date.now();
+  const renewal = renewalOf(member);
 
   return (
     <div className="min-h-screen flex flex-col bg-gradient-subtle">
@@ -287,10 +286,10 @@ export default function MemberDetail() {
               <>
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${TIER_BADGE[member.tier]}`}>{member.tier}</span>
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_BADGE[member.status]}`}>{member.status}</span>
-                {overdue && (
+                {renewal === 'overdue' && (
                   <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-rose-50 text-rose-700 ring-1 ring-rose-200">Renewal overdue</span>
                 )}
-                {renewSoon && (
+                {renewal === 'soon' && (
                   <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-amber-50 text-amber-700 ring-1 ring-amber-200">Renews soon</span>
                 )}
               </>

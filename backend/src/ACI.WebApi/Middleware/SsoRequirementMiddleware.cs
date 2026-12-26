@@ -27,7 +27,7 @@ public sealed class SsoRequirementMiddleware
 {
     private const StringComparison Ignore = StringComparison.OrdinalIgnoreCase;
 
-    private static readonly string[] OwnAccountPrefixes = ["/api/auth", "/api/settings"];
+    private static readonly string[] OwnAccountPrefixes = ["/api/auth", "/api/settings", "/api/assistant"];
 
     private static readonly string[] OwnAccountPaths = ["/api/organizations", "/api/invites/pending", "/api/invites/accept"];
 

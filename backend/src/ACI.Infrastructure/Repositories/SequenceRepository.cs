@@ -177,7 +177,7 @@ public sealed class SequenceRepository : ISequenceRepository
             .Where(l => l.Id == targetId && l.OrganizationId == organizationId)
             .Select(l => new
             {
-                l.Name, l.Email, Company = l.Company != null ? l.Company.Name : null, l.IsConverted, l.Status, l.AssignedToUserId, l.ConvertedToContactId,
+                l.Name, l.Email, Company = l.Company != null ? l.Company.Name : null, l.IsConverted, l.Status, l.AssignedToUserId,
                 l.Kind, l.ContactPersonName, l.ContactPersonEmail,
             })
             .FirstOrDefaultAsync(ct);
@@ -195,7 +195,7 @@ public sealed class SequenceRepository : ISequenceRepository
                 : null;
         // A lead has no flag of its own; its person says "stop" through their contact.
         // This was never read, so DoNotContact was always false for every lead.
-        var leadStopped = await DoNotContactRules.LeadAsync(_db, organizationId, targetId, lead.ConvertedToContactId, email, ct);
+        var leadStopped = await DoNotContactRules.LeadAsync(_db, organizationId, targetId, ct);
         return new SequenceTargetState(true, name, email, company, IsConverted: lead.IsConverted, Status: lead.Status,
             DoNotContact: leadStopped, OwnerUserId: owner, SuppressedAs: await SuppressedAsAsync(organizationId, email, ct));
     }

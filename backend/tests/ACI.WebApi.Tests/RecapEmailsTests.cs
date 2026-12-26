@@ -324,7 +324,7 @@ public class RecapEmailsTests
             Id = Guid.NewGuid(), OrganizationId = w.Org, OwnerUserId = w.OwnerId, FirstName = first, LastName = "Member", Email = $"{first.ToLowerInvariant()}@example.ch",
             Tier = "Founding", Status = status, JoinedAtUtc = joined, RenewsAtUtc = renews ?? joined.AddYears(1), ErasedAtUtc = erased ? Now(20) : null,
         };
-        var m1 = Member("Mia", Now(17), renews: MondayMorning.AddDays(10));
+        var m1 = Member("Mia", Now(17), renews: MondayMorning.Date); // today: a membership ends on a day, kept as its midnight
         var m2 = Member("Max", Before(12), status: "Lapsed", renews: MondayMorning.AddDays(40));
         var m3 = Member("Erased", Now(18), erased: true);
         var e1 = new ClubEvent { Id = Guid.NewGuid(), OrganizationId = w.Org, Name = "Wine evening", StartAtUtc = Now(19, 18), EndAtUtc = Now(19, 21), Status = ClubEventStatuses.Published, CreatedAtUtc = LongAgo, UpdatedAtUtc = LongAgo };

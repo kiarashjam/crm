@@ -11,9 +11,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { completeSso, keepWorkspaceFor, readSsoLanding, ssoErrorMessage } from '@/app/api/signIn';
+import { completeSso, keepWorkspaceFor, readSsoLanding, ssoErrorMessage, ssoReturnTo } from '@/app/api/signIn';
 import { messages } from '@/app/api/messages';
 import { setSession } from '@/app/lib/auth';
+import { landing } from '@/app/lib/inviteLink';
 import { MAIN_CONTENT_ID } from '@/app/components/SkipLink';
 import { useT } from '@/app/i18n';
 
@@ -21,6 +22,8 @@ export default function SsoCallback() {
   const navigate = useNavigate();
   const { t, choose } = useT();
   const [failure, setFailure] = useState<string | null>(null);
+  // Read before the code is traded, which forgets it: a cancelled or failed sign-in goes on to the same page.
+  const [returnTo] = useState(ssoReturnTo);
   // The code works once: a second run (React's development double effect) must not spend it again.
   const started = useRef(false);
 
@@ -46,7 +49,8 @@ export default function SsoCallback() {
         if (language !== undefined) void choose(language);
         keepWorkspaceFor(response.user, kept);
         toast.success(messages.auth.signedIn);
-        navigate(returnTo ?? '/organizations', { replace: true });
+        const next = landing(returnTo, kept?.userId === response.user.id);
+        navigate(next?.to ?? '/organizations', { replace: true, state: next?.state });
       })
       .catch((err: unknown) => setFailure(err instanceof Error && err.message ? err.message : ssoErrorMessage('server_error')));
   }, [navigate, choose]);
@@ -62,6 +66,7 @@ export default function SsoCallback() {
             <Link
               to="/login"
               replace
+              state={{ returnTo }}
               className="mt-6 inline-flex h-10 items-center justify-center rounded-lg bg-gradient-to-r from-orange-600 to-orange-500 px-4 text-sm font-semibold text-white hover:from-orange-500 hover:to-orange-400"
             >
               {t('login.sso.backToSignIn')}

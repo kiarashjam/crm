@@ -15,13 +15,15 @@ public class TaskService : ITaskService
     private readonly ITaskRepository _repository;
     private readonly IWorkspaceRecords _records;
     private readonly ICollaborationNotifier _notifier;
+    private readonly IOrganizationRepository _organizations;
     private readonly ILogger<TaskService> _logger;
 
-    public TaskService(ITaskRepository repository, IWorkspaceRecords records, ICollaborationNotifier notifier, ILogger<TaskService> logger)
+    public TaskService(ITaskRepository repository, IWorkspaceRecords records, ICollaborationNotifier notifier, IOrganizationRepository organizations, ILogger<TaskService> logger)
     {
         _repository = repository;
         _records = records;
         _notifier = notifier;
+        _organizations = organizations;
         _logger = logger;
     }
 
@@ -200,42 +202,12 @@ public class TaskService : ITaskService
     {
         _logger.LogInformation("Creating task for user {UserId} with title '{Title}'", userId, request.Title);
         
-        if (string.IsNullOrWhiteSpace(request.Title))
-        {
-            _logger.LogWarning("Task creation failed - title is required");
-            return DomainErrors.Task.TitleRequired;
-        }
-
-        var links = await CheckLinksAsync(null, request.LeadId, request.DealId, request.ContactId, request.AssigneeId, userId, organizationId, ct);
-        if (links.IsFailure) return links.Error;
+        var drafted = await DraftAsync(userId, organizationId, request, ct);
+        if (drafted.IsFailure) return drafted.Error;
 
         try
         {
-            var status = TryParseStatus(request.Status, out var s) ? s : Domain.Enums.TaskStatus.Todo;
-            var priority = TryParsePriority(request.Priority, out var p) ? p : TaskPriority.None;
-            
-            var entity = new TaskItem
-            {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                OrganizationId = organizationId,
-                Title = request.Title,
-                Description = request.Description,
-                DueDateUtc = request.DueDateUtc,
-                ReminderDateUtc = request.ReminderDateUtc,
-                Status = status,
-                Priority = priority,
-                Completed = status == Domain.Enums.TaskStatus.Completed,
-                LeadId = request.LeadId,
-                DealId = request.DealId,
-                ContactId = request.ContactId,
-                AssigneeId = request.AssigneeId,
-                Notes = request.Notes,
-                Recurrence = NormalizeRecurrence(request.Recurrence),
-                CreatedAtUtc = DateTime.UtcNow,
-            };
-            
-            entity = await _repository.AddAsync(entity, ct);
+            var entity = await _repository.AddAsync(drafted.Value, ct);
             // A task made for someone else tells them, whoever or whatever made it, unless
             // a rule made it for an imported row (see CreateTaskRequest.FromImport).
             if (!request.FromImport)
@@ -249,6 +221,45 @@ public class TaskService : ITaskService
             _logger.LogError(ex, "Error creating task for user {UserId}", userId);
             return DomainErrors.General.ServerError;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<Foreseen>> ForeseeCreateAsync(Guid userId, Guid? organizationId, CreateTaskRequest request, CancellationToken ct = default) =>
+        (await DraftAsync(userId, organizationId, request, ct)).Map(task => new Foreseen(task, null, null) { Tells = task.AssigneeId });
+
+    /// <summary>The task as it is to be saved, or why it may not be.</summary>
+    private async Task<Result<TaskItem>> DraftAsync(Guid userId, Guid? organizationId, CreateTaskRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title))
+        {
+            _logger.LogWarning("Task creation failed - title is required");
+            return DomainErrors.Task.TitleRequired;
+        }
+
+        var links = await CheckLinksAsync(null, request.LeadId, request.DealId, request.ContactId, request.AssigneeId, userId, organizationId, ct);
+        if (links.IsFailure) return links.Error;
+
+        var status = TryParseStatus(request.Status, out var s) ? s : Domain.Enums.TaskStatus.Todo;
+        return new TaskItem
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            OrganizationId = organizationId,
+            Title = request.Title,
+            Description = request.Description,
+            DueDateUtc = request.DueDateUtc,
+            ReminderDateUtc = request.ReminderDateUtc,
+            Status = status,
+            Priority = TryParsePriority(request.Priority, out var p) ? p : TaskPriority.None,
+            Completed = status == Domain.Enums.TaskStatus.Completed,
+            LeadId = request.LeadId,
+            DealId = request.DealId,
+            ContactId = request.ContactId,
+            AssigneeId = request.AssigneeId,
+            Notes = request.Notes,
+            Recurrence = NormalizeRecurrence(request.Recurrence),
+            CreatedAtUtc = DateTime.UtcNow,
+        };
     }
 
     /// <inheritdoc />
@@ -270,113 +281,17 @@ public class TaskService : ITaskService
         }
 
         // Checked before anything changes: completing a repeating task below saves.
-        var links = await CheckLinksAsync(
-            existing,
-            request.ClearLead == true ? null : request.LeadId ?? existing.LeadId,
-            request.ClearDeal == true ? null : request.DealId ?? existing.DealId,
-            request.ClearContact == true ? null : request.ContactId ?? existing.ContactId,
-            request.ClearAssignee == true ? null : request.AssigneeId ?? existing.AssigneeId,
-            userId, organizationId, ct);
+        var links = await CheckLinksAsync(existing, request, userId, organizationId, ct);
         if (links.IsFailure) return links.Error;
         var assigneeBefore = existing.AssigneeId;
 
         try
         {
-            // Update title if provided (reject empty/whitespace titles)
-            if (request.Title != null)
-            {
-                if (string.IsNullOrWhiteSpace(request.Title))
-                    return DomainErrors.General.ValidationError;
-                existing.Title = request.Title.Trim();
-            }
-            
-            // Update description if provided
-            if (request.Description != null) existing.Description = request.Description;
-            
-            // Update due date
-            if (request.ClearDueDate == true)
-                existing.DueDateUtc = null;
-            else if (request.DueDateUtc != null)
-                existing.DueDateUtc = request.DueDateUtc;
-            
-            // Update reminder date
-            var previousReminder = existing.ReminderDateUtc;
-            if (request.ClearReminderDate == true)
-                existing.ReminderDateUtc = null;
-            else if (request.ReminderDateUtc != null)
-                existing.ReminderDateUtc = request.ReminderDateUtc;
-            // A reminder set or moved is a new one to send. ReminderSentAtUtc still said
-            // the old one had gone, so a reminder moved to tomorrow never came.
-            if (existing.ReminderDateUtc != previousReminder)
-                existing.ReminderSentAtUtc = null;
-            
-            // Update status
-            if (request.Status != null && TryParseStatus(request.Status, out var status))
-            {
-                var wasCompleted = existing.Status == Domain.Enums.TaskStatus.Completed;
-                existing.Status = status;
-                existing.Completed = status == Domain.Enums.TaskStatus.Completed;
-                
-                // Set completed timestamp
-                if (status == Domain.Enums.TaskStatus.Completed && !wasCompleted)
-                {
-                    existing.CompletedAtUtc = DateTime.UtcNow;
-                    await OpenNextOccurrenceAsync(existing, ct);
-                }
-                else if (status != Domain.Enums.TaskStatus.Completed && wasCompleted)
-                    existing.CompletedAtUtc = null;
-            }
-            
-            // Legacy completed field support
-            if (request.Completed != null)
-            {
-                existing.Completed = request.Completed.Value;
-                if (request.Completed.Value)
-                {
-                    existing.Status = Domain.Enums.TaskStatus.Completed;
-                    existing.CompletedAtUtc ??= DateTime.UtcNow;
-                }
-                else
-                {
-                    existing.Status = Domain.Enums.TaskStatus.Todo;
-                    existing.CompletedAtUtc = null;
-                }
-            }
-            
-            // Update priority
-            if (request.Priority != null && TryParsePriority(request.Priority, out var priority))
-            {
-                existing.Priority = priority;
-            }
-            
-            // Update lead link
-            if (request.ClearLead == true)
-                existing.LeadId = null;
-            else if (request.LeadId != null)
-                existing.LeadId = request.LeadId;
-            
-            // Update deal link
-            if (request.ClearDeal == true)
-                existing.DealId = null;
-            else if (request.DealId != null)
-                existing.DealId = request.DealId;
-            
-            // Update contact link
-            if (request.ClearContact == true)
-                existing.ContactId = null;
-            else if (request.ContactId != null)
-                existing.ContactId = request.ContactId;
-            
-            // Update assignee
-            if (request.ClearAssignee == true)
-                existing.AssigneeId = null;
-            else if (request.AssigneeId != null)
-                existing.AssigneeId = request.AssigneeId;
-            
-            // Update notes
-            if (request.Notes != null) existing.Notes = request.Notes;
-            if (request.Recurrence != null) existing.Recurrence = NormalizeRecurrence(request.Recurrence);
-            
+            var finished = Edit(existing, request);
+            if (finished.IsFailure) return finished.Error;
+            if (finished.Value) await OpenNextOccurrenceAsync(existing, ct);
+            EditTheRest(existing, request);
+
             existing.UpdatedAtUtc = DateTime.UtcNow;
             existing.UpdatedByUserId = userId;
             
@@ -398,6 +313,92 @@ public class TaskService : ITaskService
             _logger.LogError(ex, "Error updating task {TaskId}", id);
             return DomainErrors.General.ServerError;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<Foreseen>> ForeseeUpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateTaskRequest request, CancellationToken ct = default)
+    {
+        var task = await _repository.GetByIdAsync(id, userId, organizationId, ct);
+        if (task == null) return DomainErrors.Task.NotFound;
+        var links = await CheckLinksAsync(task, request, userId, organizationId, ct);
+        if (links.IsFailure) return links.Error;
+
+        var (due, reminder, assignee) = (task.DueDateUtc, task.ReminderDateUtc, task.AssigneeId);
+        var edited = Edit(task, request);
+        if (edited.IsFailure) return edited.Error;
+        EditTheRest(task, request);
+        return new Foreseen(task, null, null)
+        {
+            Tells = task.AssigneeId == assignee ? null : task.AssigneeId,
+            Also = !TaskReminderPolicy.IsClosed(task) && task.DueDateUtc != due && task.ReminderDateUtc == reminder && reminder > DateTime.UtcNow
+                ? [new("reminder_stays", At: reminder)]
+                : [],
+        };
+    }
+
+    /// <summary>
+    /// What an edit says of the task itself, and whether it finishes it: the next one of a series opens then,
+    /// before <see cref="EditTheRest"/>, which it does not take over.
+    /// </summary>
+    private static Result<bool> Edit(TaskItem task, UpdateTaskRequest request)
+    {
+        if (request.Title != null)
+        {
+            if (string.IsNullOrWhiteSpace(request.Title))
+                return DomainErrors.General.ValidationError;
+            task.Title = request.Title.Trim();
+        }
+        if (request.Description != null) task.Description = request.Description;
+
+        if (request.ClearDueDate == true) task.DueDateUtc = null;
+        else if (request.DueDateUtc != null) task.DueDateUtc = request.DueDateUtc;
+
+        var previousReminder = task.ReminderDateUtc;
+        if (request.ClearReminderDate == true) task.ReminderDateUtc = null;
+        else if (request.ReminderDateUtc != null) task.ReminderDateUtc = request.ReminderDateUtc;
+        // A reminder set or moved is a new one to send. ReminderSentAtUtc still said
+        // the old one had gone, so a reminder moved to tomorrow never came.
+        if (task.ReminderDateUtc != previousReminder) task.ReminderSentAtUtc = null;
+
+        if (request.Status == null || !TryParseStatus(request.Status, out var status)) return false;
+        var wasCompleted = task.Status == Domain.Enums.TaskStatus.Completed;
+        task.Status = status;
+        task.Completed = status == Domain.Enums.TaskStatus.Completed;
+        if (task.Completed && !wasCompleted) task.CompletedAtUtc = DateTime.UtcNow;
+        else if (!task.Completed && wasCompleted) task.CompletedAtUtc = null;
+        return task.Completed && !wasCompleted;
+    }
+
+    private static void EditTheRest(TaskItem task, UpdateTaskRequest request)
+    {
+        // Legacy completed field support
+        if (request.Completed != null)
+        {
+            task.Completed = request.Completed.Value;
+            if (request.Completed.Value)
+            {
+                task.Status = Domain.Enums.TaskStatus.Completed;
+                task.CompletedAtUtc ??= DateTime.UtcNow;
+            }
+            else
+            {
+                task.Status = Domain.Enums.TaskStatus.Todo;
+                task.CompletedAtUtc = null;
+            }
+        }
+        if (request.Priority != null && TryParsePriority(request.Priority, out var priority)) task.Priority = priority;
+
+        if (request.ClearLead == true) task.LeadId = null;
+        else if (request.LeadId != null) task.LeadId = request.LeadId;
+        if (request.ClearDeal == true) task.DealId = null;
+        else if (request.DealId != null) task.DealId = request.DealId;
+        if (request.ClearContact == true) task.ContactId = null;
+        else if (request.ContactId != null) task.ContactId = request.ContactId;
+        if (request.ClearAssignee == true) task.AssigneeId = null;
+        else if (request.AssigneeId != null) task.AssigneeId = request.AssigneeId;
+
+        if (request.Notes != null) task.Notes = request.Notes;
+        if (request.Recurrence != null) task.Recurrence = NormalizeRecurrence(request.Recurrence);
     }
 
     /// <inheritdoc />
@@ -867,6 +868,14 @@ public class TaskService : ITaskService
         }, ct);
     }
 
+    private Task<Result> CheckLinksAsync(TaskItem existing, UpdateTaskRequest request, Guid userId, Guid? organizationId, CancellationToken ct) => CheckLinksAsync(
+        existing,
+        request.ClearLead == true ? null : request.LeadId ?? existing.LeadId,
+        request.ClearDeal == true ? null : request.DealId ?? existing.DealId,
+        request.ClearContact == true ? null : request.ContactId ?? existing.ContactId,
+        request.ClearAssignee == true ? null : request.AssigneeId ?? existing.AssigneeId,
+        userId, organizationId, ct);
+
     private static string? NormalizeRecurrence(string? value)
     {
         var text = (value ?? "").Trim().ToLowerInvariant();
@@ -880,12 +889,8 @@ public class TaskService : ITaskService
         // The series carries on in the next task. Left on this one, reopening it and
         // completing it again opened a second copy of the next.
         completed.Recurrence = null;
-        var nextDue = recurrence switch
-        {
-            "daily" => completed.DueDateUtc.Value.AddDays(1),
-            "weekly" => completed.DueDateUtc.Value.AddDays(7),
-            _ => completed.DueDateUtc.Value.AddMonths(1),
-        };
+        var zone = RegionalSettings.ZoneOf(completed.OrganizationId is Guid org ? (await _organizations.GetByIdAsync(org, ct))?.TimeZone : null);
+        var nextDue = NextDue(completed.DueDateUtc.Value, recurrence, zone);
         await _repository.AddAsync(new TaskItem
         {
             Id = Guid.NewGuid(),
@@ -909,5 +914,19 @@ public class TaskService : ITaskService
             Recurrence = recurrence,
             CreatedAtUtc = DateTime.UtcNow,
         }, ct);
+    }
+
+    /// <summary>
+    /// The same time of day on the clock of the workspace, a day, a week or a month later: counted in UTC, a Friday's task
+    /// moved to the Saturday when summer time began. A day without a time is kept as its UTC midnight and goes on as that.
+    /// </summary>
+    internal static DateTime NextDue(DateTime dueUtc, string recurrence, TimeZoneInfo zone)
+    {
+        DateTime Later(DateTime from) => recurrence switch { "daily" => from.AddDays(1), "weekly" => from.AddDays(7), _ => from.AddMonths(1) };
+        if (dueUtc.TimeOfDay == TimeSpan.Zero) return Later(dueUtc);
+        var next = Later(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(dueUtc, DateTimeKind.Utc), zone));
+        // The hour that the clocks jump over in spring.
+        while (zone.IsInvalidTime(next)) next = next.AddMinutes(30);
+        return TimeZoneInfo.ConvertTimeToUtc(next, zone);
     }
 }

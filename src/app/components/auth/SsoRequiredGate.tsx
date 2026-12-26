@@ -30,7 +30,7 @@ export function SsoRequiredGate({ org }: { org: Organization }) {
         </p>
         <div className="mt-6">
           {options.isPending ? null : providers.length > 0 ? (
-            <SsoButtons providers={providers} returnTo={location.pathname} onError={setError} />
+            <SsoButtons providers={providers} returnTo={`${location.pathname}${location.search}`} onError={setError} />
           ) : (
             <p className="text-sm text-amber-800" role="status">
               This server offers no single sign-on at the moment. Ask the workspace&apos;s owner, who can always sign in, to check it.

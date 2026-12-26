@@ -34,8 +34,14 @@ public class OrganizationCloneTests
             WebhookApiKeyHash = ACI.Application.Services.OrganizationService.HashApiKey($"key-{name}"), WebhookApiKeyCreatedAtUtc = now, WebhookPassword = "secret",
             OutboundWebhookUrl = "https://hooks.example.com/cadence", OutboundWebhookSecret = "s3cret",
             McpApiKeyHash = ACI.Application.Services.OrganizationService.HashApiKey($"mcp-{name}"), McpApiKeyCreatedAtUtc = now,
+            ClaudeForTeam = true,
         };
         db.Organizations.Add(org);
+        db.AssistantConnections.Add(new AssistantConnection
+        {
+            Id = Guid.NewGuid(), OrganizationId = org.Id, UserId = manager, Access = "change", SignInMethod = "password", KeyHash = $"key-{name}",
+            CreatedAtUtc = now, UntilUtc = now.AddDays(90),
+        });
         db.OrganizationMembers.AddRange(
             new OrganizationMember { OrganizationId = org.Id, UserId = owner, Role = OrgMemberRole.Owner, JoinedAtUtc = now },
             new OrganizationMember { OrganizationId = org.Id, UserId = manager, Role = OrgMemberRole.Manager, JoinedAtUtc = now },
@@ -780,6 +786,8 @@ public class OrganizationCloneTests
         new[] { org.WebhookApiKeyHash, org.WebhookPassword, org.OutboundWebhookUrl, org.OutboundWebhookSecret, org.McpApiKeyHash }
             .Should().OnlyContain(v => v == null, "a copied MCP key would open both workspaces, whichever the lookup found first");
         org.McpApiKeyCreatedAtUtc.Should().BeNull();
+        org.ClaudeForTeam.Should().BeFalse("nobody let Claude into the copy");
+        (await db.AssistantConnections.IgnoreQueryFilters().AnyAsync(c => c.OrganizationId == report.CopyId)).Should().BeFalse();
         var portal = await db.OnboardingSettings.IgnoreQueryFilters().SingleAsync(p => p.OrganizationId == report.CopyId);
         new[] { portal.WebhookUrl, portal.WebhookSecret }.Should().OnlyContain(v => v == null,
             "a customer won in the copy is never handed to the original's portal, signed as the original");

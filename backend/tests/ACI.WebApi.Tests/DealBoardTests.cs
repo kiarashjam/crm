@@ -274,6 +274,10 @@ public class DealBoardTests
         var stale = await Board("staleOnly=true");
         stale.GetProperty("count").GetInt32().Should().Be(1);
         Column(stale, "Enquiry").GetProperty("stale").GetInt32().Should().Be(1);
+        var overdue = await Board("overdueOnly=true");
+        overdue.GetProperty("count").GetInt32().Should().Be(mine.GetProperty("summary").GetProperty("overdue").GetInt32()).And.BePositive("it opens the deals that the figure above the board counts");
+        overdue.GetProperty("columns").EnumerateArray().Where(c => c.GetProperty("isWon").GetBoolean() || c.GetProperty("isLost").GetBoolean())
+            .Should().OnlyContain(c => c.GetProperty("count").GetInt32() == 0);
     }
 
     [Fact]
@@ -402,7 +406,7 @@ public class DealBoardTests
             foreach (var query in new[]
             {
                 "mine=true", "unassigned=true", $"assigneeId={repId}", "search=club", "minAmount=900&maxAmount=2500",
-                $"closeFrom={today:yyyy-MM-dd}&closeTo={today.AddDays(7):yyyy-MM-dd}", "staleOnly=true",
+                $"closeFrom={today:yyyy-MM-dd}&closeTo={today.AddDays(7):yyyy-MM-dd}", "staleOnly=true", "overdueOnly=true",
                 "sort=value", "sort=created", "sort=name", "take=1", $"pipelineId={seeded.Events}",
             })
             {

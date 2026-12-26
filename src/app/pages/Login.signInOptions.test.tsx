@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
 import { withQueries } from '@/test/queryWrapper';
@@ -26,14 +26,21 @@ const assertion = {
   response: { clientDataJSON: buf(3), authenticatorData: buf(4), signature: buf(5), userHandle: buf(6) },
 };
 
+/** The workspaces come first, and lead on to the page that was asked for. */
+function Workspaces() {
+  const { state } = useLocation();
+  return <p>Workspaces page, then {String((state as { from?: string } | null)?.from)}</p>;
+}
+
 function page(state?: unknown) {
   return render(withQueries(
     <MemoryRouter initialEntries={[{ pathname: '/login', state }]}>
       <Routes>
         <Route path="/login" element={<Login />} />
-        <Route path="/organizations" element={<p>Workspaces page</p>} />
-        <Route path="/dashboard" element={<p>Workspaces page</p>} />
+        <Route path="/organizations" element={<Workspaces />} />
+        <Route path="/dashboard" element={<p>Dashboard page</p>} />
         <Route path="/members" element={<p>Members page</p>} />
+        <Route path="/connect-claude/:challenge" element={<p>Claude page</p>} />
       </Routes>
     </MemoryRouter>,
   ));
@@ -58,6 +65,52 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 60));
 });
 
+describe('the password after a sign-in with Google or Microsoft that was cancelled', () => {
+  it('goes to the page that was asked for before', async () => {
+    server.use(
+      http.get(`${BASE}/api/auth/sign-in-options`, () => HttpResponse.json({ sso: [], passkeys: false })),
+      http.post(`${BASE}/api/auth/login`, () => HttpResponse.json({ token: 'session', user: { id: 'u1', name: 'Anna', email: 'anna@example.com', emailVerified: true }, requiresTwoFactor: false })),
+    );
+    const user = userEvent.setup();
+    page({ returnTo: '/members' });
+
+    await user.type(screen.getByLabelText(/^Email/), 'anna@example.com');
+    await user.type(screen.getByLabelText('Password'), 'a long passphrase');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Workspaces page, then /members')).toBeInTheDocument();
+  });
+});
+
+describe('a link opened while signed out', () => {
+  const link = { from: { pathname: '/deals', search: '?mine=true' } };
+
+  it('is where the password leads, by way of the workspaces', async () => {
+    server.use(
+      http.get(`${BASE}/api/auth/sign-in-options`, () => HttpResponse.json({ sso: [], passkeys: false })),
+      http.post(`${BASE}/api/auth/login`, () => HttpResponse.json({ token: 'session', user: { id: 'u1', name: 'Anna', email: 'anna@example.com', emailVerified: true }, requiresTwoFactor: false })),
+    );
+    const user = userEvent.setup();
+    page(link);
+
+    await user.type(screen.getByLabelText(/^Email/), 'anna@example.com');
+    await user.type(screen.getByLabelText('Password'), 'a long passphrase');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Workspaces page, then /deals?mine=true')).toBeInTheDocument();
+  });
+
+  it('is kept for the way back from a provider', async () => {
+    server.use(http.get(`${BASE}/api/auth/sign-in-options`, () => HttpResponse.json({ sso: [{ id: 'google', name: 'Google' }], passkeys: false })));
+    const user = userEvent.setup();
+    page(link);
+
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+
+    expect(startSso).toHaveBeenCalledWith('google', '/deals?mine=true', undefined);
+  });
+});
+
 describe('other ways to sign in', () => {
   it('offers the providers the server is set up for, and starts there', async () => {
     server.use(http.get(`${BASE}/api/auth/sign-in-options`, () =>
@@ -70,6 +123,26 @@ describe('other ways to sign in', () => {
     expect(startSso).toHaveBeenCalledWith('microsoft', null, undefined);
     expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).not.toBeInTheDocument();
+  });
+
+  it('brings the person back to the page that lets Claude in, from a provider and with a passkey', async () => {
+    const claude = `/connect-claude/${'x'.repeat(43)}`;
+    server.use(
+      http.get(`${BASE}/api/auth/sign-in-options`, () => HttpResponse.json({ sso: [{ id: 'google', name: 'Google' }], passkeys: true })),
+      http.post(`${BASE}/api/auth/passkeys/sign-in/options`, () =>
+        HttpResponse.json({ ceremonyId: 'ceremony-1', options: { challenge: b64(9), allowCredentials: [] } })),
+      http.post(`${BASE}/api/auth/passkeys/sign-in`, () =>
+        HttpResponse.json({ token: 'passkey-session', user: { id: 'u1', name: 'Anna', email: 'anna@example.com', emailVerified: true }, requiresTwoFactor: false })),
+    );
+    const user = userEvent.setup();
+    page({ from: { pathname: claude, search: '' } });
+
+    // The provider's way back is kept in this tab (SsoCallback.test pins that it is followed).
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    expect(startSso).toHaveBeenCalledWith('google', claude, undefined);
+
+    await user.click(screen.getByRole('button', { name: 'Sign in with a passkey' }));
+    expect(await screen.findByText('Claude page')).toBeInTheDocument();
   });
 
   it('shows nothing the server does not offer', async () => {
@@ -97,7 +170,7 @@ describe('other ways to sign in', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }));
 
-    expect(await screen.findByText('Workspaces page')).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page, then undefined')).toBeInTheDocument();
     expect(getAuthToken()).toBe('passkey-session');
     const asked = get.mock.calls[0]![0] as { publicKey: PublicKeyCredentialRequestOptions };
     expect(new Uint8Array(asked.publicKey.challenge as ArrayBuffer)).toEqual(new Uint8Array([9, 9]));
@@ -138,7 +211,7 @@ describe('other ways to sign in', () => {
     expect(screen.getByRole('heading', { name: 'Two-factor verification' })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Use a passkey instead' }));
 
-    expect(await screen.findByText('Members page')).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page, then /members')).toBeInTheDocument();
     expect(sentToken).toBe('step-from-sso');
     expect(getAuthToken()).toBe('sso-session');
     const asked = get.mock.calls[0]![0] as { publicKey: PublicKeyCredentialRequestOptions };

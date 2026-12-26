@@ -101,7 +101,7 @@ public sealed class MorningBriefService : IMorningBrief
                 Add(sections, await EventsAsync(organizationId, dayStart, dayEnd, zone, ct));
             }
             if (held.Contains(MemberPermissions.ClubMembers) || held.Contains(MemberPermissions.ManageMoney))
-                Add(sections, await RenewalsAsync(organizationId, nowUtc, zone, ct));
+                Add(sections, await RenewalsAsync(organizationId, nowUtc, dayStart, zone, ct));
         }
 
         var headline = sections.Count == 0
@@ -119,7 +119,7 @@ public sealed class MorningBriefService : IMorningBrief
     {
         "tasks" => Count(s.Count, "task", "tasks") + " due",
         "stale_deals" => Count(s.Count, "deal", "deals") + " gone quiet",
-        "owing" => Count(s.Count, "member", "members") + " past due",
+        MorningBriefSection.Owing => Count(s.Count, "member", "members") + " past due",
         "arrivals" => Count(s.Count, "booking", "bookings") + " today",
         "events" => Count(s.Count, "event", "events") + " today",
         "renewals" => Count(s.Count, "renewal", "renewals") + " coming up",
@@ -220,7 +220,7 @@ public sealed class MorningBriefService : IMorningBrief
         var lines = byMember.Take(LinesShown).Select(m => new MorningBriefLine(
             $"{Clip(names.GetValueOrDefault(m.MemberId, "A member"), 80)} owes {string.Join(" and ", m.Owed.Select(o => Money(o.Amount, o.Currency)))}, past due since {Day(m.Oldest, zone)}",
             $"/members/{m.MemberId}")).ToList();
-        return new MorningBriefSection("owing", "Members past due", byMember.Count, More(lines, byMember.Count));
+        return new MorningBriefSection(MorningBriefSection.Owing, "Members past due", byMember.Count, More(lines, byMember.Count));
     }
 
     private async Task<MorningBriefSection?> ArrivalsAsync(Guid org, DateTime dayStart, DateTime dayEnd, TimeZoneInfo zone, CancellationToken ct)
@@ -262,13 +262,14 @@ public sealed class MorningBriefService : IMorningBrief
         return new MorningBriefSection("events", "Today's events", rows.Count, More(lines, rows.Count));
     }
 
-    private async Task<MorningBriefSection?> RenewalsAsync(Guid org, DateTime nowUtc, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<MorningBriefSection?> RenewalsAsync(Guid org, DateTime nowUtc, DateTime dayStart, TimeZoneInfo zone, CancellationToken ct)
     {
         // A membership staff marked "not renewing" on the renewals board is no renewal coming up:
-        // the brief would say it renews on a date the club knows it will not.
+        // the brief would say it renews on a date the club knows it will not. One that ends today counts:
+        // its end is kept as the first moment of that day.
         var due = _db.ClubMembers.AsNoTracking()
             .Where(m => m.OrganizationId == org && m.ErasedAtUtc == null && m.Status == "Active"
-                && m.RenewsAtUtc >= nowUtc && m.RenewsAtUtc < nowUtc.AddDays(RenewalDays))
+                && m.RenewsAtUtc >= dayStart && m.RenewsAtUtc < nowUtc.AddDays(RenewalDays))
             .NotMarkedNotRenewing(_db);
         var count = await due.CountAsync(ct);
         if (count == 0) return null;

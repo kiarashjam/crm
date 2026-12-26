@@ -51,12 +51,13 @@ The values live in GitHub → **Settings** → **Secrets and variables** → **A
 | `AZURE_WEBAPP_PUBLISH_PROFILE` | Secret | Deploying the API package |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_SECRET` | Secrets | The pipeline's Azure sign-in, used to set app settings |
 | `SENDGRID_API_KEY` | Secret | Outgoing email |
-| `PLATFORM_ADMIN_EMAILS` | Secret | Who may open Site analytics |
+| `PLATFORM_ADMIN_EMAILS` | Secret | Who may open Site analytics, and open a workspace to Claude |
 | `MONITORING_TEAMS_WEBHOOK_URL` | Secret | Monitoring alerts (`monitoring-setup.yml`) |
 | `ADMIN_REPORT_PASSPHRASE` | Secret | The admin report workflows |
 | `VITE_API_URL`, `API_BASE_URL`, `SPA_BASE_URL` | Variables | The addresses of the API and the app |
 | `VITE_CONTACT_EMAIL`, `VITE_GOOGLE_SITE_VERIFICATION`, `VITE_BING_SITE_VERIFICATION` | Variables | Public-site contact address and search-console verification |
 | `MONITORING_RESOURCE_GROUP`, `PAVILLON_WEBAPP_NAME` | Variables | Monitoring setup |
+| `ASSISTANT_HUB_URL`, `ASSISTANT_CHANGES` | App settings, set by hand | Letting the team use CadenceE from Claude; closed until the first is set (SECRETS_SETUP.md, section 5d) |
 
 **Rotation:**
 - Rotate a secret every 90 days.

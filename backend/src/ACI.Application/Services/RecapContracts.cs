@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using ACI.Application.Common;
 
 namespace ACI.Application.Services;
@@ -100,7 +101,7 @@ public sealed record RecapAmount(string Currency, decimal Now, decimal Before);
 /// <param name="Won">Deals won in the period.</param>
 /// <param name="WonValue">What they were worth, per currency.</param>
 /// <param name="WonWithoutValue">Deals won in the period whose value could not be read: counted, not added in.</param>
-/// <param name="PipelineNow">Open leads at each of the five phases now (outreach first).</param>
+/// <param name="PipelineNow">Open leads at each of the five phases now (outreach first). A look-up of Claude's names them (RecapLook).</param>
 public sealed record RecapSalesFigures(
     RecapCount NewLeads,
     IReadOnlyList<RecapNamedCount> Sources,
@@ -120,9 +121,10 @@ public sealed record RecapSalesFigures(
     RecapCount Won,
     IReadOnlyList<RecapAmount> WonValue,
     int WonWithoutValue,
-    IReadOnlyList<int> PipelineNow)
+    [property: JsonIgnore] IReadOnlyList<int> PipelineNow)
 {
     /// <summary>Whether anything happened in the period: the pipeline as it stands is not news on its own.</summary>
+    [JsonIgnore]
     public bool HasNews =>
         new[] { NewLeads, Referred, Lost, Invitations, MeetingsBooked, MeetingsHeld, MeetingsCancelled, ContractsSent, ContractsSigned, Deposits, Converted, Won }
             .Any(c => c.Now > 0);
@@ -136,9 +138,11 @@ public sealed record RecapSalesFigures(
 public sealed record RecapClubFigures(RecapCount Visits, RecapCount Events, RecapCount Attendance, int AtRiskNow, int RenewalsDue)
 {
     /// <summary>Whether the club did anything in the period.</summary>
+    [JsonIgnore]
     public bool HasNews => Visits.Now > 0 || Events.Now > 0;
 
     /// <summary>Whether there is club life to show at all: activity in either period, or members at risk or renewing.</summary>
+    [JsonIgnore]
     public bool HasActivity => HasNews || Visits.Before > 0 || Events.Before > 0 || AtRiskNow > 0 || RenewalsDue > 0;
 }
 

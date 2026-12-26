@@ -13,19 +13,8 @@ public sealed class TaskRepository : ITaskRepository
 
     public TaskRepository(AppDbContext db) => _db = db;
 
-    /// <summary>
-    /// The workspace's tasks, less those on a private deal the caller cannot see. Such
-    /// a task shows the deal's name, and its title and notes are about the deal, so it
-    /// is as hidden as the deal is (see DealVisibility).
-    /// </summary>
-    private IQueryable<TaskItem> FilterByUserAndOrg(IQueryable<TaskItem> q, Guid userId, Guid? organizationId)
-    {
-        var visibleDeals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        var inWorkspace = organizationId == null
-            ? q.Where(t => t.UserId == userId && t.OrganizationId == null)
-            : q.Where(t => t.OrganizationId == organizationId);
-        return inWorkspace.Where(t => t.DealId == null || visibleDeals.Any(d => d.Id == t.DealId));
-    }
+    private IQueryable<TaskItem> FilterByUserAndOrg(IQueryable<TaskItem> q, Guid userId, Guid? organizationId) =>
+        q.VisibleTo(_db, userId, organizationId);
 
     private static IQueryable<TaskItem> IncludeRelations(IQueryable<TaskItem> q) =>
         q.Include(t => t.Assignee)
@@ -132,7 +121,7 @@ public sealed class TaskRepository : ITaskRepository
         var query = FilterByUserAndOrg(_db.TaskItems.AsNoTracking(), userId, organizationId)
             .Where(t => t.DueDateUtc >= fromUtc && t.DueDateUtc < toUtc && t.Status != Domain.Enums.TaskStatus.Cancelled);
         if (mineOnly) query = query.Where(WorkScope.TaskOf(userId));
-        return await IncludeRelations(query).OrderBy(t => t.DueDateUtc).ThenBy(t => t.Id).Take(take).ToListAsync(ct);
+        return await IncludeRelations(query).Include(t => t.User).OrderBy(t => t.DueDateUtc).ThenBy(t => t.Id).Take(take).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<TaskItem>> GetByUserIdAsync(Guid userId, Guid? organizationId, bool? overdueOnly, CancellationToken ct = default)
@@ -178,7 +167,7 @@ public sealed class TaskRepository : ITaskRepository
             .ToListAsync(ct);
 
     public async Task<TaskItem?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
-        await FilterByUserAndOrg(_db.TaskItems, userId, organizationId)
+        await FilterByUserAndOrg(_db.TaskItems.AsNoTracking(), userId, organizationId)
             .FirstOrDefaultAsync(t => t.Id == id, ct);
 
     public async Task<TaskItem?> GetByIdWithRelationsAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>

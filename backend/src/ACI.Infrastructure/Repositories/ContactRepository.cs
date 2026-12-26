@@ -629,17 +629,7 @@ public sealed class ContactRepository : IContactRepository
             if (contact != null && (contact.DoNotContact || await DoNotContactRules.AddressAsync(_db, organizationId, contact.Email, ct)))
                 return true;
         }
-        if (leadId is Guid lid)
-        {
-            var lead = await _db.Leads.AsNoTracking()
-                .Where(l => l.Id == lid && l.OrganizationId == organizationId)
-                .Select(l => new { l.Kind, l.Email, l.ContactPersonEmail, l.ConvertedToContactId })
-                .FirstOrDefaultAsync(ct);
-            if (lead != null && await DoNotContactRules.LeadAsync(_db, organizationId, lid, lead.ConvertedToContactId,
-                    LeadKindRules.EmailOf(lead.Kind, lead.Email, lead.ContactPersonEmail) ?? "", ct))
-                return true;
-        }
-        return false;
+        return leadId is Guid lid && await DoNotContactRules.LeadAsync(_db, organizationId, lid, ct);
     }
 
     public async Task<DoNotContactMarked> MarkDoNotContactAsync(Guid organizationId, string email, Guid ownerUserId, CancellationToken ct = default)

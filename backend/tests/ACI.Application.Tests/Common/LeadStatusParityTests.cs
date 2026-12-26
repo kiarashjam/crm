@@ -19,20 +19,23 @@ namespace ACI.Application.Tests.Common;
 /// </remarks>
 public class LeadStatusParityTests
 {
-    private static readonly JsonElement Parity = Load();
+    private static readonly JsonElement Parity = Load("src/app/pages/leads/leadStatusSync.parity.json");
 
-    private static JsonElement Load()
+    /// <summary>The cases a rule of the browser's shares with the server's.</summary>
+    internal static JsonElement Load(string file)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "app", "pages", "leads", "leadStatusSync.parity.json")))
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, file)))
             dir = dir.Parent;
-        if (dir == null) throw new FileNotFoundException("leadStatusSync.parity.json not found above " + AppContext.BaseDirectory);
-        var text = File.ReadAllText(Path.Combine(dir.FullName, "src", "app", "pages", "leads", "leadStatusSync.parity.json"));
-        using var doc = JsonDocument.Parse(text);
+        if (dir == null) throw new FileNotFoundException(file + " not found above " + AppContext.BaseDirectory);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.FullName, file)));
         return doc.RootElement.Clone();
     }
 
     /// <summary>Every combination of the fields, first field outermost, as the JSON a lead would hold.</summary>
+    internal static List<string> Combinations(JsonElement fields) =>
+        Combinations(fields.EnumerateObject().Select(f => (f.Name, f.Value.EnumerateArray().ToList())).ToList());
+
     private static List<string> Combinations(IReadOnlyList<(string Key, List<JsonElement> Values)> fields, int at = 0, List<string>? parts = null)
     {
         parts ??= new List<string>();
@@ -54,10 +57,7 @@ public class LeadStatusParityTests
 
     private static (List<string> Derive, List<string> Plan) Listings()
     {
-        var fields = Parity.GetProperty("fields").EnumerateObject()
-            .Select(f => (f.Name, f.Value.EnumerateArray().ToList()))
-            .ToList();
-        var pipelines = Combinations(fields)
+        var pipelines = Combinations(Parity.GetProperty("fields"))
             .Concat(Parity.GetProperty("extraPipelines").EnumerateArray().Select(e => e.GetString()!))
             .ToList();
 
@@ -106,10 +106,10 @@ public class LeadStatusParityTests
         return (derive, plan);
     }
 
-    private static string Digest(List<string> lines) =>
+    internal static string Digest(List<string> lines) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", lines)))).ToLowerInvariant();
 
-    private static void Dump(string name, List<string> lines)
+    internal static void Dump(string name, List<string> lines)
     {
         var dir = Environment.GetEnvironmentVariable("LEAD_STATUS_PARITY_DUMP");
         if (string.IsNullOrWhiteSpace(dir)) return;

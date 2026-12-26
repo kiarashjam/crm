@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
+using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
+using ACI.Application.Services;
 using ACI.Domain.Entities;
 using ACI.Infrastructure.Persistence;
 using ACI.WebApi.Extensions;
@@ -26,17 +28,23 @@ public class TasksController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly AppDbContext _db;
     private readonly ICollaborationNotifier _notifier;
+    private readonly IAuditService _audit;
 
     /// <summary>
     /// Initializes a new instance of the TasksController.
     /// </summary>
-    public TasksController(ITaskService taskService, ICurrentUserService currentUser, AppDbContext db, ICollaborationNotifier notifier)
+    public TasksController(ITaskService taskService, ICurrentUserService currentUser, AppDbContext db, ICollaborationNotifier notifier, IAuditService audit)
     {
         _taskService = taskService;
         _currentUser = currentUser;
         _db = db;
         _notifier = notifier;
+        _audit = audit;
     }
+
+    private bool IsClaude => AssistantSession.Of(User) != null;
+
+    private ActionResult<TaskDto> Answer(Result<TaskDto> task) => (IsClaude ? task.Map(t => t.WithoutDebts()) : task).ToActionResult();
 
     /// <summary>
     /// Retrieves paginated tasks with optional filters and search.
@@ -87,7 +95,7 @@ public class TasksController : ControllerBase
             filters, 
             ct);
         
-        return Ok(result);
+        return Ok(IsClaude ? result.WithoutDebts() : result);
     }
 
     /// <summary>
@@ -247,7 +255,7 @@ public class TasksController : ControllerBase
             _currentUser.CurrentOrganizationId, 
             ct);
         
-        return result.ToActionResult();
+        return Answer(result);
     }
 
     /// <summary>
@@ -331,6 +339,7 @@ public class TasksController : ControllerBase
     {
         var userId = _currentUser.UserId;
         if (userId == null) return Unauthorized();
+        if (IsClaude && request.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
         
         var result = await _taskService.UpdateAsync(
             id, 
@@ -339,7 +348,7 @@ public class TasksController : ControllerBase
             request, 
             ct);
         
-        return result.ToActionResult();
+        return Answer(result);
     }
 
     /// <summary>
@@ -584,6 +593,7 @@ public class TasksController : ControllerBase
         // Whoever works the task, whoever made it, and anyone the comment @mentions hear of it.
         var task = await _db.TaskItems.AsNoTracking().FirstAsync(t => t.Id == id, ct);
         await _notifier.TaskCommentedAsync(task, comment.Id, comment.Body, userId.Value, ct);
+        if (IsClaude) await _audit.ClaudeChangedAsync(_currentUser, "task", id, task.Title, "Comment added");
 
         // Reload with Author
         var author = await _db.Users.FindAsync(new object[] { userId.Value }, ct);
