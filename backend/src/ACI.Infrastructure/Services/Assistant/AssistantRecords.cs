@@ -38,12 +38,11 @@ public sealed partial class AssistantRecords : IAssistantRecords
     private readonly ICustomFieldRepository _fields;
     private readonly IWorkspaceRecords _records;
     private readonly IContactRepository _contactRepository;
-    private readonly IPermissionService _permissions;
 
     public AssistantRecords(
         AppDbContext db, IWorkspaceModules modules, IAssistantWorkspace workspace, ILeadService leads, IDealService deals,
         IDealLineItemService lines, IContactService contacts, IContactRelationshipService relationships, ICompanyService companies,
-        ITaskService tasks, ICustomFieldRepository fields, IWorkspaceRecords records, IContactRepository contactRepository, IPermissionService permissions)
+        ITaskService tasks, ICustomFieldRepository fields, IWorkspaceRecords records, IContactRepository contactRepository)
     {
         _db = db;
         _modules = modules;
@@ -58,7 +57,6 @@ public sealed partial class AssistantRecords : IAssistantRecords
         _fields = fields;
         _records = records;
         _contactRepository = contactRepository;
-        _permissions = permissions;
     }
 
     /// <summary>Who is asking, in which workspace, and how it counts its days.</summary>

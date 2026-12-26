@@ -7,7 +7,7 @@ namespace ACI.Application.Services;
 /// <summary>
 /// What Claude may look up about the club, one question at a time (<see cref="ClubQuestion.What"/>): the
 /// answers of the club's own pages, shorter. Club records are read by anyone in the workspace while the
-/// Club module is on, so they are here too, except where a question says otherwise.
+/// Club module is on, so they are here too.
 /// </summary>
 /// <remarks>
 /// Never in an answer: what somebody was charged, paid or owes, what staff noted, why a member is at risk,

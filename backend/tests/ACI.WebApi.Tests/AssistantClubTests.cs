@@ -427,7 +427,7 @@ public class AssistantClubTests
     // ── members ──────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task WhoIsAtRiskIsForThoseWhoLookAfterMembers_AndNeverWhy()
+    public async Task WhoIsAtRiskIsSaidToEverybodyInTheWorkspace_AndNeverWhy()
     {
         await using var app = new CustomWebApplicationFactory();
         var (owner, club) = await ClubAsync(app);
@@ -463,9 +463,11 @@ public class AssistantClubTests
         Names(await LookAsync(owner, new { what = "at_risk", state = "watch" })).Should().Equal("Beat Keller");
         foreach (var preset in MemberPermissions.Presets.Where(p => p.Key != "owner"))
         {
+            // The app's own list of them takes no permission either.
             var colleague = await ColleagueAsync(app, owner, club, preset.Key);
-            (await colleague.PostAsync("/api/assistant/look/club", Body(new { what = "at_risk" }))).StatusCode
-                .Should().Be(preset.Permissions.Contains(MemberPermissions.ClubMembers) ? HttpStatusCode.OK : HttpStatusCode.Forbidden, preset.Key);
+            using var inTheApp = JsonDocument.Parse(await colleague.GetStringAsync("/api/retention/members?level=at_risk"));
+            inTheApp.RootElement.GetArrayLength().Should().Be(2);
+            Names(await LookAsync(colleague, new { what = "at_risk" })).Should().Equal(["Dora Keller", "Anna Keller"], preset.Key);
         }
     }
 

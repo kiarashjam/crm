@@ -390,7 +390,7 @@ public class AssistantFindTests
 
         member.GetProperty("emails").GetArrayLength().Should().Be(0);
         member.GetProperty("phones").GetArrayLength().Should().Be(0);
-        member.GetProperty("facts").EnumerateObject().Select(f => f.Name).Should().Equal("tier", "joined", "renews", "riskOfLeaving", "circles", "onlyInTheApp", "nextBooking", "nextEvents", "lastVisit");
+        member.GetProperty("facts").EnumerateObject().Select(f => f.Name).Should().Equal("tier", "joined", "renews", "circles", "onlyInTheApp", "nextBooking", "nextEvents", "lastVisit");
         Fact(member, "onlyInTheApp").Should().Be("""["phone","email"]""");
         member.GetProperty("facts").GetProperty("nextBooking").GetProperty("space").GetString().Should().Be("Salon Bleu");
         member.GetProperty("facts").GetProperty("nextBooking").GetProperty("bookingId").GetGuid().Should().Be(world.Ids["booking"]);
@@ -402,7 +402,7 @@ public class AssistantFindTests
     }
 
     [Fact]
-    public async Task ThatAMemberIsAtRiskIsSaidToWhoeverMaySeeTheListOfThem_AndNeverWhy()
+    public async Task ThatAMemberIsAtRiskIsSaidToWhoeverMaySeeThem_AndNeverWhy()
     {
         await using var world = await OpenAsync((w, db) => db.ClubMemberRisks.Add(new ClubMemberRisk
         {
@@ -410,11 +410,12 @@ public class AssistantFindTests
         }));
         async Task<string?> RiskAsync(HttpClient client) => Fact(await world.RecordAsync(client, "member"), "riskOfLeaving");
 
-        (await RiskAsync(world.Olivia.Client)).Should().Be("At risk");
-        (await RiskAsync(world.Vera.Client)).Should().Be("not shown to this person", "silence would say that they are not");
-
-        await world.App.ChangeAsync(db => db.ClubMemberRisks.Single().Level = RiskLevels.Low);
-        (await RiskAsync(world.Olivia.Client)).Should().BeNull();
+        foreach (var (level, said) in new[] { (RiskLevels.AtRisk, "At risk"), (RiskLevels.Watch, "Watch"), (RiskLevels.Low, (string?)null) })
+        {
+            await world.App.ChangeAsync(db => db.ClubMemberRisks.Single().Level = level);
+            foreach (var person in new[] { world.Olivia, world.Vera })
+                (await RiskAsync(person.Client)).Should().Be(said);
+        }
     }
 
     [Fact]

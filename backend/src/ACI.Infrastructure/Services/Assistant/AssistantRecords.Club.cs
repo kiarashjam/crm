@@ -29,11 +29,10 @@ public sealed partial class AssistantRecords
         // Of a membership that is over, the day it would have been renewed says nothing.
         if (m.Status is not ("Lapsed" or "Cancelled"))
             page.Fact("renews", RenewalMarks.Renews(m.RenewsAtUtc, await MembersIn(who).Where(x => x.Id == id).NotMarkedNotRenewing(_db).AnyAsync(ct), who.Zone));
-        // Who is at risk is for whoever looks after members, as the list of them is.
+        // That they are, as their page shows it to everybody, and never why.
         if (m.Status == "Active")
-            page.Fact("riskOfLeaving", (await _permissions.PermissionsAsync(who.UserId, who.Org, ct)).Contains(MemberPermissions.ClubMembers)
-                ? LookText.Words(await _db.ClubMemberRisks.AsNoTracking().Where(r => r.OrganizationId == who.Org && r.MemberId == id && (r.Level == RiskLevels.AtRisk || r.Level == RiskLevels.Watch)).Select(r => r.Level).FirstOrDefaultAsync(ct))
-                : "not shown to this person");
+            page.Fact("riskOfLeaving", LookText.Words(await _db.ClubMemberRisks.AsNoTracking()
+                .Where(r => r.OrganizationId == who.Org && r.MemberId == id && (r.Level == RiskLevels.AtRisk || r.Level == RiskLevels.Watch)).Select(r => r.Level).FirstOrDefaultAsync(ct)));
         page.Fact("language", m.PreferredLanguage);
         page.Fact("circles", await CirclesAsync(id, who, ct));
         page.KeepInTheApp(m.Email, m.Phone);

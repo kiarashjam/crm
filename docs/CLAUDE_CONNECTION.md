@@ -60,8 +60,8 @@ their tags; passwords, keys and the text of a contract. **Said to be there, but 
 silence would be taken for "none": which of phone and email a member has (`onlyInTheApp`), whether
 something is written on the card of a renewal, whether a guest of an event has an email, whether a
 company's membership has a fee, notes and a reason why it does not renew, and whether a private event
-has a menu, a note, or was asked for a deposit. Whether a member is at risk is shown to whoever may see
-the list of them.
+has a menu, a note, or was asked for a deposit. That a member is at risk, or to watch, is shown to everybody
+in the workspace, as on the member's page.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".

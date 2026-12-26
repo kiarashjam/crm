@@ -11,10 +11,8 @@ public sealed partial class AssistantClub
 {
     // ── members ──────────────────────────────────────────────────────────────
 
-    private async Task<Result<object>> AtRiskAsync(Guid organizationId, Guid userId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<Result<object>> AtRiskAsync(Guid organizationId, ClubQuestion question, TimeZoneInfo zone, CancellationToken ct)
     {
-        if (!await MayAsync(organizationId, userId, MemberPermissions.ClubMembers, ct))
-            return DomainErrors.Permission.Missing(MemberPermissions.ClubMembers, "see which members are at risk");
         if (LookInput.Choice("level", question.State, [RiskLevels.AtRisk, RiskLevels.Watch], out var level) is { } unknown) return unknown;
         var page = Page(question, await _retention.AtRiskAsync(organizationId, level, ct));
         var ids = page.Items.Select(m => m.MemberId).ToList();

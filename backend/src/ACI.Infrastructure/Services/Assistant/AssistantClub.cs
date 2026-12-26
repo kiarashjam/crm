@@ -88,7 +88,7 @@ public sealed partial class AssistantClub : IAssistantClub
             "free" => await FreeAsync(organizationId, question, zone, ct),
             "bookings" => await BookingsAsync(organizationId, userId, question, zone, ct),
             "renewals" => await RenewalsAsync(organizationId, userId, question, zone, ct),
-            "at_risk" => await AtRiskAsync(organizationId, userId, question, zone, ct),
+            "at_risk" => await AtRiskAsync(organizationId, question, zone, ct),
             "not_seen" => await NotSeenAsync(organizationId, question, zone, ct),
             "anniversaries" => await AnniversariesAsync(organizationId, question, zone, ct),
             "applications" => await ApplicationsAsync(organizationId, userId, question, zone, ct),
