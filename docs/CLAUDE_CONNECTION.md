@@ -55,15 +55,15 @@ brief says how many members owe something, not who or how much, and tasks come w
 because in the task that the club's rules make for a member at risk it says what they owe. The addresses
 under `/api/assistant/look/` never read such things in the first place.
 
-**Never in an answer:** what a member owes, was charged or paid; why a member is at risk; notes about
-members and applications, and whether there are any, but for the card of a renewal; a member's own
-address, phone and email (the linked contact shows them, where the person may see that contact) and
-their tags; passwords, keys and the text of a contract. **Said to be there, but not shown**, because
-silence would be taken for "none": which of phone and email a member has (`onlyInTheApp`), whether
-something is written on the card of a renewal, whether a guest of an event has an email, whether a
-company's membership has a fee, notes and a reason why it does not renew, and whether a private event
-has a menu, a note, or was asked for a deposit. That a member is at risk, or to watch, is shown to everybody
-in the workspace, as on the member's page.
+**Never in an answer:** what a member owes, was charged, paid or has as credit; why a member is at risk, and
+their complaints and concerns; notes about members and applications, and whether there are any, but for the
+card of a renewal; a member's household, their own address, phone and email (the linked contact shows them,
+where the person may see that contact) and their tags, but for the answer to a change of these; passwords, keys
+and the text of a contract. **Said to be there, but not shown**, because silence would be taken for "none":
+which of phone and email a member has (`onlyInTheApp`), whether something is written on the card of a renewal,
+whether a guest of an event has an email, whether a company's membership has a fee, notes and a reason why it
+does not renew, and whether a private event has a menu, a note, or was asked for a deposit. That a member is at
+risk, or to watch, is shown to everybody in the workspace, as on the member's page.
 
 What Claude adds stands under the person's name. The record's history has a line for each task, note,
 call, meeting and change that came this way, by "Anna Muster (Claude)".
@@ -156,11 +156,28 @@ could), and whether email goes out at all: without a mail server it waits in the
 that starts no rule (a booking moved, somebody signed off, a renewal marked, a tag on a member) is asked
 about there too: what the person's role or Claude may not do is refused before anybody is asked.
 
-**What stays in the app**, although the person may do it there: deleting, merging, archiving and
-converting; contracts, signatures and deposits; sending an email; charges and payments; who came to a
-booking or an event, and no-shows; renewing or ending a membership; the yes to an application; publishing
-an event; imports, exports, settings, users and rules. `AssistantWorkChanges` and `AssistantClubChanges`
-say which fields of an open address Claude may not touch.
+**What stays in the app**, although the person may do it there:
+
+- any record: deleting, merging and archiving it; its files and the workspace's own fields (of a lead, a deal, a
+  contact or a company Claude reads the names of the files and what the fields say); who belongs to whom, such as a
+  spouse, a parent or a household; imports and exports
+- sales: turning a lead into a customer, or back; who introduced a lead that is there already; that somebody may be
+  written to again; who may see a deal, and its products; contracts, signatures and deposits; the description and the
+  notes of a task that is there already
+- writing to people: an email, a newsletter, a campaign, an invitation to an event or to choose a time to meet, a
+  message to a member; starting somebody in the emails of a sequence, or taking them out for good (Claude sees who is
+  in one, and can hold and continue it)
+- members: making or changing one; a new application, and the yes to one; renewing or ending a membership, a
+  company's too, and what is written on the card of a renewal; who referred them; their own portal, from the
+  invitation to signing them out; what they agreed to; complaints and concerns; loyalty points given by hand
+- the club: making, changing, publishing or cancelling an event, a private one too; who came to a booking or an event,
+  no-shows, and who gets a seat from the waiting list; giving a booking to somebody else, its notes, and one that is
+  over; a new space and its hours
+- money: charges, payments and invoices, tabs at the bar, gift cards, donations
+- the workspace: settings, users and what they may do, rules, sequences, templates, price lists, and new words of its
+  own, such as a stage or a tag
+
+`AssistantWorkChanges` and `AssistantClubChanges` say which fields of an open address Claude may not touch.
 
 ## Opening and closing it
 
