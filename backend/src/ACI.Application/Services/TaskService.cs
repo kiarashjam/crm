@@ -776,9 +776,19 @@ public class TaskService : ITaskService
             return DomainErrors.General.ValidationError;
         // Refused once for the whole batch, as a bulk lead owner change is, rather than
         // reported back as every task having failed.
-        if (action == "assignee" && request.AssigneeId is Guid bulkAssignee
-            && !await _records.IsAssignableAsync(bulkAssignee, userId, organizationId, ct))
-            return DomainErrors.Link.AssigneeNotMember;
+        if (action == "assignee" && request.AssigneeId is Guid bulkAssignee)
+        {
+            if (!await _records.IsAssignableAsync(bulkAssignee, userId, organizationId, ct))
+                return DomainErrors.Link.AssigneeNotMember;
+            // None is given either when one of them is on a private deal the new assignee cannot see.
+            foreach (var taskId in request.TaskIds)
+            {
+                var task = await _repository.GetByIdWithRelationsAsync(taskId, userId, organizationId, ct);
+                if (task?.DealId == null) continue;
+                var links = await CheckLinksAsync(task, task.LeadId, task.DealId, task.ContactId, bulkAssignee, userId, organizationId, ct);
+                if (links.IsFailure) return links.Error;
+            }
+        }
 
         int succeeded = 0;
         int failed = 0;

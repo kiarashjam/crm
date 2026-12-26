@@ -205,6 +205,24 @@ public class WorkspaceLinksTests
     }
 
     [Fact]
+    public async Task SeveralTasksGivenAtOnce_OneOfThemOnAPrivateDealTheyCannotSee_AreGivenToNobody()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var s = await SetUpAsync(factory);
+        var call = (await Ok(await NewTask(s.Owner, new { title = "Call" }), "on no deal")).GetProperty("id").GetGuid();
+        var offer = (await Ok(await NewTask(s.Owner, new { title = "Prepare offer", dealId = s.PrivateDeal }), "on the private deal")).GetProperty("id").GetGuid();
+        Task<HttpResponseMessage> Give(Guid? to, params Guid[] tasks) => s.Owner.PostAsync("/api/tasks/bulk", Body(new { taskIds = tasks, action = "assignee", assigneeId = to }));
+
+        await Refused(await Give(s.RepId, call, offer), HttpStatusCode.BadRequest, "Link.AssigneeCannotSeeDeal", "giving the rep both");
+        (await factory.Services.Read(db => db.TaskItems.Count(t => t.AssigneeId != null))).Should().Be(0, "none of them was given");
+        (await factory.Services.Read(db => db.Notifications.Count(n => n.UserId == s.RepId))).Should().Be(0, "nor was the rep told of one");
+
+        (await Ok(await Give(s.RepId, call), "the one they can open")).GetProperty("succeeded").GetInt32().Should().Be(1);
+        (await Ok(await Give(s.OwnerId, call, offer), "both to somebody who sees the deal")).GetProperty("succeeded").GetInt32().Should().Be(2);
+        (await Ok(await Give(null, call, offer), "both to nobody")).GetProperty("succeeded").GetInt32().Should().Be(2);
+    }
+
+    [Fact]
     public async Task ADealCannotLinkToAnotherWorkspacesRecords()
     {
         using var factory = new CustomWebApplicationFactory();

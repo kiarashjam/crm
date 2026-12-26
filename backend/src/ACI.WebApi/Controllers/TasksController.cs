@@ -524,10 +524,12 @@ public class TasksController : ControllerBase
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Summary of the bulk operation.</returns>
     /// <response code="200">Bulk operation completed.</response>
+    /// <response code="400">The new assignee cannot see the private deal one of the tasks is on; none was given.</response>
     /// <response code="401">User is not authenticated.</response>
     /// <response code="403">The new assignee is not a member of this workspace.</response>
     [HttpPost("bulk")]
     [ProducesResponseType(typeof(BulkTaskResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<BulkTaskResult>> BulkUpdate(

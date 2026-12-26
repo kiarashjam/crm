@@ -510,6 +510,11 @@ fields, values, tags and views.
 | `GET` | `/api/tasks/{id}` | Get task |
 | `POST` | `/api/tasks` | Create task |
 | `PUT` | `/api/tasks/{id}` | Update task |
+| `POST` | `/api/tasks/bulk` | Several tasks at once: `taskIds` and an `action` (`status`, `priority`, `assignee` with an `assigneeId`, or `delete`) |
+
+A task on a private deal is given only to someone who may see that deal. Creating or editing one,
+assigning it and putting it on a deal answer 400 `Link.AssigneeCannotSeeDeal` otherwise, and so does
+giving several at once, which then gives none of them.
 
 ### Activities
 
