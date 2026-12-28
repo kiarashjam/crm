@@ -197,7 +197,7 @@ public class OutboxServiceTests
     }
 
     [Fact]
-    public async Task ItGoesOutUnderTheWorkspacesName_WithRepliesToWhoeverWroteIt()
+    public async Task ItGoesOutUnderTheWorkspacesName_WithRepliesToWhoeverWroteIt_WhenTheWorkspaceHasNoAddressOfItsOwn()
     {
         await QueueAndDispatchAsync(Email());
 
@@ -206,6 +206,27 @@ public class OutboxServiceTests
         sent.FromAddress.Should().BeNull("no verified domain: the configured shared address");
         sent.ReplyTo.Should().Equal("anna@pavillon46.ch");
         sent.MessageId.Should().MatchRegex(@"^<[0-9a-f]{32}@pavillon46\.ch>$");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWorkspaceWithAnAddressOfItsOwn_HasRepliesGoThere_NeverToWhoeverWroteIt(bool captured)
+    {
+        // A lead nobody works got Pavillon 46's newsletter from info@, with Reply-To naming the
+        // colleague who pressed send. Replies go to the club's own address, verified or not.
+        _workspace.SendingAddress = " info@pavillon46.ch ";
+        if (captured) (_settings.InboundReplyDomain, _settings.InboundParseSecret) = ("reply.cadence.example", "s3cret");
+
+        var message = await QueueAndDispatchAsync(Email() with { Body = "Best, {{senderName}}" });
+
+        var sent = _sent.Single();
+        sent.FromAddress.Should().BeNull("pavillon46.ch is not verified here, so it goes from the shared address");
+        sent.ReplyTo.Should().Equal(captured
+            ? new[] { "info@pavillon46.ch", $"reply+{message.ReplyToken}@reply.cadence.example" }
+            : new[] { "info@pavillon46.ch" });
+        sent.ReplyTo.Should().NotContain(new[] { "anna@pavillon46.ch", "owner@pavillon46.ch" });
+        sent.TextBody.Should().StartWith("Best, Anna Muster", "{{senderName}} is still the person who wrote it");
     }
 
     [Fact]
@@ -273,6 +294,7 @@ public class OutboxServiceTests
         var message = await QueueAndDispatchAsync(Email());
 
         _sent.Single().FromAddress.Should().Be(from);
+        _sent.Single().ReplyTo.Should().Equal(new[] { "hello@acme.example" }, "replies go to the workspace's own address, verified or not");
         message.MessageIdHeader.Should().EndWith(from == null ? "@pavillon46.ch>" : "@acme.example>");
     }
 

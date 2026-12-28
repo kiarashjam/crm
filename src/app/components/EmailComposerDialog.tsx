@@ -232,10 +232,13 @@ export default function EmailComposerDialog({
     const name = org?.name ?? 'Your workspace';
     if (servesDemoData()) return { who: name, note: 'Demo mode: sending is simulated, and it is noted on the timeline.' };
     const address = sender?.verified && sender.sendingAddress ? sender.sendingAddress : sender?.sharedAddress;
-    const replies = me?.email ? `Replies come to you at ${me.email}` : 'Replies come to you';
+    // Replies go to the workspace's own address whenever it has one, as the server sets them:
+    // only a workspace without one sends them to the person writing.
+    const own = sender?.sendingAddress;
+    const replies = own ? `Replies go to ${own}` : me?.email ? `Replies come to you at ${me.email}` : 'Replies come to you';
     const captured = sender?.repliesCaptured ? ' and onto the timeline' : '';
-    const note = sender?.sendingAddress && !sender.verified
-      ? `${replies}${captured}. Your own address, ${sender.sendingAddress}, is used once its domain is verified.`
+    const note = own && !sender.verified
+      ? `${replies}${captured}. It is sent from ${own} once its domain is verified.`
       : `${replies}${captured}.`;
     return { who: address ? `${name} <${address}>` : name, note };
   })();
