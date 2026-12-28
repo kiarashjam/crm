@@ -54,6 +54,7 @@ describe('the workspace email sender', () => {
     render(<EmailSendingCard />);
 
     expect(await screen.findByText('Acme <info@pavillon46.ch>')).toBeTruthy();
+    expect(screen.getByText(/Until the workspace has an address of its own, a reply reaches the person who wrote it/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     await user.type(screen.getByLabelText('The workspace’s own sending address'), 'hello@acme.example');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -65,6 +66,8 @@ describe('the workspace email sender', () => {
     expect(notYet.textContent).toMatch(/switches it on for this workspace, whose id is org-1\./);
     expect(screen.getByText('Acme <info@pavillon46.ch>')).toBeTruthy();
     expect(toast.success).toHaveBeenCalledWith('Saved. Email still goes out from info@pavillon46.ch until acme.example is verified.');
+    // Replies go to it straight away: only the From address waits for the domain.
+    expect(screen.getByText(/never to one person’s own inbox/).textContent).toContain('Replies go to hello@acme.example');
   });
 
   it('shows the workspace address once it is verified, and that replies come back', async () => {
@@ -74,6 +77,7 @@ describe('the workspace email sender', () => {
     expect(await screen.findByText('Acme <hello@acme.example>')).toBeTruthy();
     expect(screen.getByText(/acme\.example is verified with the mail service/)).toBeTruthy();
     expect(screen.getByText(/comes back onto the record’s timeline/)).toBeTruthy();
+    expect(screen.getByText(/never to one person’s own inbox/).textContent).toContain('Replies go to hello@acme.example');
   });
 
   it('lets a member read it but not change it', async () => {

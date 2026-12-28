@@ -73,7 +73,10 @@ public sealed record OutboundEmailRequest
     /// <summary>Who queued it: the timeline entry is theirs, and they hear about a message that fails.</summary>
     public Guid? CreatedByUserId { get; init; }
 
-    /// <summary>Whose address replies go to, while they are in the workspace; else its owner's.</summary>
+    /// <summary>
+    /// The person behind the email, while they are in the workspace (else its owner): they fill
+    /// {{senderName}}. Replies go to their address only when the workspace has none of its own.
+    /// </summary>
     public Guid? ReplyToUserId { get; init; }
 
     public Guid? LeadId { get; init; }
@@ -128,7 +131,7 @@ public sealed record OutboundEmailRequest
     /// </summary>
     public string? FromAddress { get; init; }
 
-    /// <summary>Where replies go, when not to the person behind it (or the workspace's owner).</summary>
+    /// <summary>Where replies go, when not to the workspace's own address.</summary>
     public string? ReplyTo { get; init; }
 }
 
@@ -346,7 +349,7 @@ public sealed class OutboxService : IOutbox, IOutboundWebhookPublisher
             return refusal;
 
         // Under the workspace's name, from its own address once that is verified, and a
-        // reply reaches the person behind it rather than the shared sender inbox.
+        // reply goes to that address too (info@), never to one team member's own inbox.
         var sender = await _outreach.SenderAsync(organizationId, request.ReplyToUserId, ct);
         var values = await MergeValuesAsync(request, to, sender, ct);
         var subject = OneLine(MergeFields.Fill(request.Subject, values, out var subjectUnfilled));
@@ -398,7 +401,7 @@ public sealed class OutboxService : IOutbox, IOutboundWebhookPublisher
         if (ownReplyTo != null) replyTo.Add(ownReplyTo);
         else if (sender.ReplyTo != null) replyTo.Add(sender.ReplyTo);
         // With reply capture on, a second Reply-To brings the answer into the CRM as well,
-        // while the first still puts it in the person's own inbox.
+        // while the first still puts it in the workspace's inbox.
         if (token != null) replyTo.Add($"reply+{token}@{replyDomain}");
 
         var now = DateTime.UtcNow;
@@ -1022,7 +1025,7 @@ public sealed class OutboxService : IOutbox, IOutboundWebhookPublisher
             known?.Name ?? request.RecipientName,
             known?.Email ?? (to.Count == 1 ? to[0] : null),
             known?.CompanyName,
-            sender.ReplyToName,
+            sender.SenderName,
             sender.WorkspaceName);
     }
 

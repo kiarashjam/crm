@@ -57,7 +57,7 @@ public sealed class EmailSettings
     /// The domain whose mail SendGrid Inbound Parse receives (its MX record points at
     /// mx.sendgrid.net), e.g. "reply.cadence.example". When set, every workspace email
     /// also names reply+token@this-domain in Reply-To, so a reply comes back into the CRM
-    /// as well as reaching the person who sent it. Empty: replies go to that person only.
+    /// as well as reaching the workspace's own address. Empty: replies go to that address only.
     /// </summary>
     public string InboundReplyDomain { get; set; } = "";
 

@@ -9,13 +9,17 @@ namespace ACI.Application.Services;
 
 /// <summary>Who a workspace's email goes out as, and who a reply reaches.</summary>
 /// <param name="WorkspaceName">Shown beside the sender address. Null when there is no workspace.</param>
-/// <param name="ReplyTo">The address replies go to, or null when nobody suitable has one.</param>
-/// <param name="ReplyToName">The name of the person <paramref name="ReplyTo"/> belongs to.</param>
+/// <param name="ReplyTo">
+/// The address replies go to: the workspace's own address (its info@) whenever it has one,
+/// never a team member's. Only a workspace with no address of its own falls back to the
+/// person behind the email, so a reply still reaches someone. Null when nobody has one.
+/// </param>
+/// <param name="SenderName">The name of the person behind the email, for the {{senderName}} placeholder.</param>
 /// <param name="FromAddress">
 /// The workspace's own sender address, when its domain is one the mail service has
 /// verified; null means the configured shared address.
 /// </param>
-public sealed record OutreachSender(string? WorkspaceName, string? ReplyTo, string? ReplyToName = null, string? FromAddress = null);
+public sealed record OutreachSender(string? WorkspaceName, string? ReplyTo, string? SenderName = null, string? FromAddress = null);
 
 /// <summary>The two parts of a workspace's email as they go out, footer included.</summary>
 /// <param name="UnsubscribeUrl">
@@ -32,9 +36,10 @@ public sealed record OutreachBody(string Text, string Html, string? UnsubscribeU
 public interface IOutreachMail
 {
     /// <summary>
-    /// The workspace's name to send under, and the email of the person a reply
-    /// should reach: <paramref name="replyToUserId"/> while they are still in the
-    /// workspace, otherwise its owner.
+    /// The workspace's name to send under, and where a reply goes: the workspace's own
+    /// address when it has one, whoever is behind the email. The person behind it is
+    /// <paramref name="replyToUserId"/> while they are still in the workspace, otherwise its
+    /// owner; their address is the reply-to only for a workspace with no address of its own.
     /// </summary>
     Task<OutreachSender> SenderAsync(Guid? organizationId, Guid? replyToUserId, CancellationToken ct = default);
 
@@ -101,6 +106,9 @@ public sealed class OutreachMail : IOutreachMail
     {
         var workspace = organizationId is Guid id ? await _organizations.GetByIdAsync(id, ct) : null;
         var from = VerifiedSendingAddress(workspace?.SendingAddress, workspace?.Id);
+        // Replies go to the workspace's own address, verified or not: the relay checks only
+        // the From domain, and a lead answering info@ must not land in one person's inbox.
+        var own = workspace?.SendingAddress?.Trim() is { Length: > 0 } saved && ValidationHelper.IsValidEmail(saved) ? saved : null;
         foreach (var candidate in new[] { replyToUserId, workspace?.OwnerUserId }.Distinct())
         {
             if (candidate is not Guid userId) continue;
@@ -109,9 +117,9 @@ public sealed class OutreachMail : IOutreachMail
             var user = await _users.GetByIdAsync(userId, ct);
             var email = user?.Email?.Trim();
             if (!string.IsNullOrEmpty(email) && ValidationHelper.IsValidEmail(email))
-                return new OutreachSender(workspace?.Name, email, user!.Name?.Trim(), from);
+                return new OutreachSender(workspace?.Name, own ?? email, user!.Name?.Trim(), from);
         }
-        return new OutreachSender(workspace?.Name, null, null, from);
+        return new OutreachSender(workspace?.Name, own, null, from);
     }
 
     /// <summary>

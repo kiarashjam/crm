@@ -221,7 +221,7 @@ public sealed class InboundEmailService : IInboundEmailService
     /// <summary>
     /// The person behind the record hears that a reply came: whoever works the lead, else
     /// whoever sent the email, else the workspace's owner. The reply itself also reached
-    /// the person in Reply-To.
+    /// the address in Reply-To, the workspace's own.
     /// </summary>
     private async Task TellOwnerAsync(OutboundMessage message, Guid organizationId, InboundReply reply, Guid inboundId, CancellationToken ct)
     {

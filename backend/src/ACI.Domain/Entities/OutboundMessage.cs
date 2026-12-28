@@ -69,7 +69,7 @@ public class OutboundMessage : Common.BaseEntity
     /// </summary>
     public string? FromAddress { get; set; }
 
-    /// <summary>Where replies go, comma separated: the person behind it, and the reply-capture address when there is one.</summary>
+    /// <summary>Where replies go, comma separated: the workspace's own address, and the reply-capture address when there is one.</summary>
     public string? ReplyTo { get; set; }
 
     /// <summary>Recipients, comma separated.</summary>

@@ -35,7 +35,7 @@ public class OutreachMailTests
     }
 
     [Fact]
-    public async Task TheSenderNamesThePersonAndUsesTheWorkspacesAddressOnlyWhenItsDomainIsVerified()
+    public async Task TheSenderNamesThePerson_RepliesGoToTheWorkspacesAddress_ItIsFromItOnlyWhenItsDomainIsVerified()
     {
         var owner = Guid.NewGuid();
         var organizations = new Mock<IOrganizationRepository>();
@@ -49,12 +49,34 @@ public class OutreachMailTests
             Options.Create(new EmailSettings { VerifiedSendingDomains = verified }), NullLogger<OutreachMail>.Instance);
 
         var unverified = await With("").SenderAsync(Org, null);
-        unverified.Should().Be(new OutreachSender("Acme", "olga@acme.example", "Olga", null));
+        unverified.Should().Be(new OutreachSender("Acme", "Hello@Acme.Example", "Olga", null),
+            "replies go to the workspace's own address even before its domain is verified, never to Olga's");
         (await With($"club.example={Guid.NewGuid()}, ACME.example={Org}").SenderAsync(Org, null)).FromAddress.Should().Be("Hello@Acme.Example");
         (await With($"acme.example={Guid.NewGuid()}").SenderAsync(Org, null)).FromAddress
             .Should().BeNull("the domain was verified for another workspace");
         (await With("acme.example").SenderAsync(Org, null)).FromAddress
             .Should().BeNull("a domain listed for no workspace would let every workspace send as it");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not an address")]
+    public async Task OnlyAWorkspaceWithNoAddressOfItsOwn_HasRepliesGoToThePersonBehindTheEmail(string? sendingAddress)
+    {
+        var owner = Guid.NewGuid();
+        var organizations = new Mock<IOrganizationRepository>();
+        organizations.Setup(o => o.GetByIdAsync(Org, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ACI.Domain.Entities.Organization { Id = Org, Name = "Acme", OwnerUserId = owner, SendingAddress = sendingAddress });
+        organizations.Setup(o => o.GetMemberRoleAsync(owner, Org, It.IsAny<CancellationToken>())).ReturnsAsync(ACI.Domain.Enums.OrgMemberRole.Owner);
+        var users = new Mock<IUserRepository>();
+        users.Setup(u => u.GetByIdAsync(owner, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ACI.Domain.Entities.User { Id = owner, Email = "olga@acme.example", Name = "Olga" });
+        var mail = new OutreachMail(organizations.Object, users.Object, _links.Object,
+            Options.Create(new EmailSettings()), NullLogger<OutreachMail>.Instance);
+
+        (await mail.SenderAsync(Org, null)).Should().Be(new OutreachSender("Acme", "olga@acme.example", "Olga", null),
+            "without an address of its own, a reply to the shared sender would reach nobody at Acme");
     }
 
     [Fact]
