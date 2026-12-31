@@ -92,7 +92,8 @@ describe('the date field', () => {
     expect(await screen.findByText('Dezember 2026')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Zum nächsten Monat' })).toBeInTheDocument();
     expect(screen.getAllByRole('columnheader', { hidden: true })[0]).toHaveTextContent('Mo');
-    expect(screen.getByRole('button', { name: 'Donnerstag, 31. Dezember 2026, ausgewählt' })).toBeInTheDocument();
+    // On the day itself its name begins with "Heute".
+    expect(screen.getByRole('button', { name: /^(Heute, )?Donnerstag, 31\. Dezember 2026, ausgewählt$/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Dienstag, 15. Dezember 2026' }));
     expect(onChange).toHaveBeenLastCalledWith('2026-12-15');
