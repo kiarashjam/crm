@@ -133,6 +133,27 @@ public class WorkspaceFilterTests
         }
     }
 
+    /// <summary>What a record may link to is asked of the organization that is named, also by a context that reads every workspace.</summary>
+    [Fact]
+    public async Task A_team_a_source_and_a_status_are_found_in_their_own_organization_only()
+    {
+        Guid orgA = Guid.NewGuid(), orgB = Guid.NewGuid();
+        var team = new SalesTeam { Id = Guid.NewGuid(), OrganizationId = orgA, Name = "A's team" };
+        var source = new LeadSource { Id = Guid.NewGuid(), OrganizationId = orgA, Name = "Website" };
+        var status = new LeadStatus { Id = Guid.NewGuid(), OrganizationId = orgA, Name = "New" };
+        await using var db = new EveryWorkspaceDbContext(InMemory(Guid.NewGuid().ToString()));
+        db.AddRange(team, source, status);
+        await db.SaveChangesAsync();
+        var records = new WorkspaceRecords(db);
+
+        foreach (var (organization, found) in new (Guid?, bool)[] { (orgA, true), (orgB, false), (null, false) })
+        {
+            (await records.TeamExistsAsync(team.Id, organization)).Should().Be(found);
+            (await records.LeadSourceExistsAsync(source.Id, organization)).Should().Be(found);
+            (await records.LeadStatusExistsAsync(status.Id, organization)).Should().Be(found);
+        }
+    }
+
     [Fact]
     public async Task Templates_follow_their_person_and_a_team_shares_its_own()
     {

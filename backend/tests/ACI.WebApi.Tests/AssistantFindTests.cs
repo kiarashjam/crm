@@ -609,17 +609,23 @@ public class AssistantFindTests
     [Fact]
     public async Task WhatNobodyWasGivenSaysWhoMadeIt()
     {
-        await using var world = await OpenAsync((w, db) =>
+        await using var world = await OpenAsync();
+        async Task GivenToAsync(Guid? person, string? owner, string? madeBy)
         {
-            (db.Deals.Single(d => d.Id == w.Ids["deal"]).AssigneeId, db.TaskItems.Single(t => t.Id == w.Ids["task"]).AssigneeId) = (null, null);
-            db.Leads.Single(l => l.Id == w.Ids["lead"]).AssignedToUserId = null;
-        });
-
-        foreach (var kind in new[] { "deal", "task", "lead" })
-        {
-            var record = await world.RecordAsync(world.Ben.Client, kind);
-            (Fact(record, "owner"), Fact(record, "madeBy")).Should().Be((null, "Anna Meier"), kind);
+            await world.App.ChangeAsync(db =>
+            {
+                (db.Deals.Single(d => d.Id == world.Ids["deal"]).AssigneeId, db.TaskItems.Single(t => t.Id == world.Ids["task"]).AssigneeId) = (person, person);
+                db.Leads.Single(l => l.Id == world.Ids["lead"]).AssignedToUserId = person;
+            });
+            foreach (var kind in new[] { "deal", "task", "lead" })
+            {
+                var record = await world.RecordAsync(world.Ben.Client, kind);
+                (Fact(record, "owner"), Fact(record, "madeBy")).Should().Be((owner, madeBy), kind);
+            }
         }
+
+        await GivenToAsync(world.Ben.Id, "Ben Favre", null);
+        await GivenToAsync(null, null, "Anna Meier");
         (await world.RecordAsync(world.Ben.Client, "lead")).GetProperty("related").EnumerateArray().Single(r => r.GetProperty("kind").GetString() == "task")
             .GetProperty("detail").GetString().Should().Be("late, given to nobody, made by Anna Meier");
     }

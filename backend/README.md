@@ -210,7 +210,8 @@ Every read of one of these returns its `version`, and `GET /api/{records}/{id}` 
 - **What a record is linked to is of the same workspace**: its company, contact, lead, deal,
   pipeline, stage, team, source and status, and the queue and territory of an assignment rule.
   Another id is refused before anything is saved (`400`, `errorCode` `Link.CompanyNotFound` and
-  the like), and reads like one that does not exist. Whoever it is assigned to is a member
+  the like), and reads like one that does not exist. What the record is linked to already is not
+  asked about again, so it can be sent back as it was read. Whoever it is assigned to is a member
   (`403` `Link.AssigneeNotMember`).
 - **A field sent as `null` is cleared; a field left out is kept** (JSON merge-patch
   semantics): a contact's `companyId`, `phone`, `jobTitle`, `preferredContactMethod` and

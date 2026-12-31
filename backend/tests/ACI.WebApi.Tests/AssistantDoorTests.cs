@@ -8,6 +8,7 @@ using ACI.Domain.Common;
 using ACI.Domain.Entities;
 using ACI.Domain.Enums;
 using ACI.Infrastructure.Persistence;
+using ACI.Infrastructure.Services.SignIn;
 using ACI.WebApi.Middleware;
 using ACI.WebApi.Tests.Helpers;
 using Microsoft.AspNetCore.Hosting;
@@ -522,6 +523,26 @@ public class AssistantDoorTests
         }
 
         await ShouldWorkAsync(await world.App.ClaudeAsync(standing), "none of these was its key");
+    }
+
+    [Fact]
+    public async Task WhatIsLoggedOfAConnectionNamesThePersonAndTheWorkspace_AndNeverTheKey()
+    {
+        await using var world = await OpenWorldAsync();
+        var log = new CapturingLogger<AssistantConnections>();
+        using var scope = world.App.Services.CreateScope();
+        var connections = ActivatorUtilities.CreateInstance<AssistantConnections>(scope.ServiceProvider, log);
+
+        var connected = await connections.ConnectAsync(new ConnectAssistantRequest(await world.Anna.CodeAsync(world.Lake), Verifier));
+        var key = connected.Value.Keys.Single().Key;
+        // The second time there is nothing left to end, and nobody was ever given the third.
+        foreach (var sent in new[] { key, key, "a key nobody was given" }) await connections.EndByKeyAsync(new EndAssistantConnectionRequest(sent));
+        await connections.EndAllAsync(world.AnnaId);
+
+        log.Entries.Select(e => e.Message).Should().Equal(
+            $"User {world.AnnaId} connected Claude to organization {world.Lake} (read)",
+            $"Claude's side disconnected user {world.AnnaId} from organization {world.Lake}",
+            $"User {world.AnnaId} disconnected Claude");
     }
 
     [Fact]

@@ -455,6 +455,7 @@ public class AssistantClubTests
         var answer = await LookAsync(owner, new { what = "at_risk" });
 
         Names(answer).Should().Equal("Dora Keller", "Anna Keller");
+        answer.GetRawText().Should().NotContain("Owes").And.NotContain("overdue");
         Items(answer)[0].EnumerateObject().Select(p => p.Name).Should().Equal("memberId", "name", "level", "tier", "lastVisit", "cameSince", "renews");
         Items(answer)[0].GetProperty("lastVisit").GetDateTime().Should().Be(Day(-12, 18));
         Items(answer)[1].GetProperty("lastVisit").ValueKind.Should().Be(JsonValueKind.Null, "she never came");

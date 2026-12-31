@@ -13,8 +13,8 @@ namespace ACI.WebApi.Tests;
 
 /// <summary>
 /// The door for Claude on a real SQL Server, for what the in-memory provider cannot show: one
-/// code sent by several requests at once, a Disconnect while a code is traded, a check that finds
-/// no table, and the SQL of the member lookup.
+/// code sent by several requests at once, a Disconnect while a code is traded, the end of a key
+/// while a session is opened with it, a check that finds no table, and the SQL of the member lookup.
 /// </summary>
 public class AssistantDoorOnSqlServerTests
 {
@@ -95,6 +95,37 @@ public class AssistantDoorOnSqlServerTests
                 await Task.WhenAll(Task.Run(() => TradeAsync(code)), Task.Run(DisconnectAsync));
                 await NothingIsLeftAsync($"round {round}");
             }
+        }, clock);
+    }
+
+    [SqlServerFact]
+    public async Task AKeyEndsItsOwnConnection_AlsoWhileASessionIsOpenedWithIt()
+    {
+        var clock = new ShiftedClock();
+        await RunAsync(async (app, _, owner, club) =>
+        {
+            using var created = await JsonAsync(await owner.PostAsync("/api/organizations", Body(new { name = "Hill Club" })));
+            var other = created.RootElement.GetProperty("id").GetGuid();
+            await owner.LetClaudeInAsync(other);
+            var keys = await app.KeysAsync(owner, [club, other]);
+            async Task EndAsync(string key) => (await app.EndAsync(key)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            async Task StandingAsync(params Guid[] workspaces) =>
+                (await app.Services.Read(db => db.AssistantConnections.Where(c => c.EndedAtUtc == null).Select(c => c.OrganizationId).ToList())).Should().BeEquivalentTo(workspaces);
+
+            await EndAsync("a key nobody was given");
+            await StandingAsync(club, other);
+
+            // Opening looks at the clock, reads the connection, looks again, and saves when it was last used. It ends in between.
+            clock.Meanwhile = () => clock.Meanwhile = () => Task.Run(() => EndAsync(keys[club])).GetAwaiter().GetResult();
+            using (var scope = app.Services.CreateScope())
+                (await scope.ServiceProvider.GetRequiredService<AssistantConnections>().OpenSessionAsync(new OpenAssistantSessionRequest(keys[club], "read")))
+                    .IsSuccess.Should().BeTrue("it had read the connection already");
+            await StandingAsync(other);
+            await (await app.OpenAsync(keys[club])).ShouldBeRefusedAsync(HttpStatusCode.Unauthorized, "connection_ended");
+
+            await EndAsync(keys[club]);
+            await StandingAsync(other);
+            (await (await app.ClaudeAsync(keys[other])).GetAsync("/api/tasks")).StatusCode.Should().Be(HttpStatusCode.OK);
         }, clock);
     }
 

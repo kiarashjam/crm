@@ -169,9 +169,13 @@ public class LeadOpsIsolationTests
         (await QueueOfLeadAsync()).Should().BeNull("a refused change changes nothing");
         (await QueueAsync(ourQueue)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await QueueOfLeadAsync()).Should().Be(ourQueue);
+        // Taken off its queue: a queue named beside that is not used, and so not asked about.
+        (await ownerA.PostAsync("/api/lead-ops/bulk", Body(new { ids = new[] { lead }, queueId = theirQueue, clearQueue = true }))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await QueueOfLeadAsync()).Should().BeNull();
 
-        // The page sends the whole rule back to turn it off: its queue may have been deleted since.
+        // The page sends the whole rule back to turn it off: its queue and its territory may have been deleted since.
         (await ownerA.DeleteAsync($"/api/lead-ops/queues/{ourQueue}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ownerA.DeleteAsync($"/api/lead-ops/territories/{ourTerritory}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await SaveAsync(Routing(rule, ourQueue, ourTerritory, active: false))).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
