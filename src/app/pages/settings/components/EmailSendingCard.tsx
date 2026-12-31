@@ -90,8 +90,11 @@ export function EmailSendingCard() {
         Email sender
       </h3>
       <p className="text-sm text-slate-600 mb-3">
-        Email from this workspace (the composer, the assistant, sequences and automations) goes out under its
-        name. A reply reaches the person who wrote it
+        Email from this workspace (the composer, the assistant, newsletters, sequences and automations) goes out
+        under its name.{' '}
+        {sender.sendingAddress
+          ? <>Replies go to <span className="font-medium">{sender.sendingAddress}</span>, never to one person’s own inbox</>
+          : 'Until the workspace has an address of its own, a reply reaches the person who wrote it'}
         {sender.repliesCaptured ? ', and comes back onto the record’s timeline' : ''}.
       </p>
       {from && (

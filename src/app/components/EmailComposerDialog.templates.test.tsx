@@ -75,10 +75,17 @@ const subject = () => screen.getByLabelText('Subject') as HTMLInputElement;
 const body = () => screen.getByLabelText('Message') as HTMLTextAreaElement;
 
 describe('the composer with prepared emails', () => {
-  it('says it goes from the workspace, and replies come back to the person writing', async () => {
+  it('says it goes from the workspace, and replies go back to its address, not to the person writing', async () => {
     await openComposer();
     expect(await screen.findByTestId('email-from')).toHaveTextContent('Pavillon 46 <hello@pavillon46.ch>');
-    expect(screen.getByText(/Replies come to you at claire@pavillon46\.ch/)).toBeInTheDocument();
+    expect(screen.getByText('Replies go to hello@pavillon46.ch.')).toBeInTheDocument();
+    expect(screen.queryByText(/claire@pavillon46\.ch/)).not.toBeInTheDocument();
+  });
+
+  it('sends replies to the person writing only while the workspace has no address of its own', async () => {
+    orgs.getEmailSending.mockResolvedValue({ sendingAddress: null, verified: false, sharedAddress: 'mail@cadencee.ai', repliesCaptured: true });
+    await openComposer();
+    expect(await screen.findByText('Replies come to you at claire@pavillon46.ch and onto the timeline.')).toBeInTheDocument();
   });
 
   it('puts a prepared email in, in the workspace language, and the other language when switched', async () => {

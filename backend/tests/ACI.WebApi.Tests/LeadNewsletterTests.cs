@@ -277,6 +277,27 @@ public class LeadNewsletterTests
     }
 
     [Fact]
+    public async Task TheNewsletter_RepliesToTheClubsOwnAddress_NeverToTheColleagueWhoSentIt()
+    {
+        // "Le Pavillon 46 arrive." reached a lead nobody works from info@, with Reply-To naming
+        // the colleague who pressed send. It goes back to info@.
+        await using var app = new App();
+        var club = await ClubAsync(app);
+        await Json(await club.Owner.PutAsync($"/api/organizations/{club.Org}/email", Body(new { sendingAddress = "info@pavillon46.ch" })), "the club's address");
+        var (colleague, colleagueId) = await SignInAsync(app, "sales@pavillon46.ch");
+        await AddMemberAsync(app, club.Org, colleagueId, ACI.Domain.Enums.OrgMemberRole.Member);
+        colleague.In(club.Org);
+        await LeadAsync(club, "Léa Favre", "lea@example.ch");
+
+        (await Json(await colleague.GetAsync("/api/leads/newsletter/setup"), "setup")).GetProperty("replyTo").GetString()
+            .Should().Be("info@pavillon46.ch", "the envelope shown before sending says where replies go");
+        await Json(await colleague.PostAsync("/api/leads/newsletter/send", Body(Send(Guid.NewGuid()))), "send");
+        await app.DispatchOutboxAsync();
+
+        app.Mail.Sent.Single().ReplyTo.Should().Equal(new[] { "info@pavillon46.ch" }, "not the colleague's address, nor the owner's");
+    }
+
+    [Fact]
     public async Task ADoubleClick_SendsOnce()
     {
         await using var app = new App();

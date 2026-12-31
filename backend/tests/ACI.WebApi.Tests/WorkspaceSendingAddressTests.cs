@@ -86,6 +86,7 @@ public class WorkspaceSendingAddressTests
 
         var sent = app.Mail.Sent.Single();
         sent.FromAddress.Should().BeNull("the relay refuses a domain it has not verified, so the shared address is used");
+        sent.ReplyTo.Should().Equal(new[] { "hello@acme.example" }, "replies go to the workspace's own address all the same");
         sent.MessageId.Should().EndWith("@pavillon46.ch>");
     }
 
@@ -106,7 +107,27 @@ public class WorkspaceSendingAddressTests
         sent.FromAddress.Should().Be("hello@acme.example");
         sent.FromName.Should().Be("Acme");
         sent.MessageId.Should().EndWith("@acme.example>");
-        sent.ReplyTo.Should().Equal(new[] { "owner@example.ch" }, "a reply still reaches the person who wrote it");
+        sent.ReplyTo.Should().Equal(new[] { "hello@acme.example" }, "a reply goes to the workspace's own address, not to the person who wrote it");
+    }
+
+    [Fact]
+    public async Task AColleaguesEmail_RepliesToTheWorkspacesAddress_NotToTheColleagueOrTheOwner()
+    {
+        await using var app = new App();
+        var (owner, ownerId) = await SignInAsync(app, "owner@example.ch");
+        var org = await CreateAsync(app, ownerId, "Acme");
+        owner.In(org);
+        var (member, memberId) = await SignInAsync(app, "member@example.ch");
+        await AddMemberAsync(app, org, memberId, OrgMemberRole.Member);
+        member.In(org);
+        app.VerifiedDomains($"acme.example={org}");
+        await Json(await owner.PutAsync($"/api/organizations/{org}/email", Body(new { sendingAddress = "info@acme.example" })), "set");
+
+        await Json(await member.PostAsync("/api/email/send", Body(new { to = "jean@example.ch", subject = "Hello", body = "Hi" })), "member sends");
+
+        var sent = app.Mail.Sent.Single();
+        sent.FromAddress.Should().Be("info@acme.example");
+        sent.ReplyTo.Should().Equal(new[] { "info@acme.example" }, "from info@ and back to info@, nobody's own inbox");
     }
 
     [Fact]
