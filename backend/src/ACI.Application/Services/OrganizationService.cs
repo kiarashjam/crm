@@ -369,6 +369,8 @@ public sealed class OrganizationService : IOrganizationService
         var heirMember = await _organizationRepository.GetMemberAsync(organizationId, heir, ct);
         if (heirMember == null) return DomainErrors.Organization.HandOverOutsider;
         if (!Permissions(heirMember).Contains(MemberPermissions.EditRecords)) return DomainErrors.Organization.HandOverReadOnly;
+        // As when a task is given by hand: one on a private deal goes to someone who can open it.
+        if (await _organizationRepository.HasTasksHiddenFromAsync(organizationId, memberUserId, heir, ct)) return DomainErrors.Organization.HandOverCannotSeeDeal;
 
         var handedOver = await _organizationRepository.RemoveMemberAsync(organizationId, memberUserId, heir, requestingUserId, ct);
 

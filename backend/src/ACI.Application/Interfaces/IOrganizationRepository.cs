@@ -32,6 +32,12 @@ public interface IOrganizationRepository
     Task UpdateMemberPermissionsAsync(Guid organizationId, Guid userId, OrgMemberRole role, string? permissionPreset, string? permissions, CancellationToken ct = default);
 
     /// <summary>
+    /// Whether one of a member's open tasks is on a private deal that <paramref name="handOverToUserId"/>
+    /// may not see and would not be handed with it.
+    /// </summary>
+    Task<bool> HasTasksHiddenFromAsync(Guid organizationId, Guid userId, Guid handOverToUserId, CancellationToken ct = default);
+
+    /// <summary>
     /// Removes a member and, in the same transaction, hands their open work in the
     /// organization to <paramref name="handOverToUserId"/>: the open leads and deals they
     /// work and the open tasks that are theirs. Returns what was handed over; nothing when

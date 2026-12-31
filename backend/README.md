@@ -527,7 +527,10 @@ fields, values, tags and views.
 
 A task on a private deal is given only to someone who may see that deal. Creating or editing one,
 assigning it and putting it on a deal answer 400 `Link.AssigneeCannotSeeDeal` otherwise, and so does
-giving several at once, which then gives none of them.
+giving several at once, which then gives none of them. The open tasks of a member who is removed go
+by the same rule: 400 `Organization.HandOverCannotSeeDeal`, and nobody is removed, when whoever is
+chosen to take over could not open one of them. The owner, who takes over when nobody is chosen, sees
+every deal.
 
 ### Activities
 

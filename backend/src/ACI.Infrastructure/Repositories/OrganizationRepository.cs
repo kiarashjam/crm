@@ -120,6 +120,26 @@ public sealed class OrganizationRepository : IOrganizationRepository
         if (email != null) await _db.EndInvitesAsync(organizationId, email, ct);
     }
 
+    /// <summary>The open deals someone works: assigned to them, or theirs with nobody assigned.</summary>
+    private IQueryable<Deal> OpenDealsOf(Guid organizationId, Guid userId) => _db.Deals
+        .Where(d => d.OrganizationId == organizationId && d.IsWon == null
+            && (d.AssigneeId == userId || (d.AssigneeId == null && d.UserId == userId)));
+
+    /// <summary>The open tasks that are theirs in the same way.</summary>
+    private IQueryable<TaskItem> OpenTasksOf(Guid organizationId, Guid userId) => _db.TaskItems
+        .Where(t => t.OrganizationId == organizationId && !t.Completed
+            && t.Status != Domain.Enums.TaskStatus.Completed && t.Status != Domain.Enums.TaskStatus.Cancelled
+            && (t.AssigneeId == userId || (t.AssigneeId == null && t.UserId == userId)));
+
+    public async Task<bool> HasTasksHiddenFromAsync(Guid organizationId, Guid userId, Guid handOverToUserId, CancellationToken ct = default)
+    {
+        using var acting = _db.ActFor(organizationId, handOverToUserId);
+        var hidden = _db.Deals.HiddenFrom(_db, handOverToUserId, organizationId);
+        var handedOver = OpenDealsOf(organizationId, userId);
+        return await OpenTasksOf(organizationId, userId)
+            .AnyAsync(t => hidden.Any(d => d.Id == t.DealId) && !handedOver.Any(d => d.Id == t.DealId), ct);
+    }
+
     public async Task<MemberHandOver> RemoveMemberAsync(Guid organizationId, Guid userId, Guid handOverToUserId, Guid actingUserId, CancellationToken ct = default)
     {
         // The organization's records, whichever workspace the request came from.
@@ -147,21 +167,14 @@ public sealed class OrganizationRepository : IOrganizationRepository
                 lead.UpdatedAtUtc = now;
                 lead.UpdatedByUserId = actingUserId;
             }
-            var deals = await _db.Deals
-                .Where(d => d.OrganizationId == organizationId && d.IsWon == null
-                    && (d.AssigneeId == userId || (d.AssigneeId == null && d.UserId == userId)))
-                .ToListAsync(ct);
+            var deals = await OpenDealsOf(organizationId, userId).ToListAsync(ct);
             foreach (var deal in deals)
             {
                 deal.AssigneeId = handOverToUserId;
                 deal.UpdatedAtUtc = now;
                 deal.UpdatedByUserId = actingUserId;
             }
-            var tasks = await _db.TaskItems
-                .Where(t => t.OrganizationId == organizationId && !t.Completed
-                    && t.Status != Domain.Enums.TaskStatus.Completed && t.Status != Domain.Enums.TaskStatus.Cancelled
-                    && (t.AssigneeId == userId || (t.AssigneeId == null && t.UserId == userId)))
-                .ToListAsync(ct);
+            var tasks = await OpenTasksOf(organizationId, userId).ToListAsync(ct);
             foreach (var task in tasks)
             {
                 task.AssigneeId = handOverToUserId;

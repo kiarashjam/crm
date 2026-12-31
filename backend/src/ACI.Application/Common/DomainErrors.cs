@@ -1082,6 +1082,10 @@ public static readonly Error AlreadyMember = new(
         public static readonly Error HandOverReadOnly = new(
             "Organization.HandOverReadOnly", "The person taking over their work can only read records here. Choose someone who can work them.");
 
+        public static readonly Error HandOverCannotSeeDeal = new(
+            "Organization.HandOverCannotSeeDeal",
+            "One of their open tasks is on a private deal that the person taking over cannot see, so they could not open it. Choose someone who can, or share the deal first.");
+
         public static readonly Error WebhookPasswordTooLong = new(
             "Organization.WebhookPasswordTooLong", "Webhook password cannot exceed 256 characters");
 
