@@ -9,6 +9,9 @@
 
 import type { PageContent } from './types';
 
+/** A demo workspace with sample data, in the browser and with no account (as on the free-CRM page). */
+const DEMO = '/login?demo=1';
+
 const enIncluded: PageContent['sections'][number] = {
   heading: 'What is included',
   paragraphs: ['Everything CadenceE does today, with nothing held back for a higher tier:'],
@@ -126,6 +129,7 @@ export const enPricing: PageContent = {
       items: [
         { q: 'How much does CadenceE cost?', a: 'Ask us for the current pricing; we answer every request.' },
         { q: 'Do I need a credit card to sign up?', a: 'No. Signing up asks only for your name, your email address and a password, and then a name for your workspace.' },
+        { q: 'Can I try it without signing up?', a: `Yes. [Try the demo](${DEMO}): a demo workspace with sample data runs in your browser, with no account.` },
         { q: 'Can I export my data?', a: 'Yes. Lists such as leads and activities export to CSV, the accounting export goes to Bexio or Abacus, and a privacy request exports everything held about a person, under the GDPR and the Swiss FADP.' },
         { q: 'Which features are included?', a: 'All of them: leads and sales, contracts with e-signature, membership, events and hospitality, billing and payments, email automation, reports and the AI assistant. See all [features](page:features).' },
       ],
@@ -254,6 +258,7 @@ export const frPricing: PageContent = {
       items: [
         { q: 'Combien coûte CadenceE ?', a: 'Demandez-nous les tarifs actuels ; nous répondons à chaque demande.' },
         { q: 'Faut-il une carte de crédit pour s’inscrire ?', a: 'Non. L’inscription demande seulement votre nom, votre adresse e-mail et un mot de passe, puis un nom pour votre espace de travail.' },
+        { q: 'Puis-je essayer sans m’inscrire ?', a: `Oui. [Essayez la démo](${DEMO}) : un espace de démonstration avec des données d’exemple s’ouvre dans votre navigateur, sans compte.` },
         { q: 'Puis-je exporter mes données ?', a: 'Oui. Les listes comme les prospects et les activités s’exportent en CSV, l’export comptable part vers Bexio ou Abacus, et une demande d’accès exporte tout ce qui concerne une personne, selon le RGPD et la nLPD.' },
         { q: 'Quelles fonctionnalités sont incluses ?', a: 'Toutes : prospects et ventes, contrats en signature électronique, membres, événements et hôtellerie-restauration, facturation et paiements, automatisation des e-mails, rapports et assistant IA. Voir toutes les [fonctionnalités](page:features).' },
       ],
@@ -382,6 +387,7 @@ export const dePricing: PageContent = {
       items: [
         { q: 'Was kostet CadenceE?', a: 'Fragen Sie uns nach den aktuellen Preisen; wir beantworten jede Anfrage.' },
         { q: 'Brauche ich für die Registrierung eine Kreditkarte?', a: 'Nein. Die Registrierung verlangt nur Ihren Namen, Ihre E-Mail-Adresse und ein Passwort, danach einen Namen für Ihren Arbeitsbereich.' },
+        { q: 'Kann ich CadenceE ohne Registrierung testen?', a: `Ja. [Probieren Sie die Demo aus](${DEMO}): Ein Demo-Arbeitsbereich mit Beispieldaten läuft in Ihrem Browser, ganz ohne Konto.` },
         { q: 'Kann ich meine Daten exportieren?', a: 'Ja. Listen wie Leads und Aktivitäten lassen sich als CSV exportieren, der Buchhaltungsexport geht nach Bexio oder Abacus, und ein Auskunftsbegehren exportiert alles, was zu einer Person gespeichert ist, nach DSGVO und DSG.' },
         { q: 'Welche Funktionen sind enthalten?', a: 'Alle: Leads und Vertrieb, Verträge mit E-Signatur, Mitglieder, Anlässe und Gastronomie, Abrechnung und Zahlungen, E-Mail-Automatisierung, Berichte und KI-Assistent. Alle [Funktionen](page:features) im Überblick.' },
       ],
