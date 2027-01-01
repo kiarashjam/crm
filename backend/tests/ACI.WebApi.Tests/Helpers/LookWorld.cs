@@ -14,9 +14,12 @@ public static class LookWorld
     public static readonly TimeZoneInfo Zurich = RegionalSettings.ZoneOf(RegionalSettings.DefaultTimeZone);
     public static readonly DateTime Now = DateTime.UtcNow;
 
-    /// <summary>A day of the club's, some days from today, at an hour of its clock.</summary>
-    public static DateTime Day(int daysOn, double hours = 0) =>
-        TimeZoneInfo.ConvertTimeToUtc(RegionalSettings.TodayIn(Zurich, Now).AddDays(daysOn).ToDateTime(TimeOnly.MinValue).AddHours(hours), Zurich);
+    /// <summary>A day of the club's, some days from today, at an hour of its clock; the hour that is left out when the clocks go forward is the next one.</summary>
+    public static DateTime Day(int daysOn, double hours = 0)
+    {
+        var at = RegionalSettings.TodayIn(Zurich, Now).AddDays(daysOn).ToDateTime(TimeOnly.MinValue).AddHours(hours);
+        return TimeZoneInfo.ConvertTimeToUtc(Zurich.IsInvalidTime(at) ? at.AddHours(1) : at, Zurich);
+    }
 
     public static string Named(int daysOn) => RegionalSettings.TodayIn(Zurich, Now).AddDays(daysOn).ToString("yyyy-MM-dd");
 

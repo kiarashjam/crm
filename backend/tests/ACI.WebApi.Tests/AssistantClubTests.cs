@@ -142,12 +142,13 @@ public class AssistantClubTests
         var room = await SpaceAsync(owner, "Boardroom", 10);
         await AnswerAsync(await BookAsync(owner, room, Day(2, 9), Day(2, 12), 4, await MemberAsync(owner, "Anna")));
         await AnswerAsync(await BookAsync(owner, room, Day(2, 16), Day(2, 18), 2, await MemberAsync(owner, "Beat"), "Pending"));
-        async Task<List<string>> FreeAsync(object asked) => Items(await LookAsync(owner, asked)).Select(f => $"{Held(f, "before")} | {(f.GetProperty("to").GetDateTime() - f.GetProperty("from").GetDateTime()).TotalHours} h | {Held(f, "after")}").ToList();
+        async Task<List<string>> FreeAsync(object asked) => Items(await LookAsync(owner, asked)).Select(f => $"{Held(f, "before")} | {Hour(f, "from")} to {Hour(f, "to")} | {Held(f, "after")}").ToList();
+        static int Hour(JsonElement free, string end) => TimeZoneInfo.ConvertTimeFromUtc(free.GetProperty(end).GetDateTime(), Zurich).Hour;
         static string Held(JsonElement free, string when) => string.Join(", ", free.GetProperty(when).EnumerateArray().Select(b => $"{b.GetProperty("name")} ({b.GetProperty("people")}, {b.GetProperty("state")})"));
 
-        (await FreeAsync(new { what = "free", day = Named(2) })).Should().Equal(" | 9 h | Anna Keller (4, Confirmed)", "Anna Keller (4, Confirmed) | 4 h | Beat Keller (2, Pending)", "Beat Keller (2, Pending) | 6 h | ");
-        (await FreeAsync(new { what = "free", from = Day(2, 12), to = Day(2, 16) })).Should().Equal("Anna Keller (4, Confirmed) | 4 h | Beat Keller (2, Pending)");
-        (await FreeAsync(new { what = "free", from = Day(2, 13), to = Day(2, 15) })).Should().Equal([" | 2 h | "], "it is free beyond that too");
+        (await FreeAsync(new { what = "free", day = Named(2) })).Should().Equal(" | 0 to 9 | Anna Keller (4, Confirmed)", "Anna Keller (4, Confirmed) | 12 to 16 | Beat Keller (2, Pending)", "Beat Keller (2, Pending) | 18 to 0 | ");
+        (await FreeAsync(new { what = "free", from = Day(2, 12), to = Day(2, 16) })).Should().Equal("Anna Keller (4, Confirmed) | 12 to 16 | Beat Keller (2, Pending)");
+        (await FreeAsync(new { what = "free", from = Day(2, 13), to = Day(2, 15) })).Should().Equal([" | 13 to 15 | "], "it is free beyond that too");
     }
 
     [Fact]
