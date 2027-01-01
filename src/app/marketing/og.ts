@@ -51,7 +51,7 @@ export function ogImageSpecs(): OgImageSpec[] {
       const footer = `www.cadencee.ai · ${SITE_STRINGS[lang].builtIn}`;
       // A page whose words change when the offer ends (pricing, the free-CRM page, the French
       // and German home pages) says its offer words on the -offer image and its after-offer
-      // words on the plain one, which is the only one shown from 1 January 2027.
+      // words on the plain one, which is the only one shown once it has ended.
       const after = words?.afterOffer;
       const plain = after
         ? {

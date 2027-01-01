@@ -13,7 +13,7 @@ There is no staging environment yet. Every pull request is checked in CI against
 
 ### Pipeline
 
-`.github/workflows/deploy.yml` runs on a push to `main`, on a published release, on **Run workflow**, and on 31 December for the end of the launch offer. Each step runs only if the one before it passed:
+`.github/workflows/deploy.yml` runs on a push to `main`, on a published release, and on **Run workflow**. Each step runs only if the one before it passed:
 
 1. **checks** (`ci.yml`): backend build and tests in four shares; frontend type-check, lint, tests and build; gitleaks secret scan of the new commits.
 2. **approve**: waits for the `production` environment's required reviewers, if any are set (see below).
@@ -32,8 +32,6 @@ GitHub → **Settings** → **Environments** → **production**:
   - With two or more people, also tick **Prevent self-review**.
   - With no reviewer set, the **approve** step passes by itself.
 - **Deployment branches and tags**: `main` only.
-
-The scheduled 31 December rebuild also waits for this approval.
 
 Branch protection for `main` is set by the owner too:
 - GitHub → **Settings** → **Rules** → **Rulesets**: require a pull request with one approving review from someone other than the author.

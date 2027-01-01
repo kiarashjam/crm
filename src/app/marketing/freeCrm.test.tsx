@@ -1,16 +1,17 @@
-// The free-CRM page exists for the launch offer: found, listed and linked while it runs
-// (until 31 December 2026), noindex, unlisted and unlinked once it has ended, with words
-// that say so. And the French and German home H1s say "free" only while the offer runs.
+// The free-CRM page exists for the launch offer: found, listed and linked while it runs,
+// noindex, unlisted and unlinked once it has ended, with words that say so. And the French and German home H1s say "free" only while the offer runs.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { LAUNCH_OFFER_COPY } from '@/app/lib/launchOffer';
 import { MarketingFooter, footerProduct } from './components/MarketingFooter';
 import de from './content/de';
 import en from './content/en';
 import fr from './content/fr';
 import type { LanguageContent } from './content/types';
 import { buildLlmsTxt } from './llms';
+import { pageMeta } from './meta';
 import { ogImageSpecs } from './og';
 import MarketingPageDe from './pages/MarketingPageDe';
 import MarketingPageEn from './pages/MarketingPageEn';
@@ -18,6 +19,9 @@ import MarketingPageFr from './pages/MarketingPageFr';
 import { LANDING_PAGE_IDS, MARKETING_PAGES, marketingPage } from './routes';
 import { OFFER_OG_PAGES, ROBOTS_INDEX, ROBOTS_NOINDEX_FOLLOW, headForPath } from './seo';
 import { SITE_LANGS, type SiteLang } from './site';
+
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const DURING = Date.parse('2026-12-31T22:30:00Z'); // 23:30 on 31 December in Zurich
 const AFTER = Date.parse('2027-01-01T00:00:01+01:00');
@@ -68,7 +72,7 @@ describe('the free-CRM page in the manifest and the head', () => {
     expect(headForPath('/de/kostenloses-crm', DURING).title).toBe('CRM-Software kostenlos: alle Funktionen inklusive | CadenceE');
     for (const lang of SITE_LANGS) {
       const head = headForPath(PATHS[lang], AFTER);
-      expect(`${head.title} ${head.metas.find((m) => m.name === 'description')?.content}`).not.toMatch(/2026|credit card|carte|Kreditkarte/i);
+      expect(`${head.title} ${head.metas.find((m) => m.name === 'description')?.content}`).not.toMatch(/for now|pour le moment|zurzeit|credit card|carte|Kreditkarte/i);
       // The Offer data goes with the offer.
       expect(JSON.stringify(headForPath(PATHS[lang], DURING).jsonLd)).toContain('"Offer"');
       expect(JSON.stringify(head.jsonLd)).not.toContain('"Offer"');
@@ -86,7 +90,7 @@ describe('the free-CRM page in the manifest and the head', () => {
       expect(plain).toMatchObject({ title: words.afterOffer?.h1, accent: words.afterOffer?.h1Accent });
       expect(plain?.badge).toBeUndefined();
       expect(offer).toMatchObject({ title: words.h1, accent: words.h1Accent });
-      expect(offer?.badge).toMatch(/2026/);
+      expect(offer?.badge).toBe(LAUNCH_OFFER_COPY[lang].badge);
     }
   });
 
@@ -108,7 +112,7 @@ describe('the free-CRM page in the manifest and the head', () => {
 });
 
 describe('the free-CRM page as people see it', () => {
-  it('says "free CRM" in its H1 while the offer runs, links the demo, and swaps in its after-offer words from 2027', () => {
+  it('says "free CRM" in its H1 while the offer runs, links the demo, and swaps in its after-offer words once it has ended', () => {
     const DURING_H1: Record<SiteLang, RegExp> = { en: /^Free CRM software/, fr: /^Un CRM gratuit/, de: /^Kostenloses CRM/ };
     const AFTER_H1: Record<SiteLang, RegExp> = { en: /launch offer has ended$/, fr: /est terminée$/, de: /ist beendet$/ };
     for (const lang of SITE_LANGS) {
@@ -162,7 +166,7 @@ describe('the free-CRM page as people see it', () => {
       );
       // Its card and a FAQ answer; the card shows the offer's description, not the after-offer one.
       expect(pricing.container.querySelectorAll(`main a[href="${PATHS[lang]}"]`).length).toBeGreaterThanOrEqual(2);
-      expect(pricing.container.textContent).toMatch(/Free until end of 2026|Gratuit jusqu’à fin 2026|Kostenlos bis Ende 2026/);
+      expect(pricing.container.textContent).toContain(pageMeta(lang, 'free-crm', DURING).description);
       pricing.unmount();
 
       at(AFTER);

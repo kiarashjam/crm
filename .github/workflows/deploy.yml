@@ -17,12 +17,6 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-  # The launch offer (free until 31 December 2026, src/app/lib/launchOffer.ts) ends at
-  # midnight in Zurich. The browser hides it by itself from then on; this rebuild, at
-  # 00:07 in Zurich on 1 January, takes it out of the prerendered HTML crawlers read too.
-  # It deploys main as it is, like a manual run.
-  schedule:
-    - cron: '7 23 31 12 *'
 
 # One deploy at a time. A deploy under way is never cancelled halfway through; a
 # newer push waits for it, and takes the place of any older one still waiting.

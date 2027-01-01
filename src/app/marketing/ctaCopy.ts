@@ -21,19 +21,19 @@ export const CTA_COPY: Record<SiteLang, CtaCopy> = {
   en: {
     tryDemo: 'Try the demo, no sign-up',
     reassurance: ['No credit card', 'Every feature included', 'Ready in minutes', 'English, French, German'],
-    barNote: 'Free until 31 Dec 2026 · No card',
+    barNote: 'Free for now · No credit card',
     barNoteAfterOffer: 'Swiss CRM for clubs and sales',
   },
   fr: withFrenchSpacing({
     tryDemo: 'Essayer la démo sans compte',
     reassurance: ['Sans carte de crédit', 'Toutes les fonctionnalités', 'Prêt en quelques minutes', 'Français, allemand, anglais'],
-    barNote: 'Gratuit jusqu’au 31.12.2026 · Sans carte',
+    barNote: 'Gratuit pour le moment · Sans carte',
     barNoteAfterOffer: 'Le CRM suisse des clubs et des ventes',
   }),
   de: {
     tryDemo: 'Demo testen, ohne Anmeldung',
     reassurance: ['Keine Kreditkarte', 'Alle Funktionen inklusive', 'In wenigen Minuten startklar', 'Deutsch, Französisch, Englisch'],
-    barNote: 'Kostenlos bis 31.12.2026 · Ohne Karte',
+    barNote: 'Zurzeit kostenlos · Ohne Karte',
     barNoteAfterOffer: 'Schweizer CRM für Clubs und Vertrieb',
   },
 };

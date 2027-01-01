@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import de from './content/de';
 import en from './content/en';
 import fr from './content/fr';
@@ -6,6 +6,9 @@ import { breadcrumbJsonLd, faqPageJsonLd, serializeJsonLd, softwareApplicationJs
 import { MARKETING_PAGES } from './routes';
 import { headForPath } from './seo';
 import { SITE_LANGS } from './site';
+
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const DURING_OFFER = Date.parse('2026-12-31T22:59:59Z'); // 23:59:59 in Zurich on 31 December 2026
 const AFTER_OFFER = Date.parse('2026-12-31T23:00:00Z'); // midnight in Zurich: 1 January 2027
@@ -54,7 +57,7 @@ describe('JSON-LD', () => {
     }
   });
 
-  it('offers the software free until 31 December 2026, and drops the offer after', () => {
+  it('offers the software free until the offer’s last day, once one is set, and drops the offer after', () => {
     const during = softwareApplicationJsonLd('en', 'x', DURING_OFFER);
     expect(during.offers).toEqual({
       '@type': 'Offer',
