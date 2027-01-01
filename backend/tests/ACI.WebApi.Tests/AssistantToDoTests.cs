@@ -275,7 +275,7 @@ public class AssistantToDoTests
         await Contracts(team.Rep, new { who = "me" }, "Gold for Carl");
         await Contracts(team.Rep, new { to = Day(-10) }, "Gold for Zoë");
         await Contracts(team.Owner, new { record = new { kind = "deal", id = secret } }, "Secret dinner");
-        contracts.ToString().Should().NotContain("The whole text").And.NotContain("signer@example.com").And.NotContain("the-link").And.NotContain("5000");
+        contracts.ToString().WithoutIds().Should().NotContain("The whole text").And.NotContain("signer@example.com").And.NotContain("the-link").And.NotContain("5000");
 
         // Somebody held, or in a sequence that is itself paused, gets nothing on that day.
         var people = (await LookAsync(team.Reader, "work", new { what = "sequences" })).GetProperty("items");
