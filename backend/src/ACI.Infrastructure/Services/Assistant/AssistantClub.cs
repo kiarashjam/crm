@@ -195,7 +195,7 @@ public sealed partial class AssistantClub : IAssistantClub
         if (from < now) from = now.AddTicks(TimeSpan.TicksPerMinute - now.Ticks % TimeSpan.TicksPerMinute);
         if (to <= from) return DomainErrors.AssistantLook.Invalid("That time is over. Ask for one from now on.");
         var time = to.Value - from;
-        if (time > TimeSpan.FromDays(14)) return DomainErrors.AssistantLook.Invalid("Ask for at most 14 days at a time.");
+        if (ByTheClock(from, to.Value, zone) > TimeSpan.FromDays(14)) return DomainErrors.AssistantLook.Invalid("Ask for at most 14 days at a time.");
         var people = question.People ?? 1;
         if (people is < 1 or > 10_000) return DomainErrors.Reservation.PartyInvalid;
         var minutes = question.Minutes ?? Math.Min(60, (int)time.TotalMinutes);
@@ -234,13 +234,16 @@ public sealed partial class AssistantClub : IAssistantClub
         // A space held for a private event is held for as many as it takes, whoever comes.
         var expected = await _db.ClubPrivateEvents.Where(e => hired.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.GuestCount, ct);
         var page = Page(question, bookings.Select(b => ClubBookingLook.Of(b) with { People = b.PrivateEventId is Guid e && expected.TryGetValue(e, out var people) ? people : b.PartySize }).ToList(), b => b.State);
-        var days = !cancelled && question.Member == null && to is DateTime end && end - from < TimeSpan.FromDays(MostDays + 1)
+        var days = !cancelled && question.Member == null && to is DateTime end && ByTheClock(from, end, zone) < TimeSpan.FromDays(MostDays + 1)
             ? await DaysAsync(organizationId, all, from, end, withEvents: question.Space == null, zone, ct) : null;
         return new ClubBookingPage(page.Total, page.Page, page.Items, await MayAsync(organizationId, userId, MemberPermissions.FrontDesk, ct), days) { Groups = page.Groups, From = from, To = to };
     }
 
     /// <summary>The longest time that is added up by day.</summary>
     private const int MostDays = 31;
+
+    /// <summary>How long a time is by the club's clock: a day on which the clocks change has 23 or 25 hours, and counts as one.</summary>
+    private static TimeSpan ByTheClock(DateTime from, DateTime to, TimeZoneInfo zone) => TimeZoneInfo.ConvertTimeFromUtc(LookText.Utc(to), zone) - TimeZoneInfo.ConvertTimeFromUtc(LookText.Utc(from), zone);
 
     private const string Tables = "Dining"; // of the kinds of spaces (ResourceKinds)
 

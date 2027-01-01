@@ -390,6 +390,22 @@ public class AssistantClubTests
         (await BookingsAsync(new { what = "bookings", from = Named(2), to = Named(2), space = "court" })).GetProperty("days").GetArrayLength().Should().Be(0, "the gala is not on the court");
     }
 
+    /// <summary>In Zurich the clocks change between the 25th and the 31st of March and of October.</summary>
+    [Fact]
+    public async Task ADayOnWhichTheClocksChangeCountsAsOneDay()
+    {
+        await using var app = new CustomWebApplicationFactory();
+        var (owner, _) = await ClubAsync(app);
+        await SpaceAsync(owner, "Salon", 80);
+        object Asked(string what, string from, string to) => new { what, from = $"{Now.Year + 1}-{from}", to = $"{Now.Year + 1}-{to}" };
+        async Task<JsonValueKind> DaysAsync(string from, string to) => (await LookAsync(owner, Asked("bookings", from, to))).GetProperty("days").ValueKind;
+
+        (await DaysAsync("03-20", "04-19"), await DaysAsync("03-20", "04-20")).Should().Be((JsonValueKind.Array, JsonValueKind.Null), "31 days are added up by day, and 32 are not");
+        (await DaysAsync("10-20", "11-19"), await DaysAsync("10-20", "11-20")).Should().Be((JsonValueKind.Array, JsonValueKind.Null));
+        Items(await LookAsync(owner, Asked("free", "10-20", "11-02"))).Should().ContainSingle("these are 14 days, of which one has 25 hours");
+        await (await owner.PostAsync("/api/assistant/look/club", Body(Asked("free", "03-20", "04-03")))).ShouldSayAsync(HttpStatusCode.BadRequest, "14 days");
+    }
+
     // ── renewals ─────────────────────────────────────────────────────────────
 
     [Fact]
