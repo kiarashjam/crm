@@ -868,7 +868,7 @@ public class AssistantDoorTests
         var claude = await world.App.ClaudeAsync(world.Anna, world.Lake);
 
         (await world.Anna.GetStringAsync("/api/agent/brief")).Should().Contain("Nora Meier").And.Contain("321.00");
-        (await claude.GetStringAsync("/api/agent/brief")).WithoutIds().Should().NotContain("Nora").And.NotContain("321.00").And.NotContain("4321");
+        (await claude.GetStringAsync("/api/agent/brief")).WithoutRandomDigits().Should().NotContain("Nora").And.NotContain("321.00").And.NotContain("4321");
         using var brief = await JsonAsync(await claude.GetAsync("/api/agent/brief"));
         var owing = brief.RootElement.GetProperty("now").GetProperty("sections").EnumerateArray().Single(s => s.GetProperty("key").GetString() == "owing");
         (owing.GetProperty("count").GetInt32(), owing.GetProperty("lines").GetArrayLength()).Should().Be((1, 0));

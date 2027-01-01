@@ -26,7 +26,7 @@ public class AssistantLookTests
         {
             var asked = JsonSerializer.Serialize(question);
             var answer = await AnswerAsync(await claude.PostAsync(address, Body(question)));
-            answer.GetRawText().WithoutIds().Should().NotContainAny([Closed, ClosedSum], asked);
+            answer.GetRawText().WithoutRandomDigits().Should().NotContainAny([Closed, ClosedSum], asked);
             Names(answer).Where(name => Words.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase))).Should().BeEmpty(asked);
         }
 
