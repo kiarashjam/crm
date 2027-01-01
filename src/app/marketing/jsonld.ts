@@ -1,10 +1,11 @@
 // Structured data (schema.org JSON-LD) for the public site.
 //
 // Only what is true: no rating and no review. SoftwareApplication carries an `offers` only
-// while the launch offer runs (free until 31 December 2026); after that it has none until
-// a real price is published: add it here then.
+// while the launch offer runs (free for now); after that it has none until a real price is
+// published: add it here then.
 
-import { LAUNCH_OFFER_LAST_DAY, isLaunchOfferActive } from '@/app/lib/launchOffer';
+import { isLaunchOfferActive } from '@/app/lib/launchOffer';
+import { LAUNCH_OFFER_LAST_DAY } from '@/app/lib/launchOfferEnd';
 import { ORGANIZATION_DESCRIPTION } from './meta';
 import { SITE_LANGS, SITE_LOGO_PATH, SITE_NAME, SITE_URL, absoluteUrl, type SiteLang } from './site';
 
@@ -95,13 +96,13 @@ const FEATURE_LIST: Record<SiteLang, string[]> = {
   ],
 };
 
-/** The launch offer as a schema.org Offer: price 0 CHF until 31 December 2026. */
+/** The launch offer as a schema.org Offer: price 0 CHF, until its last day once one is set. */
 export function launchOfferJsonLd(pricingUrl: string): JsonLd {
   return {
     '@type': 'Offer',
     price: '0',
     priceCurrency: 'CHF',
-    priceValidUntil: LAUNCH_OFFER_LAST_DAY,
+    ...(LAUNCH_OFFER_LAST_DAY ? { priceValidUntil: LAUNCH_OFFER_LAST_DAY } : {}),
     availability: 'https://schema.org/InStock',
     url: pricingUrl,
   };

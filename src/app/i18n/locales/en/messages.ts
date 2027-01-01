@@ -80,7 +80,7 @@ export const messages = {
   'login.or': 'or',
   'login.demo': 'Explore the demo',
   'login.demoNote': 'No account needed — sample data, saved in your browser.',
-  'login.offerBadge': 'Free until 31 December 2026',
+  'login.offerBadge': 'Free for now',
   'login.offerNote': 'Every feature, for your whole team. No credit card required.',
   'demo.banner': 'You are exploring CadenceE with sample data, saved only in this browser.',
   'demo.createAccount': 'Create your free account',

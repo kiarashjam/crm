@@ -4,6 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { Reassurance } from './Reassurance';
 import { StickySignupBar } from './StickySignupBar';
 
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
+
 afterEach(() => vi.useRealTimers());
 
 const at = (iso: string) => {
@@ -38,7 +41,7 @@ describe('the phone bar', () => {
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '/login?mode=register');
     expect(link).toHaveAttribute('data-track', 'cta-signup-bar');
-    expect(screen.getByText(/Gratuit jusqu’au 31\.12\.2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Gratuit pour le moment/)).toBeInTheDocument();
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
   });
 });

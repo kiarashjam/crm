@@ -19,7 +19,7 @@ export function useSignupLabel(lang: SiteLang): string {
   return useLaunchOfferActive() ? LAUNCH_OFFER_COPY[lang].cta : SITE_STRINGS[lang].getStarted;
 }
 
-/** "Free until 31 December 2026", as a pill. Nothing once the offer has ended. */
+/** "Free for now", as a pill. Nothing once the offer has ended. */
 export function LaunchOfferBadge({ lang, className = '' }: { lang: SiteLang; className?: string }) {
   if (!useLaunchOfferActive()) return null;
   return (

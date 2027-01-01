@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { act } from 'react';
@@ -6,6 +6,9 @@ import { applyHead, headForPath, notFoundHead, renderHeadHtml, ROBOTS_INDEX, ROB
 import { SeoHead } from './SeoHead';
 import { MARKETING_PAGES, matchMarketingPath, normalizePath, langOfPath } from './routes';
 import { SITE_LANGS } from './site';
+
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const BEFORE_END = Date.parse('2026-11-25T12:00:00Z');
 const AFTER_END = Date.parse('2027-01-02T12:00:00Z');

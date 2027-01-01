@@ -4,18 +4,20 @@ What the public site does for search engines and link previews, what the owner s
 do, how to add a page, and what to expect. Code lives in `src/app/marketing/` and
 `scripts/seo/`.
 
-## Before 2027: the launch offer
+## The launch offer: free for now
 
-CadenceE is **free until 31 December 2026** for everyone who signs up. The offer appears on
+CadenceE is **free for now** for everyone who signs up, and no end is set. The offer appears on
 the home page (hero ribbon, "Start free" buttons, a strip by the final call to action), on
 every landing page (a badge in the hero, "Start free", a strip above the footer), on
 `/pricing`, `/fr/tarifs` and `/de/preise`, on the free-CRM page (below), in the titles of the
 home pages ("Free Swiss CRM for Clubs and Sales Teams", "CRM gratuit pour clubs et équipes de
 vente", "Kostenloses CRM für Clubs und Vertrieb"), in the H1 of the French and German home
-pages, in the meta description of every page (ending "Free until end of 2026." / "Gratuit
-jusqu’à fin 2026." / "Kostenlos bis Ende 2026."), in the home, pricing and free-CRM OG images,
-in the footer (a link to the free-CRM page), in `llms.txt`, and as a schema.org `Offer`
-(CHF 0, `priceValidUntil` 2026-12-31) on the SoftwareApplication data.
+pages, in the meta description of every page (ending "Free for now." / "Gratuit pour le
+moment." / "Zurzeit kostenlos."), in the home, pricing and free-CRM OG images, in the footer (a
+link to the free-CRM page), on the sign-up form, in `llms.txt`, and as a schema.org `Offer`
+(CHF 0) on the SoftwareApplication data.
+
+The pages promise that a price, if there is one later, is announced well before it applies.
 
 ### The free-CRM page (offer only)
 
@@ -29,34 +31,43 @@ workspace with sample data, no account). It is a `landing` page marked `offerOnl
 it is linked from the footer's Product column and from the pricing page (a related card and a
 FAQ answer) while the offer runs.
 
-On 1 January 2027 it turns itself off: the page shows its `afterOffer` words ("the launch
-offer has ended", ask for pricing, try the demo), its robots meta becomes `noindex, follow`,
-it leaves `sitemap.xml` (42 URLs → 39) and `llms.txt`, its OG image becomes the plain one,
-and the footer and pricing links to it disappear. The URL keeps answering (no 404), so old
-links still land somewhere true. **Owner to-do in 2027:** once Search Console shows the
-three URLs dropped from the index, either keep them as they are, redirect them to the pricing
-page, or, if 2027 brings a real free plan, rewrite the page for it and remove `offerOnly`.
+Once the offer has ended it turns itself off: the page shows its `afterOffer` words ("the
+launch offer has ended", ask for pricing, try the demo), its robots meta becomes `noindex,
+follow`, it leaves `sitemap.xml` (69 URLs → 66) and `llms.txt`, its OG image becomes the plain
+one, and the footer and pricing links to it disappear. The URL keeps answering (no 404), so old
+links still land somewhere true. **Owner to-do then:** once Search Console shows the three URLs
+dropped from the index, either keep them as they are, redirect them to the pricing page, or, if
+there is a real free plan, rewrite the page for it and remove `offerOnly`.
 
-It ends by itself. Everything asks `isLaunchOfferActive()` in `src/app/lib/launchOffer.ts`
-(true through 31 December 2026, 23:59:59 Europe/Zurich), which also holds the offer's words in
-the three languages:
+### Ending the offer
+
+Once a price is decided:
+
+1. Announce it well before it applies, as the pages promise.
+2. Set the offer's last day, and the midnight in Zurich it ends at, in
+   `src/app/lib/launchOfferEnd.ts`.
+3. Say that day in the offer's words, in the three languages: the badge and the strip
+   (`src/app/lib/launchOffer.ts`), the phone bar (`src/app/marketing/ctaCopy.ts`), the offer
+   titles and descriptions (`meta.ts`), the pricing and free-CRM pages (`content/pricing.ts`,
+   `content/freeCrm.ts`), `llms.ts`, and the sign-up form (`login.offerBadge` in
+   `src/app/i18n/locales/*/messages.ts`). `freeForNow.test.tsx` fails until its expectations
+   change with them. Bump `lastmod` and redraw the OG images.
+4. Replace `afterOffer` in `content/pricing.ts` (and the pricing meta in `meta.ts`) with the
+   real plans, and add an `offers` with the price in `softwareApplicationJsonLd` (`jsonld.ts`).
+
+From that midnight on it ends by itself. Everything asks `isLaunchOfferActive()` in
+`src/app/lib/launchOffer.ts`:
 
 - the prerender, run at each deploy, leaves the offer out once it has ended;
 - the browser checks again with its own clock when the app starts, and `index.html` hides
-  every `[data-launch-offer]` element before the first paint from 1 January 2027, so HTML built
-  in 2026 never shows a stale offer to a visitor;
-- `deploy.yml` redeploys `main` at 00:07 in Zurich on 1 January, so the static HTML that
-  crawlers read loses it too. (GitHub turns scheduled workflows off after 60 days without a
-  commit; any push to `main` after New Year does the same job.)
+  every `[data-launch-offer]` element before the first paint, so HTML built before the end
+  never shows a stale offer to a visitor;
+- the first deploy after the end takes it out of the static HTML that crawlers read: any push
+  to `main`, **Run workflow** on `deploy.yml`, or a `schedule` added there for that night.
 
-From 1 January 2027 the pricing pages show their `afterOffer` words ("ask us for the current
-pricing"), the French and German home pages their former H1 ("Le CRM suisse qui gère votre
-club et vos ventes", "Das Schweizer CRM für Ihren Club und Ihren Vertrieb"), and every title
-and description its plain wording. **Owner to-do before 2027:** decide the 2027 pricing, announce it well before
-31 December as the pages promise, and replace `afterOffer` in
-`src/app/marketing/content/pricing.ts` (and the pricing meta in `meta.ts`) with the real
-plans. When a real price exists, add an `offers` with it in `softwareApplicationJsonLd`
-(`src/app/marketing/jsonld.ts`).
+The pricing pages then show their `afterOffer` words, the French and German home pages their
+plain H1 ("Le CRM suisse qui gère votre club et vos ventes", "Das Schweizer CRM für Ihren Club
+und Ihren Vertrieb"), and every title and description its plain wording.
 
 ## What was done
 
@@ -144,7 +155,7 @@ URLs; it never fails a deploy. `llms.txt` describes the site for AI search, buil
    request indexing.
 3. **Bing Webmaster Tools**: import the site from Search Console, or verify with
    `VITE_BING_SITE_VERIFICATION`; submit the sitemap. IndexNow then keeps Bing current.
-4. **Pricing for 2027**: see "Before 2027" above.
+4. **A price, once there is one**: see "Ending the offer" above.
 5. **Backlinks** (the biggest off-site lever for a new domain):
    - a link from Pavillon 46's website (e.g. "Member management by CadenceE" in its footer,
      to `https://www.cadencee.ai/` or `/fr`);
@@ -208,7 +219,7 @@ listed under "Further reading" on the topic pages named in its `topics`.
 
 | Page | English | French | German |
 |---|---|---|---|
-| Home | Swiss CRM, CRM for private clubs, CRM for sales teams (until 2027: free Swiss CRM) | CRM suisse, CRM club privé (until 2027: CRM gratuit) | Schweizer CRM, CRM für Privatclubs (until 2027: kostenloses CRM) |
+| Home | Swiss CRM, CRM for private clubs, CRM for sales teams (during the offer: free Swiss CRM) | CRM suisse, CRM club privé (during the offer: CRM gratuit) | Schweizer CRM, CRM für Privatclubs (during the offer: kostenloses CRM) |
 | Features | CRM features, club management software | fonctionnalités CRM, logiciel de gestion de club | CRM-Funktionen, Clubsoftware |
 | Private clubs | CRM for private members' clubs, members club software | CRM pour club privé, club de membres | CRM für Privatclubs, Members' Club Software |
 | Membership | membership management software, member renewals | logiciel de gestion des membres, gestion des adhésions | Mitgliederverwaltung Software, Mitgliederverwaltung Club |
@@ -220,7 +231,7 @@ listed under "Further reading" on the topic pages named in its `topics`.
 | Email | email automation CRM, newsletters, sequences | CRM automatisation e-mails, newsletter | E-Mail-Automatisierung CRM, Newsletter |
 | AI | AI CRM assistant, AI sales writer, Claude | assistant IA CRM | KI-Assistent CRM, KI-Texter |
 | Pricing | CadenceE pricing, CRM price | tarifs CRM, prix CRM | CRM Preise, CRM Kosten |
-| Free CRM (until 2027) | free CRM, free CRM software, free CRM Switzerland, free CRM for clubs, free membership management software, free sales CRM | CRM gratuit, logiciel CRM gratuit, CRM gratuit Suisse, CRM gratuit pour club / association | kostenloses CRM, CRM kostenlos, CRM Software kostenlos, kostenloses CRM Schweiz, Mitgliederverwaltung kostenlos |
+| Free CRM (during the offer) | free CRM, free CRM software, free CRM Switzerland, free CRM for clubs, free membership management software, free sales CRM | CRM gratuit, logiciel CRM gratuit, CRM gratuit Suisse, CRM gratuit pour club / association | kostenloses CRM, CRM kostenlos, CRM Software kostenlos, kostenloses CRM Schweiz, Mitgliederverwaltung kostenlos |
 
 | Guide: run a club | how to run a private members club, members club management | gérer un club privé, gestion d'un club de membres | Privatclub führen, Clubverwaltung |
 | Guide: member retention | membership renewal, member retention strategies | renouvellement des adhésions, fidélisation des membres | Mitgliederbindung, Mitgliedschaft verlängern |

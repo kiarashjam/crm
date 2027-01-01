@@ -22,7 +22,7 @@ export function languagePage(lang: SiteLang, content: LanguageContent) {
     }
     const words = content.pages[id];
     if (!words) throw new Error(`No ${lang} content for marketing page "${id}"`);
-    // The launch offer ends on 31 December 2026: a page about it then says what is true after.
+    // Once the launch offer has ended, a page about it says what is true after.
     const page = words.afterOffer && !isLaunchOfferActive(Date.now()) ? { ...words, ...words.afterOffer } : words;
     return <MarketingPage id={id} lang={lang} content={page} template={content.template} />;
   }

@@ -14,6 +14,9 @@ import { NotFound } from './NotFound';
 import { MARKETING_PAGES, PUBLIC_PAGES, matchMarketingPath } from './routes';
 import { SITE_LANGS } from './site';
 
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
+
 const BY_LANG = { en: MarketingPageEn, fr: MarketingPageFr, de: MarketingPageDe };
 
 function renderPath(path: string): string {
