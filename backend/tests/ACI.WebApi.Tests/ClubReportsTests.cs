@@ -477,7 +477,8 @@ public class ClubReportsTests
             db.ClubEventRegistrations.AddRange(
                 new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = club.Org, EventId = gala.Id, Name = "Anna", Status = RegistrationStatuses.Reserved, RegisteredAtUtc = now, CreatedAtUtc = now, UpdatedAtUtc = now },
                 new ClubEventRegistration { Id = Guid.NewGuid(), OrganizationId = club.Org, EventId = gala.Id, Name = "Bruno", Status = RegistrationStatuses.Waitlisted, RegisteredAtUtc = now, CreatedAtUtc = now, UpdatedAtUtc = now });
-            var joined = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(3).AddYears(-5).ToDateTime(new TimeOnly(10, 0)), ZurichZone);
+            // Four years, so that it is the same day when that is a 29 February.
+            var joined = TimeZoneInfo.ConvertTimeToUtc(today.AddDays(3).AddYears(-4).ToDateTime(new TimeOnly(10, 0)), ZurichZone);
             db.ClubMembers.AddRange(
                 new ClubMember { Id = Guid.NewGuid(), OrganizationId = club.Org, OwnerUserId = club.OwnerId, FirstName = "Clara", LastName = "Meier", Email = "clara@example.ch", Tier = "Gold", Status = "Active", JoinedAtUtc = joined },
                 new ClubMember { Id = Guid.NewGuid(), OrganizationId = club.Org, OwnerUserId = club.OwnerId, FirstName = "Dora", LastName = "Lapsed", Email = "dora@example.ch", Tier = "Gold", Status = "Lapsed", JoinedAtUtc = joined },
@@ -504,7 +505,7 @@ public class ClubReportsTests
         var anniversaries = day.GetProperty("anniversaries").EnumerateArray().ToList();
         anniversaries.Should().ContainSingle("a lapsed member's day and a new member's first weeks are not anniversaries");
         anniversaries[0].GetProperty("firstName").GetString().Should().Be("Clara");
-        anniversaries[0].GetProperty("years").GetInt32().Should().Be(5);
+        anniversaries[0].GetProperty("years").GetInt32().Should().Be(4);
         anniversaries[0].GetProperty("date").GetString().Should().Be(today.AddDays(3).ToString("yyyy-MM-dd"));
     }
 }

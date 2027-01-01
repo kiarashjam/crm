@@ -279,12 +279,13 @@ public class AssistantClubChangesTests
         // The card of a renewed membership stays at its old end, and says the new one.
         var renewed = Items(await AnswerAsync(await claude.PostAsync("/api/assistant/look/club", Body(new { what = "renewals" })))).ToDictionary(c => c.GetProperty("memberId").GetGuid());
         var ends = await world.App.Services.Read(db => db.ClubMembers.Single(m => m.Id == anna).RenewsAtUtc);
+        var until = TimeZoneInfo.ConvertTimeFromUtc(ends, LookWorld.Zurich).ToString("yyyy-MM-dd");
         $"{renewed[anna].GetProperty("stage")}, {renewed[anna].GetProperty("ends")}, {renewed[anna].GetProperty("renewedUntil")}, by {renewed[anna].GetProperty("markedBy")}".Should()
-            .Be($"Renewed, {cards[anna].GetProperty("ends")}, {ends:yyyy-MM-dd}, by {ClaudeDoor.Owner}");
+            .Be($"Renewed, {cards[anna].GetProperty("ends")}, {until}, by {ClaudeDoor.Owner}");
         // Renewed again: the earlier card keeps the end that it was renewed to.
         await world.App.ChangeAsync(db => { var her = db.ClubMembers.Single(m => m.Id == anna); her.RenewsAtUtc = her.RenewsAtUtc.AddYears(1); });
         var twice = Items(await AnswerAsync(await claude.PostAsync("/api/assistant/look/club", Body(new { what = "renewals" })))).First(c => c.GetProperty("memberId").GetGuid() == anna);
-        twice.GetProperty("renewedUntil").GetString().Should().Be($"{ends:yyyy-MM-dd}", "that is what this card was renewed to");
+        twice.GetProperty("renewedUntil").GetString().Should().Be(until, "that is what this card was renewed to");
         await world.App.ChangeAsync(db => db.ClubMembers.Single(m => m.Id == anna).RenewsAtUtc = ends);
         foreach (var name in new[] { "renewedUntil", "markedBy", "markedAt", "lastContactIs" }) renewed[beat].TryGetProperty(name, out var none).Should().Be(none.ValueKind == JsonValueKind.Null, name);
         await world.App.ChangeAsync(db => db.ClubMembers.Single(m => m.Id == beat).Status = "Resigned");

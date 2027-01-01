@@ -48,10 +48,11 @@ public static class LookWorld
         return colleague.In(club);
     }
 
+    /// <summary>A member who joined on this day four years ago, which a 29 February has too.</summary>
     public static Task<Guid> MemberAsync(HttpClient owner, string first, DateTime? renews = null) => IdAsync(owner.PostAsync("/api/members", Body(new
     {
         firstName = first, lastName = "Keller", email = $"{first.ToLowerInvariant()}@example.com", tier = "Gold", status = "Active",
-        joinedAtUtc = Now.AddYears(-2), renewsAtUtc = renews ?? Now.AddDays(300), duesAmount = 777,
+        joinedAtUtc = Now.AddYears(-4), renewsAtUtc = renews ?? Now.AddDays(300), duesAmount = 777,
     })));
 
     public static Task<Guid> SpaceAsync(HttpClient owner, string name, int capacity, string mode = "Exclusive", decimal deposit = 0, bool active = true) =>

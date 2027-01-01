@@ -568,6 +568,8 @@ public class AssistantClubTests
         await using var app = new CustomWebApplicationFactory();
         var (owner, club) = await ClubAsync(app);
         var today = RegionalSettings.TodayIn(Zurich, Now);
+        // Only whole leap years before a 29 February has somebody joined on that day.
+        int Years(int on, int years) => today.AddDays(on) is { Month: 2, Day: 29 } ? (years + 3) / 4 * 4 : years;
         await app.ChangeAsync(db =>
         {
             var ownerId = db.Organizations.Single(o => o.Id == club).OwnerUserId;
@@ -576,20 +578,20 @@ public class AssistantClubTests
                 {
                     Id = Guid.NewGuid(), OrganizationId = club, OwnerUserId = ownerId, FirstName = first, LastName = "Keller", Email = $"{first}@example.com", Tier = "Gold", Status = status,
                     // Shortly after midnight in Zurich: the day before in UTC.
-                    JoinedAtUtc = RegionalSettings.StartOfDayUtc(today.AddDays(on).AddYears(-years), Zurich).AddMinutes(20), RenewsAtUtc = Day(90),
+                    JoinedAtUtc = RegionalSettings.StartOfDayUtc(today.AddDays(on).AddYears(-Years(on, years)), Zurich).AddMinutes(20), RenewsAtUtc = Day(90),
                 });
         });
         async Task<List<string>> Said(object asked) => Items(await LookAsync(owner, asked)).Select(a => $"{a.GetProperty("name")}, {a.GetProperty("on")}: {a.GetProperty("years")}").ToList();
 
-        (await Said(new { what = "anniversaries" })).Should().Equal($"Anna Keller, {Named(0)}: 2", $"Beat Keller, {Named(13)}: 1");
+        var (anna, beat, carla, dora) = (Years(0, 2), $"Beat Keller, {Named(13)}: {Years(13, 1)}", $"Carla Keller, {Named(14)}: {Years(14, 3)}", $"Dora Keller, {Named(40)}: {Years(40, 5)}");
+        (await Said(new { what = "anniversaries" })).Should().Equal($"Anna Keller, {Named(0)}: {anna}", beat);
         var answer = await LookAsync(owner, new { what = "anniversaries" });
         (answer.GetProperty("from").GetDateTime(), answer.GetProperty("to").GetDateTime()).Should().Be((Day(0), Day(14)), "how far the list goes has to be said");
-        (await Said(new { what = "anniversaries", from = Named(14), to = Named(60) })).Should().Equal($"Carla Keller, {Named(14)}: 3", $"Dora Keller, {Named(40)}: 5");
-        (await Said(new { what = "anniversaries", from = Named(13), to = Named(13) })).Should().Equal(new[] { $"Beat Keller, {Named(13)}: 1" }, "Carla has hers the day after");
+        (await Said(new { what = "anniversaries", from = Named(14), to = Named(60) })).Should().Equal(carla, dora);
+        (await Said(new { what = "anniversaries", from = Named(13), to = Named(13) })).Should().Equal(new[] { beat }, "Carla has hers the day after");
         // Anna had hers today, so her next one counts a year more. Emil is paused, and Fritz has not been here a year by then.
         var nextYear = $"{today.AddYears(1):yyyy-MM-dd}";
-        (await Said(new { what = "anniversaries", from = Named(1), to = nextYear })).Should().Equal(
-            $"Beat Keller, {Named(13)}: 1", $"Carla Keller, {Named(14)}: 3", $"Dora Keller, {Named(40)}: 5", $"Anna Keller, {nextYear}: 3");
+        (await Said(new { what = "anniversaries", from = Named(1), to = nextYear })).Should().Equal(beat, carla, dora, $"Anna Keller, {nextYear}: {anna + 1}");
     }
 
     [Fact]

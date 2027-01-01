@@ -292,7 +292,7 @@ public class AssistantLeadsTests
         {
             var row = answer.GetProperty("items").EnumerateArray().Single(l => l.GetProperty("name").GetString() == lead);
             return row.GetProperty("askedIn") is { ValueKind: JsonValueKind.Object } entry
-                ? $"{entry.GetProperty("what")} of {entry.GetProperty("when").GetDateTime():yyyy-MM-dd}, {(entry.GetProperty("fromOutside").GetBoolean() ? "from outside" : entry.GetProperty("who"))}: {entry.GetProperty("text")}"
+                ? $"{entry.GetProperty("what")} of {RegionalSettings.TodayIn(RegionalSettings.ZoneOf(null), entry.GetProperty("when").GetDateTime()):yyyy-MM-dd}, {(entry.GetProperty("fromOutside").GetBoolean() ? "from outside" : entry.GetProperty("who"))}: {entry.GetProperty("text")}"
                 : null;
         }
     }

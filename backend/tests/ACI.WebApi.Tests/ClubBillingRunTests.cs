@@ -145,14 +145,16 @@ public class ClubBillingRunTests
         preview.GetProperty("amountByCurrency").GetProperty("CHF").GetDecimal().Should().Be(300);
 
         await BillingSettingsAsync(client, new { automaticBilling = true });
-        (await RunDailyAsync(factory)).Should().Be(1, "one workspace has automatic billing on");
-        (await ChargesAsync(client, memberId)).Select(c => Utc(c.GetProperty("billingPeriodStartUtc")))
-            .Should().Equal(MonthStart(2), MonthStart(1), MonthStart(0));
+        var at = RunTime();
+        (await RunDailyAsync(factory, at)).Should().Be(1, "one workspace has automatic billing on");
+        // On the last evening of a month the run is dated three in the morning (see RunTime), when the next month has started.
+        DateTime[] started = at < MonthStart(-1) ? [MonthStart(2), MonthStart(1), MonthStart(0)] : [MonthStart(2), MonthStart(1), MonthStart(0), MonthStart(-1)];
+        (await ChargesAsync(client, memberId)).Select(c => Utc(c.GetProperty("billingPeriodStartUtc"))).Should().Equal(started);
         (await ChargesAsync(other, theirMember)).Should().BeEmpty("the other club did not turn automatic billing on");
 
         (await RunDailyAsync(factory)).Should().Be(0, "today's run is done");
         await Json(await client.PostAsync("/api/billing/run", null), "bill what is due now");
-        (await ChargesAsync(client, memberId)).Should().HaveCount(3, "every period is billed once, however often billing runs");
+        (await ChargesAsync(client, memberId)).Should().HaveCount(started.Length, "every period is billed once, however often billing runs");
 
         var runs = (await Json(await client.GetAsync("/api/billing/runs"), "runs")).EnumerateArray().ToList();
         runs.Select(r => r.GetProperty("trigger").GetString()).Should().BeEquivalentTo(["manual", "schedule"], "one run went by hand and one on schedule");
@@ -164,7 +166,7 @@ public class ClubBillingRunTests
         var daily = runs.Single(r => r.GetProperty("trigger").GetString() == "schedule");
         daily.GetProperty("status").GetString().Should().Be("succeeded");
         (daily.GetProperty("subscriptionsBilled").GetInt32(), daily.GetProperty("chargesPosted").GetInt32(), daily.GetProperty("amountBilled").GetDecimal())
-            .Should().Be((1, 3, 300m));
+            .Should().Be((1, started.Length, 100m * started.Length));
         daily.GetProperty("steps").EnumerateArray().Select(x => x.GetString()).Should().Contain("billing");
         (await Json(await other.GetAsync("/api/billing/runs"), "the other club's runs")).GetArrayLength().Should().Be(0, "a club sees its own runs only");
     }
