@@ -51,7 +51,9 @@ Once a price is decided:
    titles and descriptions (`meta.ts`), the pricing and free-CRM pages (`content/pricing.ts`,
    `content/freeCrm.ts`), `llms.ts`, and the sign-up form (`login.offerBadge` in
    `src/app/i18n/locales/*/messages.ts`). `freeForNow.test.tsx` fails until its expectations
-   change with them. Bump `lastmod` and redraw the OG images.
+   change with them. Bump `lastmod`, and redraw the OG images with a new ending
+   (`OFFER_IMAGE` in `seo.ts`): a service that shows a link's picture remembers it by its
+   address, and would go on showing the old one.
 4. Replace `afterOffer` in `content/pricing.ts` (and the pricing meta in `meta.ts`) with the
    real plans, and add an `offers` with the price in `softwareApplicationJsonLd` (`jsonld.ts`).
 

@@ -64,7 +64,8 @@ function RecordFields({ entityType, recordId, className }: CustomFieldsCardProps
   const dirty = Object.keys(changes).length > 0;
   const missing = definitions.fields.filter((f) => f.required && isEmptyValue(values[f.key]) && !isEmptyValue(initial[f.key]));
 
-  // A field put back to what is stored is no change any more.
+  // A field put back to what is stored is no change any more. A checkbox nobody had answered
+  // yet has no way back: ticked and unticked again, it now says No.
   const setField = (key: string, value: CustomFieldValue) => {
     setEdits((prev) => changedValues(initial, { ...initial, ...prev, [key]: value }));
   };

@@ -92,8 +92,8 @@ describe('the offer on the site, before and after its end', () => {
     const og = (path: string, now: number) => headForPath(path, now).metas.find((m) => m.property === 'og:image')?.content;
     const during = Date.parse('2026-11-25T12:00:00Z');
     const after = Date.parse('2027-02-01T12:00:00Z');
-    expect(og('/', during)).toBe('https://www.cadencee.ai/og/home-en-offer.png');
-    expect(og('/de/preise', during)).toBe('https://www.cadencee.ai/og/pricing-de-offer.png');
+    expect(og('/', during)).toBe('https://www.cadencee.ai/og/home-en-free-for-now.png');
+    expect(og('/de/preise', during)).toBe('https://www.cadencee.ai/og/pricing-de-free-for-now.png');
     expect(og('/sales-crm', during)).toBe('https://www.cadencee.ai/og/sales-en.png');
     expect(og('/', after)).toBe('https://www.cadencee.ai/og/home-en.png');
   });

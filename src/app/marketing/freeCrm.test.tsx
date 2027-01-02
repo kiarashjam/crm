@@ -80,13 +80,13 @@ describe('the free-CRM page in the manifest and the head', () => {
   });
 
   it('shows the offer image while the offer runs, the plain one after, and both images say the right words', () => {
-    expect(ogImage('/free-crm', DURING)).toBe('https://www.cadencee.ai/og/free-crm-en-offer.png');
+    expect(ogImage('/free-crm', DURING)).toBe('https://www.cadencee.ai/og/free-crm-en-free-for-now.png');
     expect(ogImage('/de/kostenloses-crm', AFTER)).toBe('https://www.cadencee.ai/og/free-crm-de.png');
     const specs = ogImageSpecs();
     for (const lang of SITE_LANGS) {
       const words = CONTENT[lang].pages['free-crm']!;
       const plain = specs.find((s) => s.path === `/og/free-crm-${lang}.png`);
-      const offer = specs.find((s) => s.path === `/og/free-crm-${lang}-offer.png`);
+      const offer = specs.find((s) => s.path === `/og/free-crm-${lang}-free-for-now.png`);
       expect(plain).toMatchObject({ title: words.afterOffer?.h1, accent: words.afterOffer?.h1Accent });
       expect(plain?.badge).toBeUndefined();
       expect(offer).toMatchObject({ title: words.h1, accent: words.h1Accent });
@@ -219,11 +219,11 @@ describe('the French and German home pages', () => {
 
   it('draw the free H1 on their offer OG image and the plain one on the other', () => {
     const specs = ogImageSpecs();
-    expect(specs.find((s) => s.path === '/og/home-fr-offer.png')?.title).toMatch(/gratuit/);
+    expect(specs.find((s) => s.path === '/og/home-fr-free-for-now.png')?.title).toMatch(/gratuit/);
     expect(specs.find((s) => s.path === '/og/home-fr.png')?.title).not.toMatch(/gratuit/);
-    expect(specs.find((s) => s.path === '/og/home-de-offer.png')?.title).toMatch(/kostenlose/);
+    expect(specs.find((s) => s.path === '/og/home-de-free-for-now.png')?.title).toMatch(/kostenlose/);
     expect(specs.find((s) => s.path === '/og/home-de.png')?.title).not.toMatch(/kostenlos/);
-    expect(specs.find((s) => s.path === '/og/home-en-offer.png')?.accent).toBe('One free Swiss CRM.');
+    expect(specs.find((s) => s.path === '/og/home-en-free-for-now.png')?.accent).toBe('One free Swiss CRM.');
     expect(specs.find((s) => s.path === '/og/home-en.png')?.accent).toBe('One Swiss CRM.');
   });
 });
