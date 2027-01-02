@@ -38,7 +38,12 @@ const NO_VALUES: CustomFieldValues = {};
  * sends only the fields that changed, so two people editing different fields of one record
  * do not undo each other.
  */
-export default function CustomFieldsCard({ entityType, recordId, className }: CustomFieldsCardProps) {
+export default function CustomFieldsCard(props: CustomFieldsCardProps) {
+  // Keyed by record: what somebody has not saved on one never shows on the next.
+  return <RecordFields key={`${props.entityType}:${props.recordId}`} {...props} />;
+}
+
+function RecordFields({ entityType, recordId, className }: CustomFieldsCardProps) {
   const may = useMay();
   // A member's values are club work; any other record's, records.edit — as the server asks.
   const canEdit = may(entityType === 'member' ? PERMISSION.ClubMembers : PERMISSION.EditRecords);
@@ -47,34 +52,37 @@ export default function CustomFieldsCard({ entityType, recordId, className }: Cu
   const definitions = useFieldDefinitions(entityType);
   const stored = useFieldValues(entityType, recordId, definitions.fields.length > 0);
   const initial = stored.data ?? NO_VALUES;
-  const [values, setValues] = useState<CustomFieldValues>(initial);
   const [saving, setSaving] = useState(false);
 
-  // A fresh read (after a save elsewhere, or the first one) replaces what is shown, unless
-  // the person is in the middle of changing it.
-  const [editing, setEditing] = useState(false);
-  useEffect(() => { if (!editing) setValues(initial); }, [initial, editing]);
+  // Only what the person is changing is kept here, and laid over what is stored. So the first
+  // read shows at once, and a field somebody else changed meanwhile shows as it is now and is
+  // not sent back as it was.
+  const [edits, setEdits] = useState<CustomFieldValues>(NO_VALUES);
+  const values = useMemo(() => ({ ...initial, ...edits }), [initial, edits]);
 
   const changes = useMemo(() => changedValues(initial, values), [initial, values]);
   const dirty = Object.keys(changes).length > 0;
   const missing = definitions.fields.filter((f) => f.required && isEmptyValue(values[f.key]) && !isEmptyValue(initial[f.key]));
 
+  // A field put back to what is stored is no change any more. A checkbox nobody had answered
+  // yet has no way back: ticked and unticked again, it now says No.
   const setField = (key: string, value: CustomFieldValue) => {
-    setEditing(true);
-    setValues((prev) => ({ ...prev, [key]: value }));
+    setEdits((prev) => changedValues(initial, { ...initial, ...prev, [key]: value }));
   };
 
   const save = async () => {
     setSaving(true);
     try {
       await saveFieldValues(entityType, recordId, changes);
-      const merged = { ...initial };
-      for (const [key, value] of Object.entries(changes)) {
-        if (isEmptyValue(value)) delete merged[key];
-        else merged[key] = value;
-      }
-      client.setQueryData(queryKeys.customFields.values(ws, entityType, recordId), merged);
-      setEditing(false);
+      client.setQueryData<CustomFieldValues>(queryKeys.customFields.values(ws, entityType, recordId), (now) => {
+        const merged = { ...(now ?? initial) };
+        for (const [key, value] of Object.entries(changes)) {
+          if (isEmptyValue(value)) delete merged[key];
+          else merged[key] = value;
+        }
+        return merged;
+      });
+      setEdits(NO_VALUES);
       toast.success('Custom fields saved');
     } catch (err) {
       toast.error(err instanceof Error && err.message ? err.message : 'The custom fields could not be saved');
@@ -97,7 +105,7 @@ export default function CustomFieldsCard({ entityType, recordId, className }: Cu
         </h3>
         {dirty && canEdit && (
           <div className="flex items-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => { setValues(initial); setEditing(false); }} disabled={saving} className="h-7 text-xs">
+            <Button size="sm" variant="ghost" onClick={() => setEdits(NO_VALUES)} disabled={saving} className="h-7 text-xs">
               Undo
             </Button>
             <Button size="sm" onClick={save} disabled={saving || missing.length > 0} className="h-7 gap-1 text-xs">

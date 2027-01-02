@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import de from './content/de';
 import en from './content/en';
 import fr from './content/fr';
@@ -6,6 +6,9 @@ import type { LanguageContent, PageContent } from './content/types';
 import { PAGE_META, PUBLIC_PAGE_META, pageMeta } from './meta';
 import { LANDING_PAGE_IDS, MARKETING_PAGES, MARKETING_PAGE_IDS } from './routes';
 import { SITE_LANGS, type SiteLang } from './site';
+
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const CONTENT: Record<SiteLang, LanguageContent> = { en, fr, de };
 /** The pages laid out from PageContent: every one but the guides and their index (guides.test.ts). */
@@ -58,11 +61,11 @@ describe('titles and descriptions', () => {
     for (const lang of SITE_LANGS) {
       for (const id of MARKETING_PAGE_IDS) {
         const after = pageMeta(lang, id, AFTER_OFFER);
-        expect(`${after.title} ${after.description}`).not.toMatch(/2026/);
+        expect(`${after.title} ${after.description}`).not.toMatch(/for now|pour le moment|zurzeit/i);
       }
     }
-    expect(pageMeta('en', 'home', DURING_OFFER).description).toMatch(/Free until end of 2026/);
-    expect(pageMeta('en', 'pricing', DURING_OFFER).title).toMatch(/Free Until 31 December 2026/);
+    expect(pageMeta('en', 'home', DURING_OFFER).description).toMatch(/Free for now/);
+    expect(pageMeta('en', 'pricing', DURING_OFFER).title).toMatch(/Free for Now/);
   });
 
   it('lead the home titles with "free" while the offer runs, and drop it after', () => {
@@ -74,7 +77,7 @@ describe('titles and descriptions', () => {
   });
 
   it('end every topic page description with the offer while it runs', () => {
-    const SUFFIX: Record<SiteLang, string> = { en: 'Free until end of 2026.', fr: 'Gratuit jusqu’à fin 2026.', de: 'Kostenlos bis Ende 2026.' };
+    const SUFFIX: Record<SiteLang, string> = { en: 'Free for now.', fr: 'Gratuit pour le moment.', de: 'Zurzeit kostenlos.' };
     for (const lang of SITE_LANGS) {
       for (const id of [...LANDING_PAGE_IDS, 'free-crm'] as const) {
         expect(PAGE_META[lang][id].offerDescription, `${lang}/${id}`).toBeDefined();

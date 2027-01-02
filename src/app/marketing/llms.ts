@@ -2,7 +2,7 @@
 // assistants, in Markdown. Written at build by the prerender, so the launch offer appears
 // in it only while it runs.
 
-import { LAUNCH_OFFER_LAST_DAY, isLaunchOfferActive } from '@/app/lib/launchOffer';
+import { isLaunchOfferActive } from '@/app/lib/launchOffer';
 import { PAGE_META, pageMeta } from './meta';
 import { MARKETING_PAGES, marketingPath } from './routes';
 import { SITE_LANGS, absoluteUrl } from './site';
@@ -19,7 +19,7 @@ export function buildLlmsTxt(now: Date | number = Date.now()): string {
   ];
   if (offer) {
     lines.push(
-      `Pricing: launch offer. CadenceE is free until ${LAUNCH_OFFER_LAST_DAY} (31 December 2026) for everyone who signs up; every feature is included and no credit card is required. Pricing from 2027 will be announced well before then: ${absoluteUrl(marketingPath('pricing', 'en'))}`,
+      `Pricing: launch offer. CadenceE is free for now, with no end date set, for everyone who signs up; every feature is included and no credit card is required. If a price comes later, it will be announced well before it applies: ${absoluteUrl(marketingPath('pricing', 'en'))}`,
       '',
     );
   } else {

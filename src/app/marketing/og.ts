@@ -1,5 +1,5 @@
 // What each Open Graph image (1200×630, public/og/) says: generated once by
-// scripts/seo/og-images.mjs from these specs and committed. The head picks the -offer
+// scripts/seo/og-images.mjs from these specs and committed. The head picks the offer
 // image of the pages in OFFER_OG_PAGES (home, pricing, free CRM) only while the launch
 // offer runs.
 
@@ -22,7 +22,7 @@ export interface OgImageSpec {
   /** The title's last words, in the brand gradient. */
   accent?: string;
   footer: string;
-  /** The launch offer's badge, on the -offer images. */
+  /** The launch offer's badge, on the offer images. */
   badge?: string;
 }
 
@@ -30,7 +30,7 @@ const CONTENT: Record<SiteLang, LanguageContent> = { en, fr, de };
 
 /** The English home page is the animated Homepage, not a content entry: its words are here. */
 const EN_HOME = { kicker: 'Swiss CRM for private clubs and sales teams', title: 'Run your club. Close your sales.', accent: 'One Swiss CRM.' };
-/** Its H1 while the launch offer runs, on its -offer image. */
+/** Its H1 while the launch offer runs, on its offer image. */
 const EN_HOME_OFFER = { ...EN_HOME, accent: 'One free Swiss CRM.' };
 
 export function ogImageSpecs(): OgImageSpec[] {
@@ -50,8 +50,8 @@ export function ogImageSpecs(): OgImageSpec[] {
             : { kicker: words?.eyebrow ?? PAGE_META[lang][page.id].nav, title: words?.h1 ?? PAGE_META[lang][page.id].title, accent: words?.h1Accent };
       const footer = `www.cadencee.ai · ${SITE_STRINGS[lang].builtIn}`;
       // A page whose words change when the offer ends (pricing, the free-CRM page, the French
-      // and German home pages) says its offer words on the -offer image and its after-offer
-      // words on the plain one, which is the only one shown from 1 January 2027.
+      // and German home pages) says its offer words on the offer image and its after-offer
+      // words on the plain one, which is the only one shown once it has ended.
       const after = words?.afterOffer;
       const plain = after
         ? {

@@ -29,8 +29,8 @@
       })();
     </script>
     <script>
-      // The launch offer (src/app/lib/launchOffer.ts) ends on 1 January 2027, 00:00 in Zurich.
-      // HTML prerendered before then still carries it: hide it before the first paint.
+      // When the launch offer's end (src/app/lib/launchOffer.ts; Infinity while none is set) has
+      // passed, HTML prerendered before it still carries the offer: hide it before the first paint.
       if (Date.now() >= __LAUNCH_OFFER_ENDS_AT_MS__) document.documentElement.classList.add('launch-offer-ended');
     </script>
     <style>.launch-offer-ended [data-launch-offer]{display:none!important}</style>

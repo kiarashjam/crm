@@ -1,13 +1,16 @@
-// The pricing page, in each language: the launch offer (free until 31 December 2026) and,
+// The pricing page, in each language: the launch offer (free for now, with no end set) and,
 // for when it has ended, the words that replace it (afterOffer). The page never shows the
-// offer after the date: languagePage() swaps in afterOffer, and the head drops the offer.
+// offer after its end: languagePage() swaps in afterOffer, and the head drops the offer.
 //
-// Before 2027, replace afterOffer with the real pricing (docs/SEO.md, "Before 2027").
+// Once there is a price, afterOffer is where it goes (docs/SEO.md, "The launch offer").
 //
 // "No credit card required" is true: signing up asks for a name, an email address and a
 // password (POST /api/auth/register), then a workspace name; no payment details at all.
 
 import type { PageContent } from './types';
+
+/** A demo workspace with sample data, in the browser and with no account (as on the free-CRM page). */
+const DEMO = '/login?demo=1';
 
 const enIncluded: PageContent['sections'][number] = {
   heading: 'What is included',
@@ -35,9 +38,9 @@ const enData: PageContent['sections'][number] = {
 export const enPricing: PageContent = {
   eyebrow: 'Pricing',
   h1: 'CadenceE is free',
-  h1Accent: 'until 31 December 2026',
-  lead: 'Launch offer: every feature of CadenceE, for your whole team, at no cost until 31 December 2026. Sign up now and use it free for the whole period. Pricing from 2027 will be announced well before then.',
-  heroCardTitle: 'Included, free, until 31 December 2026',
+  h1Accent: 'for\u00a0now',
+  lead: 'Launch offer: every feature of CadenceE, for your whole team, at no cost for now. No end date is set. If a price comes later, we will announce it well before it applies.',
+  heroCardTitle: 'Included, and free for now',
   heroPoints: [
     'Every module: sales, club, billing, email and AI',
     'Your team, with roles and permissions',
@@ -48,16 +51,16 @@ export const enPricing: PageContent = {
   intro: {
     heading: 'One launch offer, everything included',
     paragraphs: [
-      'During the launch period there is a single plan, and it costs nothing. Every feature area of CadenceE is included until 31 December 2026: the sales side, the club side, billing and payments, email, reports and the AI assistant. It is not a trial that stops after a few days, and no feature is kept back for a higher tier.',
-      'Signing up asks for your name, your email address and a password, and then a name for your workspace. No credit card and no payment details are asked for. Pricing for 2027 will be announced well before the offer ends, so you can decide with time to spare.',
+      'There is a single plan, and for now it costs nothing. Every feature area of CadenceE is included: the sales side, the club side, billing and payments, email, reports and the AI assistant. It is not a trial that stops after a few days, and no feature is kept back for a higher tier.',
+      'Signing up asks for your name, your email address and a password, and then a name for your workspace. No credit card and no payment details are asked for. If CadenceE has a price one day, we will announce it well before it applies, so you can decide with time to spare.',
     ],
   },
   sections: [
     enIncluded,
     {
-      heading: 'What happens after 31 December 2026',
+      heading: 'Will CadenceE stay free?',
       paragraphs: [
-        'Pricing for 2027 will be announced well before the launch offer ends. Because no payment details are taken when you sign up, nothing can be charged automatically: you decide whether to continue once you know the price.',
+        'For now, yes: the launch offer has no end date. If that changes, we will announce the price well before it applies. Because no payment details are taken when you sign up, nothing can be charged automatically: you decide whether to continue once you know the price.',
       ],
     },
     enData,
@@ -88,9 +91,9 @@ export const enPricing: PageContent = {
   faq: {
     heading: 'Pricing questions',
     items: [
-      { q: 'How much does CadenceE cost?', a: 'Nothing until 31 December 2026. During the launch offer every feature is free for everyone who signs up. Pricing from 2027 will be announced well before then.' },
-      { q: 'Is it really free?', a: 'Yes. There is one plan during the launch period, with every feature area included, and no payment details are asked for when you sign up. More on what the [free CRM](page:free-crm) includes.' },
-      { q: 'What happens after 2026?', a: 'Pricing for 2027 will be announced well before the offer ends. Because no payment details are stored, nothing is charged automatically: you decide whether to continue.' },
+      { q: 'How much does CadenceE cost?', a: 'Nothing for now. Every feature is free for everyone who signs up, and no end date is set.' },
+      { q: 'Is it really free?', a: 'Yes. There is one plan, with every feature area included, and no payment details are asked for when you sign up. More on what the [free CRM](page:free-crm) includes.' },
+      { q: 'Will it stay free?', a: 'For now, yes. If a price comes later, we will announce it well before it applies. Because no payment details are stored, nothing is charged automatically: you decide whether to continue.' },
       { q: 'Do I need a credit card?', a: 'No. Signing up asks only for your name, your email address and a password, and then a name for your workspace.' },
       { q: 'Can I export my data?', a: 'Yes. Lists such as leads and activities export to CSV, the accounting export goes to Bexio or Abacus, and a privacy request exports everything held about a person, under the GDPR and the Swiss FADP.' },
       { q: 'Which features are included?', a: 'All of them: leads and sales, contracts with e-signature, membership, events and hospitality, billing and payments, email automation, reports and the AI assistant. See all [features](page:features).' },
@@ -99,12 +102,12 @@ export const enPricing: PageContent = {
   related: ['free-crm', 'features', 'private-clubs'],
   cta: {
     heading: 'Start free today',
-    text: 'Sign up now and use every feature of CadenceE free until 31 December 2026.',
+    text: 'Sign up now and use every feature of CadenceE, free for now and with no credit card.',
   },
   afterOffer: {
     h1: 'CadenceE pricing',
     h1Accent: 'for clubs and sales teams',
-    lead: 'The launch offer, free until 31 December 2026, has ended. Ask us for the current pricing, or sign in to your workspace.',
+    lead: 'The free launch offer has ended. Ask us for the current pricing, or sign in to your workspace.',
     heroCardTitle: 'What every workspace includes',
     heroPoints: [
       'Every module: sales, club, billing, email and AI',
@@ -115,7 +118,7 @@ export const enPricing: PageContent = {
     intro: {
       heading: 'Pricing',
       paragraphs: [
-        'CadenceE was free for everyone who signed up during its launch offer, until 31 December 2026. Ask us for the pricing that applies now.',
+        'CadenceE was free for everyone who signed up during its launch offer. Ask us for the pricing that applies now.',
       ],
     },
     sections: [enIncluded, enData],
@@ -126,6 +129,7 @@ export const enPricing: PageContent = {
       items: [
         { q: 'How much does CadenceE cost?', a: 'Ask us for the current pricing; we answer every request.' },
         { q: 'Do I need a credit card to sign up?', a: 'No. Signing up asks only for your name, your email address and a password, and then a name for your workspace.' },
+        { q: 'Can I try it without signing up?', a: `Yes. [Try the demo](${DEMO}): a demo workspace with sample data runs in your browser, with no account.` },
         { q: 'Can I export my data?', a: 'Yes. Lists such as leads and activities export to CSV, the accounting export goes to Bexio or Abacus, and a privacy request exports everything held about a person, under the GDPR and the Swiss FADP.' },
         { q: 'Which features are included?', a: 'All of them: leads and sales, contracts with e-signature, membership, events and hospitality, billing and payments, email automation, reports and the AI assistant. See all [features](page:features).' },
       ],
@@ -163,9 +167,9 @@ const frData: PageContent['sections'][number] = {
 export const frPricing: PageContent = {
   eyebrow: 'Tarifs',
   h1: 'CadenceE est gratuit',
-  h1Accent: 'jusqu’au 31 décembre 2026',
-  lead: 'Offre de lancement : toutes les fonctionnalités de CadenceE, pour toute votre équipe, sans frais jusqu’au 31 décembre 2026. Inscrivez-vous maintenant et profitez-en gratuitement pendant toute la période. Les tarifs à partir de 2027 seront annoncés bien avant.',
-  heroCardTitle: 'Inclus, gratuitement, jusqu’au 31 décembre 2026',
+  h1Accent: 'pour\u00a0le\u00a0moment',
+  lead: 'Offre de lancement : toutes les fonctionnalités de CadenceE, pour toute votre équipe, sans frais pour le moment. Aucune date de fin n’est fixée. Si CadenceE devient payant, nous annoncerons le prix bien avant.',
+  heroCardTitle: 'Inclus, et gratuit pour le moment',
   heroPoints: [
     'Tous les modules : vente, club, facturation, e-mails et IA',
     'Votre équipe, avec rôles et autorisations',
@@ -176,16 +180,16 @@ export const frPricing: PageContent = {
   intro: {
     heading: 'Une offre de lancement, tout compris',
     paragraphs: [
-      'Pendant la période de lancement, il n’existe qu’une seule formule, et elle est gratuite. Toutes les fonctionnalités de CadenceE sont incluses jusqu’au 31 décembre 2026 : la vente, la vie du club, la facturation et les paiements, les e-mails, les rapports et l’assistant IA. Ce n’est pas un essai qui s’arrête après quelques jours, et aucune fonctionnalité n’est réservée à une formule supérieure.',
-      'L’inscription demande votre nom, votre adresse e-mail et un mot de passe, puis un nom pour votre espace de travail. Aucune carte de crédit ni coordonnée de paiement n’est demandée. Les tarifs 2027 seront annoncés bien avant la fin de l’offre, pour que vous puissiez décider en toute tranquillité.',
+      'Il n’existe qu’une seule formule, et elle est gratuite pour le moment. Toutes les fonctionnalités de CadenceE sont incluses : la vente, la vie du club, la facturation et les paiements, les e-mails, les rapports et l’assistant IA. Ce n’est pas un essai qui s’arrête après quelques jours, et aucune fonctionnalité n’est réservée à une formule supérieure.',
+      'L’inscription demande votre nom, votre adresse e-mail et un mot de passe, puis un nom pour votre espace de travail. Aucune carte de crédit ni coordonnée de paiement n’est demandée. Si CadenceE devient payant un jour, nous annoncerons le prix bien avant, pour que vous puissiez décider en toute tranquillité.',
     ],
   },
   sections: [
     frIncluded,
     {
-      heading: 'Et après le 31 décembre 2026 ?',
+      heading: 'CadenceE restera-t-il gratuit ?',
       paragraphs: [
-        'Les tarifs 2027 seront annoncés bien avant la fin de l’offre de lancement. Comme aucune coordonnée de paiement n’est enregistrée à l’inscription, rien ne peut être prélevé automatiquement : vous décidez de continuer une fois le prix connu.',
+        'Pour le moment, oui : l’offre de lancement n’a pas de date de fin. Si cela change, nous annoncerons le prix bien avant. Comme aucune coordonnée de paiement n’est enregistrée à l’inscription, rien ne peut être prélevé automatiquement : vous décidez de continuer une fois le prix connu.',
       ],
     },
     frData,
@@ -216,9 +220,9 @@ export const frPricing: PageContent = {
   faq: {
     heading: 'Questions sur les tarifs',
     items: [
-      { q: 'Combien coûte CadenceE ?', a: 'Rien jusqu’au 31 décembre 2026. Pendant l’offre de lancement, toutes les fonctionnalités sont gratuites pour toute personne qui s’inscrit. Les tarifs à partir de 2027 seront annoncés bien avant.' },
-      { q: 'Est-ce vraiment gratuit ?', a: 'Oui. Il n’y a qu’une formule pendant la période de lancement, avec toutes les fonctionnalités, et aucune coordonnée de paiement n’est demandée à l’inscription. Plus de détails sur notre [CRM gratuit](page:free-crm).' },
-      { q: 'Que se passe-t-il après 2026 ?', a: 'Les tarifs 2027 seront annoncés bien avant la fin de l’offre. Comme aucune coordonnée de paiement n’est enregistrée, rien n’est prélevé automatiquement : vous décidez de continuer ou non.' },
+      { q: 'Combien coûte CadenceE ?', a: 'Rien pour le moment. Toutes les fonctionnalités sont gratuites pour toute personne qui s’inscrit, et aucune date de fin n’est fixée.' },
+      { q: 'Est-ce vraiment gratuit ?', a: 'Oui. Il n’y a qu’une formule, avec toutes les fonctionnalités, et aucune coordonnée de paiement n’est demandée à l’inscription. Plus de détails sur notre [CRM gratuit](page:free-crm).' },
+      { q: 'Est-ce que cela restera gratuit ?', a: 'Pour le moment, oui. Si CadenceE devient payant, nous annoncerons le prix bien avant. Comme aucune coordonnée de paiement n’est enregistrée, rien n’est prélevé automatiquement : vous décidez de continuer ou non.' },
       { q: 'Faut-il une carte de crédit ?', a: 'Non. L’inscription demande seulement votre nom, votre adresse e-mail et un mot de passe, puis un nom pour votre espace de travail.' },
       { q: 'Puis-je exporter mes données ?', a: 'Oui. Les listes comme les prospects et les activités s’exportent en CSV, l’export comptable part vers Bexio ou Abacus, et une demande d’accès exporte tout ce qui concerne une personne, selon le RGPD et la nLPD.' },
       { q: 'Quelles fonctionnalités sont incluses ?', a: 'Toutes : prospects et ventes, contrats en signature électronique, membres, événements et hôtellerie-restauration, facturation et paiements, automatisation des e-mails, rapports et assistant IA. Voir toutes les [fonctionnalités](page:features).' },
@@ -227,12 +231,12 @@ export const frPricing: PageContent = {
   related: ['free-crm', 'features', 'private-clubs'],
   cta: {
     heading: 'Commencez gratuitement dès aujourd’hui',
-    text: 'Inscrivez-vous maintenant et utilisez toutes les fonctionnalités de CadenceE gratuitement jusqu’au 31 décembre 2026.',
+    text: 'Inscrivez-vous maintenant et utilisez toutes les fonctionnalités de CadenceE, gratuites pour le moment et sans carte de crédit.',
   },
   afterOffer: {
     h1: 'Les tarifs de CadenceE',
     h1Accent: 'pour clubs et équipes de vente',
-    lead: 'L’offre de lancement, gratuite jusqu’au 31 décembre 2026, est terminée. Demandez-nous les tarifs actuels, ou connectez-vous à votre espace de travail.',
+    lead: 'L’offre de lancement gratuite est terminée. Demandez-nous les tarifs actuels, ou connectez-vous à votre espace de travail.',
     heroCardTitle: 'Ce que comprend chaque espace de travail',
     heroPoints: [
       'Tous les modules : vente, club, facturation, e-mails et IA',
@@ -243,7 +247,7 @@ export const frPricing: PageContent = {
     intro: {
       heading: 'Tarifs',
       paragraphs: [
-        'CadenceE était gratuit pour toutes les personnes inscrites pendant son offre de lancement, jusqu’au 31 décembre 2026. Demandez-nous les tarifs qui s’appliquent aujourd’hui.',
+        'CadenceE était gratuit pour toutes les personnes inscrites pendant son offre de lancement. Demandez-nous les tarifs qui s’appliquent aujourd’hui.',
       ],
     },
     sections: [frIncluded, frData],
@@ -254,6 +258,7 @@ export const frPricing: PageContent = {
       items: [
         { q: 'Combien coûte CadenceE ?', a: 'Demandez-nous les tarifs actuels ; nous répondons à chaque demande.' },
         { q: 'Faut-il une carte de crédit pour s’inscrire ?', a: 'Non. L’inscription demande seulement votre nom, votre adresse e-mail et un mot de passe, puis un nom pour votre espace de travail.' },
+        { q: 'Puis-je essayer sans m’inscrire ?', a: `Oui. [Essayez la démo](${DEMO}) : un espace de démonstration avec des données d’exemple s’ouvre dans votre navigateur, sans compte.` },
         { q: 'Puis-je exporter mes données ?', a: 'Oui. Les listes comme les prospects et les activités s’exportent en CSV, l’export comptable part vers Bexio ou Abacus, et une demande d’accès exporte tout ce qui concerne une personne, selon le RGPD et la nLPD.' },
         { q: 'Quelles fonctionnalités sont incluses ?', a: 'Toutes : prospects et ventes, contrats en signature électronique, membres, événements et hôtellerie-restauration, facturation et paiements, automatisation des e-mails, rapports et assistant IA. Voir toutes les [fonctionnalités](page:features).' },
       ],
@@ -290,10 +295,10 @@ const deData: PageContent['sections'][number] = {
 
 export const dePricing: PageContent = {
   eyebrow: 'Preise',
-  h1: 'CadenceE ist kostenlos',
-  h1Accent: 'bis 31. Dezember 2026',
-  lead: 'Einführungsangebot: alle Funktionen von CadenceE, für Ihr ganzes Team, ohne Kosten bis 31. Dezember 2026. Registrieren Sie sich jetzt und nutzen Sie den ganzen Zeitraum kostenlos. Die Preise ab 2027 geben wir lange vorher bekannt.',
-  heroCardTitle: 'Inklusive, kostenlos, bis 31. Dezember 2026',
+  h1: 'CadenceE ist zurzeit',
+  h1Accent: 'kostenlos',
+  lead: 'Einführungsangebot: alle Funktionen von CadenceE, für Ihr ganzes Team, zurzeit ohne Kosten. Ein Enddatum gibt es nicht. Falls CadenceE später etwas kostet, geben wir den Preis lange vorher bekannt.',
+  heroCardTitle: 'Inklusive und zurzeit kostenlos',
   heroPoints: [
     'Alle Module: Vertrieb, Club, Abrechnung, E-Mail und KI',
     'Ihr Team, mit Rollen und Berechtigungen',
@@ -304,16 +309,16 @@ export const dePricing: PageContent = {
   intro: {
     heading: 'Ein Einführungsangebot, alles inklusive',
     paragraphs: [
-      'Während der Einführungsphase gibt es ein einziges Paket, und es kostet nichts. Alle Funktionen von CadenceE sind bis 31. Dezember 2026 enthalten: Vertrieb, Clubbetrieb, Abrechnung und Zahlungen, E-Mail, Berichte und der KI-Assistent. Es ist keine Testversion, die nach ein paar Tagen endet, und keine Funktion bleibt einem teureren Paket vorbehalten.',
-      'Für die Registrierung brauchen Sie nur Ihren Namen, Ihre E-Mail-Adresse und ein Passwort, danach einen Namen für Ihren Arbeitsbereich. Weder Kreditkarte noch Zahlungsangaben werden verlangt. Die Preise für 2027 geben wir lange vor dem Ende des Angebots bekannt, damit Sie in Ruhe entscheiden können.',
+      'Es gibt ein einziges Paket, und es kostet zurzeit nichts. Alle Funktionen von CadenceE sind enthalten: Vertrieb, Clubbetrieb, Abrechnung und Zahlungen, E-Mail, Berichte und der KI-Assistent. Es ist keine Testversion, die nach ein paar Tagen endet, und keine Funktion bleibt einem teureren Paket vorbehalten.',
+      'Für die Registrierung brauchen Sie nur Ihren Namen, Ihre E-Mail-Adresse und ein Passwort, danach einen Namen für Ihren Arbeitsbereich. Weder Kreditkarte noch Zahlungsangaben werden verlangt. Falls CadenceE eines Tages etwas kostet, geben wir den Preis lange vorher bekannt, damit Sie in Ruhe entscheiden können.',
     ],
   },
   sections: [
     deIncluded,
     {
-      heading: 'Was nach dem 31. Dezember 2026 passiert',
+      heading: 'Bleibt CadenceE kostenlos?',
       paragraphs: [
-        'Die Preise für 2027 geben wir lange vor dem Ende des Einführungsangebots bekannt. Weil bei der Registrierung keine Zahlungsangaben gespeichert werden, kann nichts automatisch belastet werden: Sie entscheiden, ob Sie weitermachen, wenn Sie den Preis kennen.',
+        'Zurzeit ja: Das Einführungsangebot hat kein Enddatum. Falls sich das ändert, geben wir den Preis lange vorher bekannt. Weil bei der Registrierung keine Zahlungsangaben gespeichert werden, kann nichts automatisch belastet werden: Sie entscheiden, ob Sie weitermachen, wenn Sie den Preis kennen.',
       ],
     },
     deData,
@@ -344,9 +349,9 @@ export const dePricing: PageContent = {
   faq: {
     heading: 'Fragen zu den Preisen',
     items: [
-      { q: 'Was kostet CadenceE?', a: 'Bis 31. Dezember 2026 nichts. Während des Einführungsangebots sind alle Funktionen für alle kostenlos, die sich registrieren. Die Preise ab 2027 geben wir lange vorher bekannt.' },
-      { q: 'Ist es wirklich kostenlos?', a: 'Ja. Während der Einführungsphase gibt es ein Paket mit allen Funktionen, und bei der Registrierung werden keine Zahlungsangaben verlangt. Mehr zu unserem [kostenlosen CRM](page:free-crm).' },
-      { q: 'Was passiert nach 2026?', a: 'Die Preise für 2027 geben wir lange vor dem Ende des Angebots bekannt. Weil keine Zahlungsangaben gespeichert sind, wird nichts automatisch belastet: Sie entscheiden, ob Sie weitermachen.' },
+      { q: 'Was kostet CadenceE?', a: 'Zurzeit nichts. Alle Funktionen sind für alle kostenlos, die sich registrieren, und ein Enddatum gibt es nicht.' },
+      { q: 'Ist es wirklich kostenlos?', a: 'Ja. Es gibt ein Paket mit allen Funktionen, und bei der Registrierung werden keine Zahlungsangaben verlangt. Mehr zu unserem [kostenlosen CRM](page:free-crm).' },
+      { q: 'Bleibt es kostenlos?', a: 'Zurzeit ja. Falls CadenceE später etwas kostet, geben wir den Preis lange vorher bekannt. Weil keine Zahlungsangaben gespeichert sind, wird nichts automatisch belastet: Sie entscheiden, ob Sie weitermachen.' },
       { q: 'Brauche ich eine Kreditkarte?', a: 'Nein. Die Registrierung verlangt nur Ihren Namen, Ihre E-Mail-Adresse und ein Passwort, danach einen Namen für Ihren Arbeitsbereich.' },
       { q: 'Kann ich meine Daten exportieren?', a: 'Ja. Listen wie Leads und Aktivitäten lassen sich als CSV exportieren, der Buchhaltungsexport geht nach Bexio oder Abacus, und ein Auskunftsbegehren exportiert alles, was zu einer Person gespeichert ist, nach DSGVO und DSG.' },
       { q: 'Welche Funktionen sind enthalten?', a: 'Alle: Leads und Vertrieb, Verträge mit E-Signatur, Mitglieder, Anlässe und Gastronomie, Abrechnung und Zahlungen, E-Mail-Automatisierung, Berichte und KI-Assistent. Alle [Funktionen](page:features) im Überblick.' },
@@ -355,12 +360,12 @@ export const dePricing: PageContent = {
   related: ['free-crm', 'features', 'private-clubs'],
   cta: {
     heading: 'Heute kostenlos starten',
-    text: 'Registrieren Sie sich jetzt und nutzen Sie alle Funktionen von CadenceE bis 31. Dezember 2026 kostenlos.',
+    text: 'Registrieren Sie sich jetzt und nutzen Sie alle Funktionen von CadenceE, zurzeit kostenlos und ohne Kreditkarte.',
   },
   afterOffer: {
     h1: 'Die Preise von CadenceE',
     h1Accent: 'für Clubs und Verkaufsteams',
-    lead: 'Das Einführungsangebot, kostenlos bis 31. Dezember 2026, ist beendet. Fragen Sie uns nach den aktuellen Preisen, oder melden Sie sich in Ihrem Arbeitsbereich an.',
+    lead: 'Das kostenlose Einführungsangebot ist beendet. Fragen Sie uns nach den aktuellen Preisen, oder melden Sie sich in Ihrem Arbeitsbereich an.',
     heroCardTitle: 'Was jeder Arbeitsbereich enthält',
     heroPoints: [
       'Alle Module: Vertrieb, Club, Abrechnung, E-Mail und KI',
@@ -371,7 +376,7 @@ export const dePricing: PageContent = {
     intro: {
       heading: 'Preise',
       paragraphs: [
-        'CadenceE war für alle kostenlos, die sich während des Einführungsangebots bis 31. Dezember 2026 registriert haben. Fragen Sie uns nach den Preisen, die heute gelten.',
+        'CadenceE war für alle kostenlos, die sich während des Einführungsangebots registriert haben. Fragen Sie uns nach den Preisen, die heute gelten.',
       ],
     },
     sections: [deIncluded, deData],
@@ -382,6 +387,7 @@ export const dePricing: PageContent = {
       items: [
         { q: 'Was kostet CadenceE?', a: 'Fragen Sie uns nach den aktuellen Preisen; wir beantworten jede Anfrage.' },
         { q: 'Brauche ich für die Registrierung eine Kreditkarte?', a: 'Nein. Die Registrierung verlangt nur Ihren Namen, Ihre E-Mail-Adresse und ein Passwort, danach einen Namen für Ihren Arbeitsbereich.' },
+        { q: 'Kann ich CadenceE ohne Registrierung testen?', a: `Ja. [Probieren Sie die Demo aus](${DEMO}): Ein Demo-Arbeitsbereich mit Beispieldaten läuft in Ihrem Browser, ganz ohne Konto.` },
         { q: 'Kann ich meine Daten exportieren?', a: 'Ja. Listen wie Leads und Aktivitäten lassen sich als CSV exportieren, der Buchhaltungsexport geht nach Bexio oder Abacus, und ein Auskunftsbegehren exportiert alles, was zu einer Person gespeichert ist, nach DSGVO und DSG.' },
         { q: 'Welche Funktionen sind enthalten?', a: 'Alle: Leads und Vertrieb, Verträge mit E-Signatur, Mitglieder, Anlässe und Gastronomie, Abrechnung und Zahlungen, E-Mail-Automatisierung, Berichte und KI-Assistent. Alle [Funktionen](page:features) im Überblick.' },
       ],

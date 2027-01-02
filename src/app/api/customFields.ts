@@ -402,13 +402,16 @@ export async function saveFieldValues(entityType: CustomFieldEntity, recordId: s
   );
 }
 
+/** A value to compare by. The same choices in another order are the same value: a field has its own order. */
+const comparable = (value: CustomFieldValue | undefined) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
+
 /** The keys whose value differs between two copies of a record's values, with the new value (null where it was emptied). */
 export function changedValues(before: CustomFieldValues, after: CustomFieldValues): CustomFieldValues {
   const changed: CustomFieldValues = {};
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const was = isEmptyValue(before[key]) ? null : before[key];
     const now = isEmptyValue(after[key]) ? null : after[key];
-    if (JSON.stringify(was) !== JSON.stringify(now)) changed[key] = now ?? null;
+    if (comparable(was) !== comparable(now)) changed[key] = now ?? null;
   }
   return changed;
 }

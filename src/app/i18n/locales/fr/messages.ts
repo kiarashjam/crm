@@ -79,7 +79,7 @@ export const messages: Translation<typeof en> = {
   'login.or': 'ou',
   'login.demo': 'Découvrir la démo',
   'login.demoNote': 'Aucun compte nécessaire, données d’exemple enregistrées dans votre navigateur.',
-  'login.offerBadge': 'Gratuit jusqu’au 31\u00a0décembre 2026',
+  'login.offerBadge': 'Gratuit pour le moment',
   'login.offerNote': 'Toutes les fonctionnalités, pour toute votre équipe. Sans carte de crédit.',
   'demo.banner': 'Vous découvrez CadenceE avec des données d’exemple, enregistrées uniquement dans ce navigateur.',
   'demo.createAccount': 'Créer votre compte gratuit',

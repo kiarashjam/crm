@@ -12,6 +12,8 @@ import { getCurrentUser, setSession } from '@/app/lib/auth';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() } }));
 vi.mock('@/app/lib/siteAnalytics', () => ({ trackEvent: vi.fn() }));
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const Login = (await import('./Login')).default;
 
@@ -42,7 +44,7 @@ describe('the sign-up form and the launch offer', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-26T10:00:00Z'));
     show('/login?mode=register');
-    expect(screen.getByText('Free until 31 December 2026')).toBeInTheDocument();
+    expect(screen.getByText('Free for now')).toBeInTheDocument();
     expect(screen.getByText(/No credit card required/)).toBeInTheDocument();
   });
 
@@ -50,14 +52,14 @@ describe('the sign-up form and the launch offer', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2027-01-01T00:00:00+01:00'));
     show('/login?mode=register');
-    expect(screen.queryByText('Free until 31 December 2026')).not.toBeInTheDocument();
+    expect(screen.queryByText('Free for now')).not.toBeInTheDocument();
   });
 
   it('is not on the sign-in form', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-26T10:00:00Z'));
     show('/login');
-    expect(screen.queryByText('Free until 31 December 2026')).not.toBeInTheDocument();
+    expect(screen.queryByText('Free for now')).not.toBeInTheDocument();
   });
 });
 

@@ -30,8 +30,8 @@ export function MarketingFooter({ lang, pageId }: { lang: SiteLang; pageId?: Mar
   const pageLinks = (ids: MarketingPageId[]) => (
     <ul className="space-y-2.5">
       {ids.map((id) => (
-        // A link to a page about the offer is hidden before the first paint if HTML built in
-        // 2026 is served after it has ended (index.html hides [data-launch-offer]).
+        // A link to a page about the offer is hidden before the first paint if HTML built while
+        // it ran is served after it has ended (index.html hides [data-launch-offer]).
         <li key={id} data-launch-offer={FOOTER_OFFER.includes(id) ? '' : undefined}>
           <Link to={marketingPath(id, lang)} className={linkClass} data-track={`nav-${id}`}>
             {meta[id].nav}

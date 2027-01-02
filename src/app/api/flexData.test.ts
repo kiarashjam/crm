@@ -100,6 +100,20 @@ describe('saving a record\'s values', () => {
     expect(customFields.changedValues(before, after)).toEqual({ tier: 'Silver', interests: null, joined: '2026-01-02' });
   });
 
+  it('takes the same choices in another order for no change, and sends a changed list as it was chosen', () => {
+    const before = { interests: ['Golf', 'Wine'] };
+    expect(customFields.changedValues(before, { interests: ['Wine', 'Golf'] })).toEqual({});
+    expect(customFields.changedValues(before, { interests: ['Wine', 'Golf', 'Art'] })).toEqual({ interests: ['Wine', 'Golf', 'Art'] });
+    expect(customFields.changedValues(before, { interests: ['Golf', 'Art'] })).toEqual({ interests: ['Golf', 'Art'] });
+    expect(before.interests).toEqual(['Golf', 'Wine']);
+  });
+
+  it('takes an unticked checkbox for the answer No, not for an empty field', () => {
+    expect(customFields.changedValues({}, { vip: false })).toEqual({ vip: false });
+    expect(customFields.changedValues({ vip: true }, { vip: false })).toEqual({ vip: false });
+    expect(customFields.changedValues({ vip: false }, { vip: false })).toEqual({});
+  });
+
   it('writes a value as a list cell shows it', () => {
     expect(customFields.valueText({ type: 'money' }, { amount: 1200, currency: 'CHF' })).toBe('1200.00 CHF');
     expect(customFields.valueText({ type: 'multiselect' }, ['Golf', 'Wine'])).toBe('Golf, Wine');

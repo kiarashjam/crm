@@ -28,7 +28,7 @@ const de: LanguageContent = {
   pages: {
     home: {
       eyebrow: 'Schweizer CRM',
-      // Während des Einführungsangebots sagt der H1, dass das CRM kostenlos ist; ab 1. Januar 2027 gilt afterOffer.
+      // Während des Einführungsangebots sagt der H1, dass das CRM kostenlos ist; danach gilt afterOffer.
       h1: 'Das kostenlose Schweizer CRM für Ihren Club',
       h1Accent: 'und Ihren Vertrieb',
       afterOffer: {

@@ -1,7 +1,8 @@
 // Every public page rendered as the prerender renders it: one H1, its FAQ data, tagged calls
-// to action, and no internal link to an address that is not a page.
+// to action, and no internal link to an address that is not a page. The launch offer swaps the
+// words of some pages on the day it ends, so both versions are checked, whatever today's date is.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, StaticRouter } from 'react-router-dom';
@@ -12,6 +13,9 @@ import MarketingPageFr from './pages/MarketingPageFr';
 import { NotFound } from './NotFound';
 import { MARKETING_PAGES, PUBLIC_PAGES, matchMarketingPath } from './routes';
 import { SITE_LANGS } from './site';
+
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const BY_LANG = { en: MarketingPageEn, fr: MarketingPageFr, de: MarketingPageDe };
 
@@ -25,8 +29,22 @@ function renderPath(path: string): string {
 const PAGES = MARKETING_PAGES.flatMap((page) => SITE_LANGS.map((lang) => page.paths[lang]));
 const KNOWN = new Set([...PAGES, ...PUBLIC_PAGES.map((p) => p.path)]);
 
-describe('rendered public pages', () => {
-  const rendered = PAGES.map((path) => [path, renderPath(path)] as const);
+/** Every page, as it is served on that day. */
+function renderedOn(day: string) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(day));
+  try {
+    return PAGES.map((path) => [path, renderPath(path)] as const);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+describe.each([
+  ['while the launch offer runs', '2026-12-01T12:00:00Z'],
+  ['after the launch offer', '2027-01-02T12:00:00Z'],
+])('rendered public pages, %s', (_when, day) => {
+  const rendered = renderedOn(day);
 
   it('each have exactly one H1', () => {
     for (const [path, html] of rendered) expect(html.match(/<h1[\s>]/g)?.length, path).toBe(1);
@@ -51,7 +69,7 @@ describe('rendered public pages', () => {
       const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]!));
       const faq = blocks.find((b) => b['@type'] === 'FAQPage');
       expect(faq, path).toBeDefined();
-      expect(faq.mainEntity.length).toBeGreaterThanOrEqual(5);
+      expect(faq.mainEntity.length, path).toBeGreaterThanOrEqual(5);
     }
   });
 
@@ -66,7 +84,9 @@ describe('rendered public pages', () => {
       expect(html, path).toContain('data-track="nav-pricing"');
     }
   });
+});
 
+describe('rendered public pages', () => {
   it('link every language version from the language switch', () => {
     const html = renderPath('/fr/crm-suisse');
     expect(html).toContain('href="/swiss-crm"');

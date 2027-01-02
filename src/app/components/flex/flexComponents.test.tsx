@@ -6,9 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import type { QueryClient } from '@tanstack/react-query';
 import { PERMISSION, type Permission } from '@/app/api/organizations';
 import type { CustomFieldDef, CustomFieldValues, Tag } from '@/app/api';
-import { withQueries } from '@/test/queryWrapper';
+import { testQueryClient, withQueries } from '@/test/queryWrapper';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
@@ -132,6 +133,15 @@ describe('the tags on a record', () => {
 });
 
 describe('the custom fields on a record', () => {
+  const contactCard = (id: string, client: QueryClient) => withQueries(
+    <MemoryRouter><CustomFieldsCard entityType="contact" recordId={id} /></MemoryRouter>, client,
+  );
+  /** The open page reads the record again, and this is what it finds. */
+  const readAgain = async (client: QueryClient, values: CustomFieldValues) => {
+    api.values.mockResolvedValue(values);
+    await client.invalidateQueries();
+  };
+
   it('saves only the fields that changed', async () => {
     const user = userEvent.setup();
     renderIn(<CustomFieldsCard entityType="contact" recordId="c-1" />);
@@ -144,6 +154,104 @@ describe('the custom fields on a record', () => {
 
     await waitFor(() => expect(api.save).toHaveBeenCalledWith('contact', 'c-1', { seats: 6, interests: ['Golf', 'Wine'] }));
     expect(toast.success).toHaveBeenCalledWith('Custom fields saved');
+  });
+
+  it('shows the stored values from the first moment, never empty fields and a warning before them', async () => {
+    const seen = new Set<string>();
+    const watch = new MutationObserver(() => {
+      const seats = screen.queryByLabelText<HTMLInputElement>(/^Seats/);
+      if (seats) seen.add(screen.queryByRole('alert')?.textContent ?? `seats: ${seats.value}`);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    renderIn(<CustomFieldsCard entityType="contact" recordId="c-1" />);
+    await waitFor(() => expect(screen.getByLabelText(/^Seats/)).toHaveValue(4));
+    watch.disconnect();
+    expect([...seen]).toEqual(['seats: 4']);
+  });
+
+  it('sends only what this person changed, also when somebody else changed another field meanwhile', async () => {
+    const user = userEvent.setup();
+    const client = testQueryClient();
+    render(contactCard('c-1', client));
+    const seats = await screen.findByLabelText(/^Seats/);
+    await user.clear(seats);
+    await user.type(seats, '6');
+
+    await readAgain(client, { tier: 'Silver', seats: 4, interests: ['Golf'] });
+    expect(await screen.findByText('Silver')).toBeInTheDocument();
+    expect(seats).toHaveValue(6);
+
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('contact', 'c-1', { seats: 6 }));
+    expect(await screen.findByText('Silver')).toBeInTheDocument();
+    expect(seats).toHaveValue(6);
+  });
+
+  it('keeps what was read while a save was under way', async () => {
+    const user = userEvent.setup();
+    const client = testQueryClient();
+    let saved: (ok: boolean) => void = () => undefined;
+    api.save.mockReturnValue(new Promise((done) => { saved = done; }));
+    render(contactCard('c-1', client));
+    const seats = await screen.findByLabelText(/^Seats/);
+    await user.clear(seats);
+    await user.type(seats, '6');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await readAgain(client, { tier: 'Silver', seats: 4, interests: ['Golf'] });
+    expect(await screen.findByText('Silver')).toBeInTheDocument();
+    saved(true);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Custom fields saved'));
+    expect(screen.getByText('Silver')).toBeInTheDocument();
+    expect(seats).toHaveValue(6);
+  });
+
+  it('holds on to no change that was put back, undone or saved: the next read shows', async () => {
+    const user = userEvent.setup();
+    const client = testQueryClient();
+    render(contactCard('c-1', client));
+    const seats = await screen.findByLabelText(/^Seats/);
+    const change = async (to: string) => {
+      await user.clear(seats);
+      await user.type(seats, to);
+    };
+    const showsWhatIsRead = async (stored: number) => {
+      expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument();
+      await readAgain(client, { tier: 'Gold', seats: stored, interests: ['Golf'] });
+      await waitFor(() => expect(seats).toHaveValue(stored));
+      expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument();
+    };
+
+    await change('6');
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+    await change('4');
+    await showsWhatIsRead(5);
+
+    await change('6');
+    await user.click(screen.getByRole('button', { name: /undo/i }));
+    expect(seats).toHaveValue(5);
+    await showsWhatIsRead(7);
+
+    await change('6');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Custom fields saved'));
+    expect(seats).toHaveValue(6);
+    await showsWhatIsRead(8);
+  });
+
+  it("does not carry one record's unsaved change over to the next record", async () => {
+    const user = userEvent.setup();
+    const client = testQueryClient();
+    const { rerender } = render(contactCard('c-1', client));
+    const seats = await screen.findByLabelText(/^Seats/);
+    await user.clear(seats);
+    await user.type(seats, '6');
+
+    api.values.mockResolvedValue({ tier: 'Silver', seats: 9, interests: [] });
+    rerender(contactCard('c-2', client));
+    expect(await screen.findByText('Silver')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Seats/)).toHaveValue(9);
+    expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument();
   });
 
   it("shows a club's interests under their families, and saves them as the options they are", async () => {

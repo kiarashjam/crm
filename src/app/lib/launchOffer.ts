@@ -1,34 +1,31 @@
-// The launch offer: CadenceE is free until 31 December 2026, for everyone who signs up
-// before then. Every place the site mentions it (badges, strips, "Start free", the pricing
-// page, meta descriptions, the JSON-LD Offer, the OG images) asks isLaunchOfferActive(),
-// so on 1 January 2027 the promotion disappears by itself:
+// The launch offer: CadenceE is free for now, for everyone who signs up, and no end is set.
+// Every place the site mentions it (badges, strips, "Start free", the pricing and free-CRM
+// pages, meta descriptions, the JSON-LD Offer, the OG images) asks isLaunchOfferActive().
+//
+// Once an end is set (launchOfferEnd.ts), the promotion disappears by itself from that
+// moment on:
 //
 //   - the prerender runs at deploy time and leaves the offer out once it has ended;
-//   - the browser checks again with its own clock when the app starts, so HTML built in
-//     2026 does not show a stale offer in 2027 (and index.html hides [data-launch-offer]
+//   - the browser checks again with its own clock when the app starts, so HTML built before
+//     the end does not show a stale offer after it (and index.html hides [data-launch-offer]
 //     before the first paint, from LAUNCH_OFFER_ENDS_AT_MS injected by vite.config.ts);
-//   - deploy.yml redeploys on 1 January, so the static HTML itself loses it too.
-//
-// Before 2027: replace this with the real pricing (docs/SEO.md, "Before 2027").
+//   - the first deploy after the end takes it out of the static HTML too.
 
 import { withFrenchSpacing } from '../marketing/content/typography';
 import type { SiteLang } from '../marketing/site';
+import { LAUNCH_OFFER_ENDS_AT } from './launchOfferEnd';
 
-/** The last day of the offer, as written in copy and in schema.org priceValidUntil. */
-export const LAUNCH_OFFER_LAST_DAY = '2026-12-31';
+/** The first instant after the offer; Infinity while no end is set. */
+export const LAUNCH_OFFER_ENDS_AT_MS = LAUNCH_OFFER_ENDS_AT === null ? Infinity : Date.parse(LAUNCH_OFFER_ENDS_AT);
 
-/** The first instant after the offer: 1 January 2027, 00:00 in Zurich (CET, UTC+1). */
-export const LAUNCH_OFFER_ENDS_AT = '2027-01-01T00:00:00+01:00';
-export const LAUNCH_OFFER_ENDS_AT_MS = Date.parse(LAUNCH_OFFER_ENDS_AT);
-
-/** True through 31 December 2026, 23:59:59 Europe/Zurich; false from then on. */
+/** True while the offer runs: on any day while no end is set, otherwise until that instant. */
 export function isLaunchOfferActive(now: Date | number = Date.now()): boolean {
   const at = typeof now === 'number' ? now : now.getTime();
   return Number.isFinite(at) && at < LAUNCH_OFFER_ENDS_AT_MS;
 }
 
 export interface LaunchOfferCopy {
-  /** The short badge: "Free until 31 December 2026". */
+  /** The short badge: "Free for now". */
   badge: string;
   /** The home page hero's ribbon. */
   ribbon: string;
@@ -46,27 +43,27 @@ export interface LaunchOfferCopy {
 
 export const LAUNCH_OFFER_COPY: Record<SiteLang, LaunchOfferCopy> = {
   en: {
-    badge: 'Free until 31 December 2026',
-    ribbon: 'Free until 31 December 2026: sign up now and use everything free',
-    strip: 'Launch offer: CadenceE is free until 31 December 2026. Sign up now and use everything, free, for that whole period.',
+    badge: 'Free for now',
+    ribbon: 'Free for now: sign up and use everything at no cost',
+    strip: 'Launch offer: CadenceE is free for now. Sign up and use every feature, with your whole team, at no cost.',
     cta: 'Start free',
     headerCta: 'Start free',
     pricingLink: 'See pricing',
     noCard: 'No credit card required',
   },
   fr: withFrenchSpacing({
-    badge: 'Gratuit jusqu’au 31 décembre 2026',
-    ribbon: 'Gratuit jusqu’au 31 décembre 2026 : inscrivez-vous et profitez de tout gratuitement',
-    strip: 'Offre de lancement : CadenceE est gratuit jusqu’au 31 décembre 2026. Inscrivez-vous maintenant et profitez de tout, gratuitement, pendant toute cette période.',
+    badge: 'Gratuit pour le moment',
+    ribbon: 'Gratuit pour le moment : inscrivez-vous et profitez de tout sans frais',
+    strip: 'Offre de lancement : CadenceE est gratuit pour le moment. Inscrivez-vous et profitez de toutes les fonctionnalités, avec toute votre équipe, sans frais.',
     cta: 'Commencer gratuitement',
     headerCta: 'Démarrer gratuitement',
     pricingLink: 'Voir les tarifs',
     noCard: 'Sans carte de crédit',
   }),
   de: {
-    badge: 'Kostenlos bis 31. Dezember 2026',
-    ribbon: 'Kostenlos bis 31. Dezember 2026: jetzt registrieren und alles kostenlos nutzen',
-    strip: 'Einführungsangebot: CadenceE ist bis 31. Dezember 2026 kostenlos. Jetzt registrieren und den ganzen Zeitraum alles kostenlos nutzen.',
+    badge: 'Zurzeit kostenlos',
+    ribbon: 'Zurzeit kostenlos: jetzt registrieren und alles ohne Kosten nutzen',
+    strip: 'Einführungsangebot: CadenceE ist zurzeit kostenlos. Jetzt registrieren und alle Funktionen mit dem ganzen Team ohne Kosten nutzen.',
     cta: 'Kostenlos starten',
     headerCta: 'Kostenlos starten',
     pricingLink: 'Zu den Preisen',

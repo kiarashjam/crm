@@ -61,7 +61,7 @@ function render(path: string, element: ReactElement): string {
   );
 }
 
-/** One public page at its path, as of `now` (the launch offer shows only before 2027). */
+/** One public page at its path, as of `now` (the launch offer shows only while it runs). */
 export function renderPage(rawPath: string, now: number = Date.now()): RenderedPage {
   const path = normalizePath(rawPath);
   const head = headForPath(path, now);

@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildSitemapXml, sitemapEntries } from './sitemap';
 import { MARKETING_PAGES, PUBLIC_PAGES, type MarketingPageDef } from './routes';
 import { SITE_LANGS } from './site';
+
+// The launch offer has no end set; here it gets one, so what the site says on both sides stays checked.
+vi.mock('@/app/lib/launchOfferEnd');
 
 const DURING_OFFER = Date.parse('2026-11-26T12:00:00Z');
 const AFTER_OFFER = Date.parse('2027-01-01T00:00:00+01:00');
@@ -30,7 +33,7 @@ describe('sitemap from the route manifest', () => {
     const free = ['https://www.cadencee.ai/free-crm', 'https://www.cadencee.ai/fr/crm-gratuit', 'https://www.cadencee.ai/de/kostenloses-crm'];
     const during = sitemapEntries(MARKETING_PAGES, PUBLIC_PAGES, DURING_OFFER).map((e) => e.loc);
     for (const loc of free) expect(during).toContain(loc);
-    // The last second of 31 December 2026 in Zurich still lists them.
+    // The offer's last moment still lists them.
     expect(sitemapEntries(MARKETING_PAGES, PUBLIC_PAGES, AFTER_OFFER - 1).map((e) => e.loc)).toContain(free[0]);
 
     const after = sitemapEntries(MARKETING_PAGES, PUBLIC_PAGES, AFTER_OFFER);

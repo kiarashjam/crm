@@ -134,7 +134,7 @@ const BELOW_FOLD = '[content-visibility:auto] [contain-intrinsic-size:auto_1000p
 
 export default function Homepage() {
   usePageLanguage('en');
-  // The launch offer (free until 31 December 2026) shows only while it runs.
+  // The launch offer (free for now) shows only while it runs.
   const offerActive = useLaunchOfferActive();
   const signupLabel = useSignupLabel('en');
 
