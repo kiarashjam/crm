@@ -71,6 +71,22 @@ describe("the club's retention and referral rules", () => {
     expect(toast.success).toHaveBeenCalledWith('Retention and referral rules saved.');
   });
 
+  it('take the credit for a referral as it is typed, with a zero after the point too', async () => {
+    api.get.mockResolvedValue({ ...SAVED, referralBonus: 'credit', referralBonusAmount: 50 });
+    api.save.mockImplementation(async (change) => ({ ...SAVED, ...change, version: 'v-2' } as RetentionSettings));
+    const user = userEvent.setup();
+    render(withQueries(<RetentionSettingsPanel />));
+
+    const credit = await screen.findByLabelText('Credit');
+    await user.clear(credit);
+    await user.type(credit, '20.05');
+    expect(credit).toHaveValue(20.05);
+    await user.click(screen.getByRole('button', { name: /Save rules/ }));
+
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(api.save.mock.calls[0]![0]).toMatchObject({ referralBonusAmount: 20.05 });
+  });
+
   it('say so when someone saved them since, and offer the latest', async () => {
     api.get.mockResolvedValue(SAVED);
     api.save.mockRejectedValue(new ApiError('Someone else changed the rules.', 409, '/api/retention/settings', true, 'RetentionSettings.Changed.Conflict'));
