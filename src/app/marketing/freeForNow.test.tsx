@@ -5,6 +5,7 @@
 // When an end is set, these tests fail on purpose: say the day in the offer's words (docs/SEO.md,
 // "The launch offer") and change them here.
 
+import { readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -20,11 +21,12 @@ import type { LanguageContent } from './content/types';
 import { CTA_COPY } from './ctaCopy';
 import { buildLlmsTxt } from './llms';
 import { PAGE_META } from './meta';
+import { ogImageSpecs } from './og';
 import MarketingPageDe from './pages/MarketingPageDe';
 import MarketingPageEn from './pages/MarketingPageEn';
 import MarketingPageFr from './pages/MarketingPageFr';
 import { MARKETING_PAGES, marketingPath } from './routes';
-import { ROBOTS_INDEX, headForPath } from './seo';
+import { OFFER_OG_PAGES, ROBOTS_INDEX, headForPath } from './seo';
 import { sitemapEntries } from './sitemap';
 import { SITE_LANGS, type SiteLang } from './site';
 
@@ -102,6 +104,17 @@ describe('the launch offer, with no end set', () => {
         expect(listed).toContain(`https://www.cadencee.ai${marketingPath('free-crm', lang)}`);
       }
     }
+  });
+
+  it('has its own pictures for a link, at addresses the dated ones never had', () => {
+    for (const lang of SITE_LANGS) {
+      for (const id of OFFER_OG_PAGES) {
+        const image = headForPath(marketingPath(id, lang), Date.parse(DAYS[1]!)).metas.find((m) => m.property === 'og:image')?.content;
+        expect(image).toBe(`https://www.cadencee.ai/og/${id}-${lang}-free-for-now.png`);
+      }
+    }
+    // Each picture a page can name is there, and none is left over.
+    expect(readdirSync('public/og').sort()).toEqual(ogImageSpecs().map((spec) => spec.path.replace('/og/', '')).sort());
   });
 
   it('is what the pricing page says, years from now too, and that a price would be announced well before', () => {

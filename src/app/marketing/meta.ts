@@ -185,7 +185,7 @@ export const PAGE_META: Record<SiteLang, Record<MarketingPageId, PageMeta>> = {
       description: 'Ce que coûte CadenceE pour les clubs privés, l’hôtellerie-restauration et les équipes de vente, ce qui est inclus, et comment démarrer.',
       nav: 'Tarifs',
       offerTitle: 'Tarifs de CadenceE : gratuit pour le moment, tout inclus',
-      offerDescription: 'CadenceE est gratuit pour le moment : toutes les fonctionnalités, toute votre équipe, sans carte de crédit. Un futur prix serait annoncé bien avant.',
+      offerDescription: 'CadenceE est gratuit pour le moment : toutes les fonctionnalités, toute votre équipe, sans carte de crédit. Un éventuel prix sera annoncé bien à l’avance.',
     },
     'free-crm': {
       title: 'L’offre de lancement gratuite est terminée | CadenceE',
