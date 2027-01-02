@@ -47,6 +47,9 @@ namespace ACI.Infrastructure.Migrations
                     b.Property<int?>("DurationMinutes")
                         .HasColumnType("int");
 
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("LeadId")
                         .HasColumnType("uniqueidentifier");
 
@@ -186,6 +189,67 @@ namespace ACI.Infrastructure.Migrations
                     b.ToTable("AssistantBriefs", (string)null);
                 });
 
+            modelBuilder.Entity("ACI.Domain.Entities.AssistantConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Access")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EndedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("KeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("LastUsedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SecretId")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SignInMethod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("UntilUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KeyHash")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AssistantConnections", (string)null);
+                });
+
             modelBuilder.Entity("ACI.Domain.Entities.AssistantSettings", b =>
                 {
                     b.Property<Guid>("Id")
@@ -310,6 +374,9 @@ namespace ACI.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<bool?>("IsPrivate")
+                        .HasColumnType("bit");
 
                     b.Property<Guid?>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
@@ -5247,6 +5314,9 @@ namespace ACI.Infrastructure.Migrations
                     b.Property<DateTime?>("FirstViewedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("LeadId")
                         .HasColumnType("uniqueidentifier");
 
@@ -7603,6 +7673,9 @@ namespace ACI.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("ClaudeForTeam")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("ClubModuleOff")
                         .HasColumnType("bit");
 
@@ -8865,6 +8938,9 @@ namespace ACI.Infrastructure.Migrations
                     b.Property<DateTime?>("DueDateUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<bool>("IsPrivate")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("LeadId")
                         .HasColumnType("uniqueidentifier");
 
@@ -9369,6 +9445,25 @@ namespace ACI.Infrastructure.Migrations
                     b.Navigation("Organization");
 
                     b.Navigation("UpdatedByUser");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("ACI.Domain.Entities.AssistantConnection", b =>
+                {
+                    b.HasOne("ACI.Domain.Entities.Organization", "Organization")
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ACI.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Organization");
 
                     b.Navigation("User");
                 });

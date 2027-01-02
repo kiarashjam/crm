@@ -180,6 +180,13 @@ public sealed partial class ClubLedgerService : IClubLedger
 
     // ── charges ──────────────────────────────────────────────────────────────
 
+    public async Task<AlsoForeseen> ForeseeChargeAsync(Guid? organizationId, Guid memberId, decimal amount, CancellationToken ct = default)
+    {
+        if (await MemberAsync(organizationId, memberId, ct) is not { } member) return new("charge", Amount: amount);
+        var (payer, _) = await BillToAsync(organizationId, member, forDues: false, ct);
+        return new("charge", payer.Name, amount, (await AccountAsync(organizationId, payer.Id, ct)).Currency);
+    }
+
     public async Task<Result<ChargeDto>> PostChargeAsync(Guid? organizationId, PostChargeRequest request, string? idempotencyKey = null, CancellationToken ct = default)
     {
         if (ReadKey(idempotencyKey, out var key) is { } badKey) return badKey;

@@ -145,6 +145,27 @@ public class ClubRenewalsTests
     }
 
     [Fact]
+    public async Task AMembershipRunsUntilTheEndOfItsLastDay_WhichTheAppSavesAsAMidnight()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var (owner, _, _) = await ClubAsync(factory);
+        var ends = new Dictionary<int, Guid>();
+        foreach (var days in new[] { -1, 0, 1, 10 })
+        {
+            var id = ends[days] = await MemberAsync(owner, $"Nora{days + 1}", 5);
+            await factory.ChangeAsync(db => db.ClubMembers.Single(m => m.Id == id).RenewsAtUtc = WorkspaceToday.AddDays(days));
+        }
+
+        var board = await BoardAsync(owner);
+
+        foreach (var (days, id) in ends)
+        {
+            var card = Card(board, id);
+            (card.GetProperty("daysLeft").GetInt32(), card.GetProperty("stage").GetString()).Should().Be((days, days < 0 ? RenewalStages.Lapsed : RenewalStages.Upcoming));
+        }
+    }
+
+    [Fact]
     public async Task MarkingAMembershipRenewed_MovesItsEndOnAYear_Once_AndTheCardStaysOnTheBoardAsRenewed()
     {
         using var factory = new CustomWebApplicationFactory();

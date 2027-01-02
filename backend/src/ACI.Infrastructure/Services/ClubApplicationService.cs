@@ -166,15 +166,17 @@ public sealed class ClubApplicationService : IClubApplications
             .Where(d => d.OrganizationId == organizationId && d.MemberId == member.Id)
             .Select(d => d.ContractId).ToListAsync(ct);
         var named = admittedBy.Concat(paidBy).Distinct().ToList();
-        var contracts = await _db.Contracts.AsNoTracking()
-            .Where(c => c.OrganizationId == organizationId && c.Status != ContractStatuses.Draft
+        // Without those of a private deal the viewer may not open, as the lead's own list leaves them out.
+        var contracts = await (viewerId is { } reader
+                ? _db.Contracts.AsNoTracking().VisibleTo(_db, reader, organizationId)
+                : _db.Contracts.AsNoTracking().Where(c => c.OrganizationId == organizationId))
+            .Where(c => c.Status != ContractStatuses.Draft
                 && (named.Contains(c.Id) || (member.LeadId != null && c.LeadId == member.LeadId) || (member.DealId != null && c.DealId == member.DealId)))
             .OrderByDescending(c => c.SentAtUtc ?? c.CreatedAtUtc)
             .Select(c => new { c.Id, c.Title, c.Status, c.MembershipTier, c.SentAtUtc, c.CounterSignedAtUtc, c.LeadId, c.DealId })
             .ToListAsync(ct);
 
-        // A deal the viewer may not open is not named here, nor are the contracts drafted on it,
-        // as the deal's own contract list does not show them.
+        // A deal the viewer may not open is not named here.
         var dealIds = contracts.Where(c => c.DealId != null).Select(c => c.DealId!.Value)
             .Concat(member.DealId is { } own ? [own] : Array.Empty<Guid>()).Distinct().ToList();
         var deals = dealIds.Count == 0 ? new Dictionary<Guid, string>() : await (viewerId is { } viewer
@@ -182,10 +184,9 @@ public sealed class ClubApplicationService : IClubApplications
                 : _db.Deals.AsNoTracking().Where(d => d.OrganizationId == organizationId))
             .Where(d => dealIds.Contains(d.Id))
             .ToDictionaryAsync(d => d.Id, d => d.Name, ct);
-        var shown = contracts.Where(c => c.DealId is not { } d || deals.ContainsKey(d)).ToList();
-        var shownIds = shown.Select(c => c.Id).ToList();
-        var deposits = shownIds.Count == 0 ? new Dictionary<Guid, ContractDeposit>() : await _db.ContractDeposits.AsNoTracking()
-            .Where(d => d.OrganizationId == organizationId && shownIds.Contains(d.ContractId))
+        var contractIds = contracts.Select(c => c.Id).ToList();
+        var deposits = contractIds.Count == 0 ? new Dictionary<Guid, ContractDeposit>() : await _db.ContractDeposits.AsNoTracking()
+            .Where(d => d.OrganizationId == organizationId && contractIds.Contains(d.ContractId))
             .ToDictionaryAsync(d => d.ContractId, ct);
 
         return new MemberLinksDto
@@ -200,7 +201,7 @@ public sealed class ClubApplicationService : IClubApplications
             DealId = member.DealId is { } dealId && deals.ContainsKey(dealId) ? dealId : null,
             DealName = member.DealId is { } shownDeal ? deals.GetValueOrDefault(shownDeal) : null,
             Applications = await ForPersonAsync(organizationId, null, null, member.Id, ct),
-            Contracts = shown.Select(c => new MemberContractDto
+            Contracts = contracts.Select(c => new MemberContractDto
             {
                 Id = c.Id,
                 Title = c.Title,
@@ -209,7 +210,7 @@ public sealed class ClubApplicationService : IClubApplications
                 SentAtUtc = Utc(c.SentAtUtc),
                 CounterSignedAtUtc = Utc(c.CounterSignedAtUtc),
                 LeadId = c.LeadId,
-                DealId = c.DealId,
+                DealId = c.DealId is { } on && deals.ContainsKey(on) ? on : null,
                 Deposit = deposits.GetValueOrDefault(c.Id) is { } d ? DepositOf(d) : null,
             }).ToList(),
         };

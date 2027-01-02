@@ -102,8 +102,8 @@ public class ClubBillingOnSqlServerTests
         return JsonDocument.Parse(body).RootElement.Clone();
     }
 
-    /// <summary>A club on the app, with a member three monthly periods behind on their dues.</summary>
-    private static async Task<(HttpClient Client, Guid Org, Guid MemberId)> ClubBehindOnDuesAsync(SqlServerApp app)
+    /// <summary>A club on the app, with a member three monthly periods behind on their dues: now, or <paramref name="at"/> another moment.</summary>
+    private static async Task<(HttpClient Client, Guid Org, Guid MemberId)> ClubBehindOnDuesAsync(SqlServerApp app, DateTime? at = null)
     {
         var (client, _) = await Workspaces.SignInAsync(app, $"{Guid.NewGuid():N}@example.com");
         var org = (await Ok(await client.PostAsync("/api/organizations", Workspaces.Body(new { name = "Pavillon46" })), "create the club"))
@@ -113,7 +113,7 @@ public class ClubBillingOnSqlServerTests
         {
             firstName = "Jean", lastName = "Dupont", email = "jean@example.ch", tier = "Gold", status = "Active",
         })), "add member")).GetProperty("id").GetGuid();
-        var today = DateTime.UtcNow;
+        var today = at ?? DateTime.UtcNow;
         var first = new DateTime(today.Year, today.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-2);
         await Ok(await client.PostAsync("/api/subscriptions", Workspaces.Body(new
         {
@@ -139,8 +139,9 @@ public class ClubBillingOnSqlServerTests
         try
         {
             using var app = SqlServerApp.Start(database);
-            var (client, org, memberId) = await ClubBehindOnDuesAsync(app);
+            // Counted from the run: on the last evening of a month it is in the next one already (see RunTime).
             var at = RunTime();
+            var (client, org, memberId) = await ClubBehindOnDuesAsync(app, at);
 
             async Task<int> RunAsync()
             {

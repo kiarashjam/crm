@@ -83,6 +83,11 @@ function dayOf(iso?: string): string {
   return iso ? iso.slice(0, 10) : '';
 }
 
+function isOverdue(deal: Deal, now: Date): boolean {
+  const day = dayOf(deal.expectedCloseDateUtc);
+  return isOpen(deal, columnOf(deal)) && day !== '' && day < dayOf(now.toISOString());
+}
+
 function narrowed(deals: Deal[], query: DealBoardQuery, me: string | undefined, now: Date): Deal[] {
   const words = query.search?.trim().toLowerCase();
   return deals.filter((d) => {
@@ -95,6 +100,7 @@ function narrowed(deals: Deal[], query: DealBoardQuery, me: string | undefined, 
     if (query.closeFrom && !(d.expectedCloseDateUtc && dayOf(d.expectedCloseDateUtc) >= query.closeFrom)) return false;
     if (query.closeTo && !(d.expectedCloseDateUtc && dayOf(d.expectedCloseDateUtc) <= query.closeTo)) return false;
     if (query.staleOnly && !withPace(d, columnOf(d), now).isStale) return false;
+    if (query.overdueOnly && !isOverdue(d, now)) return false;
     return true;
   });
 }
@@ -182,7 +188,7 @@ export function demoBoard(all: Deal[], query: DealBoardQuery, fallbackCurrency: 
       wonTotals: moneyRows(won, fallbackCurrency),
       weighted: weightedRows(open, fallbackCurrency),
       winRate: won.length + lost.length > 0 ? won.length / (won.length + lost.length) : undefined,
-      overdue: open.filter((d) => d.expectedCloseDateUtc && dayOf(d.expectedCloseDateUtc) < today).length,
+      overdue: open.filter((d) => isOverdue(d, now)).length,
       closingThisWeek: open.filter((d) => {
         const day = dayOf(d.expectedCloseDateUtc);
         return day !== '' && day >= today && day <= weekOut;

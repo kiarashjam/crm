@@ -156,7 +156,16 @@ public sealed class ShiftedClock : TimeProvider
 {
     public TimeSpan Ahead { get; set; }
 
-    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Ahead;
+    /// <summary>Runs once, when the server next looks at the clock: what somebody else does in that very moment.</summary>
+    public Action? Meanwhile { get; set; }
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        var meanwhile = Meanwhile;
+        Meanwhile = null;
+        meanwhile?.Invoke();
+        return base.GetUtcNow() + Ahead;
+    }
 }
 
 /// <summary>The app with passkeys on for https://app.cadence.test, and challenges a test can choose.</summary>

@@ -181,4 +181,46 @@ public class MemberOffboardingTests
         (await t.App.Services.Read(db => db.OrganizationMembers.Any(m => m.OrganizationId == t.Org && m.UserId == t.MarcId))).Should().BeTrue();
         (await t.App.Services.Read(db => db.Leads.Single(l => l.Id == w.AssignedLead).AssignedToUserId)).Should().Be(t.MarcId);
     }
+
+    /// <summary>A private deal of this person's, with a task of Marc's on it.</summary>
+    private static async Task<(Guid Deal, Guid Task)> OnAPrivateDealAsync(Team t, Guid whose, bool? won)
+    {
+        var now = DateTime.UtcNow;
+        var deal = new Deal { Id = Guid.NewGuid(), UserId = whose, OrganizationId = t.Org, Name = "Gold membership", Value = "1000", IsPrivate = true, IsWon = won, CreatedAtUtc = now };
+        var task = new TaskItem { Id = Guid.NewGuid(), UserId = t.MarcId, AssigneeId = t.MarcId, OrganizationId = t.Org, Title = "Send the welcome pack", DealId = deal.Id, CreatedAtUtc = now };
+        await t.App.ChangeAsync(db => db.AddRange(deal, task));
+        return (deal.Id, task.Id);
+    }
+
+    [Theory]
+    [InlineData("a deal of the owner's")]
+    [InlineData("a deal he won, which stays his")]
+    public async Task A_task_on_a_private_deal_goes_only_to_someone_who_may_see_the_deal_and_nobody_is_removed_otherwise(string on)
+    {
+        var t = await TeamAsync();
+        using var _ = t.App;
+        var (_, task) = on == "a deal of the owner's" ? await OnAPrivateDealAsync(t, t.OwnerId, null) : await OnAPrivateDealAsync(t, t.MarcId, true);
+
+        (await RemoveAsync(t.Owner, t.Org, t.MarcId, t.AnnaId, HttpStatusCode.BadRequest)).GetProperty("errorCode").GetString()
+            .Should().Be("Organization.HandOverCannotSeeDeal", "Anna could not open the task");
+        (await t.App.Services.Read(db => db.OrganizationMembers.Any(m => m.OrganizationId == t.Org && m.UserId == t.MarcId))).Should().BeTrue();
+        (await t.App.Services.Read(db => db.TaskItems.Single(x => x.Id == task).AssigneeId)).Should().Be(t.MarcId);
+
+        // The owner, who takes over when nobody is chosen, sees every deal.
+        (await RemoveAsync(t.Owner, t.Org, t.MarcId, null, HttpStatusCode.OK)).GetProperty("tasks").GetInt32().Should().Be(1);
+        (await t.Owner.GetAsync($"/api/tasks/{task}")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_task_on_a_private_deal_goes_with_the_deal()
+    {
+        var t = await TeamAsync();
+        using var _ = t.App;
+        var (deal, task) = await OnAPrivateDealAsync(t, t.MarcId, null);
+
+        (await RemoveAsync(t.Owner, t.Org, t.MarcId, t.AnnaId, HttpStatusCode.OK)).GetProperty("tasks").GetInt32().Should().Be(1);
+
+        foreach (var hers in new[] { $"/api/deals/{deal}", $"/api/tasks/{task}" })
+            (await t.Anna.GetAsync(hers)).StatusCode.Should().Be(HttpStatusCode.OK, hers);
+    }
 }

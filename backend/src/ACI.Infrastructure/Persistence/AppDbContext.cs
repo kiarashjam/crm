@@ -30,6 +30,7 @@ public partial class AppDbContext : DbContext
     public DbSet<UserExternalLogin> UserExternalLogins => Set<UserExternalLogin>();
     public DbSet<UserPasskey> UserPasskeys => Set<UserPasskey>();
     public DbSet<AuthChallenge> AuthChallenges => Set<AuthChallenge>();
+    public DbSet<AssistantConnection> AssistantConnections => Set<AssistantConnection>();
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
     public DbSet<OrgSettings> OrgSettings => Set<OrgSettings>();

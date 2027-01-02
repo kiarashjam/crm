@@ -298,6 +298,8 @@ export interface DealBoardQuery {
   /** yyyy-MM-dd */
   closeTo?: string;
   staleOnly?: boolean;
+  /** Only open deals whose expected close date has passed. */
+  overdueOnly?: boolean;
   sort?: 'close' | 'value' | 'created' | 'name';
   /** Tag ids: deals with any of them (all of them with tagMatch "all"). */
   tag?: string[];

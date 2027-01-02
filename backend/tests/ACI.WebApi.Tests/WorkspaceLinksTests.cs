@@ -205,6 +205,24 @@ public class WorkspaceLinksTests
     }
 
     [Fact]
+    public async Task SeveralTasksGivenAtOnce_OneOfThemOnAPrivateDealTheyCannotSee_AreGivenToNobody()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var s = await SetUpAsync(factory);
+        var call = (await Ok(await NewTask(s.Owner, new { title = "Call" }), "on no deal")).GetProperty("id").GetGuid();
+        var offer = (await Ok(await NewTask(s.Owner, new { title = "Prepare offer", dealId = s.PrivateDeal }), "on the private deal")).GetProperty("id").GetGuid();
+        Task<HttpResponseMessage> Give(Guid? to, params Guid[] tasks) => s.Owner.PostAsync("/api/tasks/bulk", Body(new { taskIds = tasks, action = "assignee", assigneeId = to }));
+
+        await Refused(await Give(s.RepId, call, offer), HttpStatusCode.BadRequest, "Link.AssigneeCannotSeeDeal", "giving the rep both");
+        (await factory.Services.Read(db => db.TaskItems.Count(t => t.AssigneeId != null))).Should().Be(0, "none of them was given");
+        (await factory.Services.Read(db => db.Notifications.Count(n => n.UserId == s.RepId))).Should().Be(0, "nor was the rep told of one");
+
+        (await Ok(await Give(s.RepId, call), "the one they can open")).GetProperty("succeeded").GetInt32().Should().Be(1);
+        (await Ok(await Give(s.OwnerId, call, offer), "both to somebody who sees the deal")).GetProperty("succeeded").GetInt32().Should().Be(2);
+        (await Ok(await Give(null, call, offer), "both to nobody")).GetProperty("succeeded").GetInt32().Should().Be(2);
+    }
+
+    [Fact]
     public async Task ADealCannotLinkToAnotherWorkspacesRecords()
     {
         using var factory = new CustomWebApplicationFactory();
@@ -237,6 +255,28 @@ public class WorkspaceLinksTests
         saved.CompanyId.Should().Be(s.OurCompany);
         saved.AssigneeId.Should().Be(s.OwnerId);
         saved.DealStageId.Should().Be(s.OurStage);
+    }
+
+    [Fact]
+    public async Task ADealIsGivenOnlyToATeamOfThisWorkspace()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var s = await SetUpAsync(factory);
+        SalesTeam Team(Guid workspace, string name) => new() { Id = Guid.NewGuid(), OrganizationId = workspace, Name = name, CreatedAtUtc = DateTime.UtcNow };
+        var (ours, theirs) = (Team(s.Org, "Lausanne"), Team(s.OtherOrg, "Their Team"));
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.AddRange(ours, theirs);
+            await db.SaveChangesAsync();
+        }
+        var id = (await Ok(await s.Rep.PostAsync("/api/deals", Body(new { name = "Corporate membership", value = "12000" })), "a deal")).GetProperty("id").GetGuid();
+
+        await Refused(await s.Rep.PutAsync($"/api/deals/{id}", Body(new { teamId = theirs.Id })),
+            HttpStatusCode.BadRequest, "Link.TeamNotFound", "a foreign team", "Their Team");
+        (await factory.Services.Read(db => db.Deals.Single(d => d.Id == id).TeamId)).Should().BeNull("a refused edit changes nothing");
+        await Ok(await s.Rep.PutAsync($"/api/deals/{id}", Body(new { teamId = ours.Id })), "our own team");
+        (await factory.Services.Read(db => db.Deals.Single(d => d.Id == id).TeamId)).Should().Be(ours.Id);
     }
 
     [Fact]
@@ -298,6 +338,79 @@ public class WorkspaceLinksTests
 
         (await factory.Services.Read(db => db.Contacts.Single(c => c.Id == contactId).CompanyId)).Should().Be(s.OurCompany);
         (await factory.Services.Read(db => db.Leads.Single(l => l.Id == leadId).CompanyId)).Should().Be(s.OurCompany);
+    }
+
+    [Fact]
+    public async Task ALeadTakesItsSourceAndItsStatusFromThisWorkspacesLists()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        var s = await SetUpAsync(factory);
+        LeadSource Source(Guid workspace, string name) => new() { Id = Guid.NewGuid(), OrganizationId = workspace, Name = name };
+        LeadStatus Status(Guid workspace, string name) => new() { Id = Guid.NewGuid(), OrganizationId = workspace, Name = name };
+        var (ourSource, theirSource) = (Source(s.Org, "Website"), Source(s.OtherOrg, "Their Gala"));
+        var (ourStatus, theirStatus) = (Status(s.Org, "New"), Status(s.OtherOrg, "Their Step"));
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.AddRange(ourSource, theirSource, ourStatus, theirStatus);
+            await db.SaveChangesAsync();
+        }
+        Task<HttpResponseMessage> NewLead(HttpClient client, object extra) =>
+            client.PostAsync("/api/leads", Body(Merge(new { name = "Marc", email = "marc@example.ch", status = "New" }, extra)));
+
+        await Refused(await NewLead(s.Rep, new { leadSourceId = theirSource.Id }), HttpStatusCode.BadRequest, "Link.LeadSourceNotFound", "a foreign source", "Their Gala");
+        await Refused(await NewLead(s.Rep, new { leadStatusId = theirStatus.Id }), HttpStatusCode.BadRequest, "Link.LeadStatusNotFound", "a foreign status", "Their Step");
+        var id = (await Ok(await NewLead(s.Rep, new { leadSourceId = ourSource.Id, leadStatusId = ourStatus.Id }), "our own source and status")).GetProperty("id").GetGuid();
+
+        await Refused(await s.Rep.PutAsync($"/api/leads/{id}", Body(new { leadSourceId = theirSource.Id })),
+            HttpStatusCode.BadRequest, "Link.LeadSourceNotFound", "an edit to a foreign source", "Their Gala");
+        await Refused(await s.Rep.PutAsync($"/api/leads/{id}", Body(new { leadStatusId = theirStatus.Id })),
+            HttpStatusCode.BadRequest, "Link.LeadStatusNotFound", "an edit to a foreign status", "Their Step");
+        await Ok(await s.Rep.PutAsync($"/api/leads/{id}", Body(new { phone = "+41 21 555 01 01", leadSourceId = ourSource.Id, leadStatusId = ourStatus.Id })), "an edit that sends back what the lead has");
+
+        var saved = await factory.Services.Read(db => db.Leads.Single(l => l.Id == id));
+        saved.LeadSourceId.Should().Be(ourSource.Id);
+        saved.LeadStatusId.Should().Be(ourStatus.Id);
+
+        // The lists are an organization's: a personal workspace has none to pick from.
+        var (solo, _) = await SignInAsync(factory, "solo@example.ch");
+        await Refused(await NewLead(solo, new { leadSourceId = ourSource.Id }), HttpStatusCode.BadRequest, "Link.LeadSourceNotFound", "an organization's source in a personal workspace");
+        await Refused(await NewLead(solo, new { leadStatusId = ourStatus.Id }), HttpStatusCode.BadRequest, "Link.LeadStatusNotFound", "an organization's status in a personal workspace");
+    }
+
+    [Fact]
+    public async Task AnEditAsksOnlyAboutTheLinksItChanges()
+    {
+        // The edit dialogs send back every link the record has, also one that is not on the workspace's lists.
+        using var factory = new CustomWebApplicationFactory();
+        var s = await SetUpAsync(factory);
+        var (company, source, status, team) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var lead = new Lead { Id = Guid.NewGuid(), UserId = s.RepId, OrganizationId = s.Org, Name = "Marc", Email = "marc@example.ch", Status = "New", CompanyId = company, LeadSourceId = source, LeadStatusId = status, CreatedAtUtc = DateTime.UtcNow };
+        var deal = new Deal { Id = Guid.NewGuid(), UserId = s.RepId, OrganizationId = s.Org, Name = "Corporate membership", Value = "12000", TeamId = team, CreatedAtUtc = DateTime.UtcNow };
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.AddRange(lead, deal);
+            await db.SaveChangesAsync();
+        }
+        Task<HttpResponseMessage> EditLead(object change) => s.Rep.PutAsync($"/api/leads/{lead.Id}", Body(change));
+        Task<HttpResponseMessage> EditDeal(object change) => s.Rep.PutAsync($"/api/deals/{deal.Id}", Body(change));
+
+        await Ok(await EditLead(new { phone = "+41 21 555 01 01", companyId = company, leadSourceId = source, leadStatusId = status }), "a lead sent back with the links it has");
+        await Ok(await EditDeal(new { description = "Met the board", teamId = team }), "a deal sent back with the team it has");
+        await Refused(await EditLead(new { companyId = Guid.NewGuid() }), HttpStatusCode.BadRequest, "Link.CompanyNotFound", "another company that is not ours");
+        await Refused(await EditLead(new { leadSourceId = Guid.NewGuid() }), HttpStatusCode.BadRequest, "Link.LeadSourceNotFound", "another source that is not on the list");
+        await Refused(await EditLead(new { leadStatusId = Guid.NewGuid() }), HttpStatusCode.BadRequest, "Link.LeadStatusNotFound", "another status that is not on the list");
+        await Refused(await EditDeal(new { teamId = Guid.NewGuid() }), HttpStatusCode.BadRequest, "Link.TeamNotFound", "another team that is not ours");
+
+        var savedLead = await factory.Services.Read(db => db.Leads.Single(l => l.Id == lead.Id));
+        savedLead.Phone.Should().Be("+41 21 555 01 01");
+        savedLead.CompanyId.Should().Be(company);
+        savedLead.LeadSourceId.Should().Be(source);
+        savedLead.LeadStatusId.Should().Be(status);
+        var savedDeal = await factory.Services.Read(db => db.Deals.Single(d => d.Id == deal.Id));
+        savedDeal.Description.Should().Be("Met the board");
+        savedDeal.TeamId.Should().Be(team);
     }
 
     [Fact]

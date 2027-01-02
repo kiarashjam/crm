@@ -141,7 +141,8 @@ public sealed class SqlServerApp : WebApplicationFactory<Program>
             TestHosts.RemoveBackgroundJobs(services, []);
             services.RemoveAll(typeof(DbContextOptions<AppDbContext>));
             services.RemoveAll(typeof(AppDbContext));
-            services.AddDbContext<AppDbContext>(options => options.UseSqlServer(_connectionString));
+            services.AddDbContext<AppDbContext>((provider, options) =>
+                options.UseSqlServer(_connectionString).AddInterceptors(provider.GetRequiredService<ACI.Infrastructure.Services.Assistant.SearchFreshness>()));
             _services?.Invoke(services);
         });
     }

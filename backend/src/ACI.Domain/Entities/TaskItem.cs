@@ -33,6 +33,12 @@ public class TaskItem : Common.BaseEntity
     public Guid? LeadId { get; set; }
     public Guid? DealId { get; set; }
     public Guid? ContactId { get; set; }
+
+    /// <summary>
+    /// What a deleted private deal left behind: it stays with whoever made it, whom it is
+    /// given to and who may see every deal. On a deal, the deal says who sees it.
+    /// </summary>
+    public bool IsPrivate { get; set; }
     
     /// <summary>
     /// Optional notes or comments on the task.

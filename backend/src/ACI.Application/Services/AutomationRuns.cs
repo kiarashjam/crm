@@ -95,7 +95,11 @@ public sealed record AutomationSubject(
     Guid? DealId = null,
     Guid? TaskId = null,
     Guid? MemberId = null,
-    Guid? ContractId = null);
+    Guid? ContractId = null)
+{
+    /// <summary>The record as it would be, to foresee what rules would do: read in place of the saved one.</summary>
+    public object? Unsaved { get; init; }
+}
 
 /// <summary>
 /// The record a run is about, as it is now: the facts its conditions test, the dates its

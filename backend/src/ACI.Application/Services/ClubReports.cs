@@ -37,6 +37,12 @@ public interface IClubReports
     /// anniversaries of the next fortnight.
     /// </summary>
     Task<Result<ClubTodayDto>> TodayAsync(Guid organizationId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Active members whose joining day comes round between two days of the workspace (both included), a year
+    /// or more after they joined, soonest first. Someone who joined on 29 February has theirs on the 28th in other years.
+    /// </summary>
+    Task<IReadOnlyList<ClubTodayAnniversaryDto>> AnniversariesAsync(Guid organizationId, DateOnly from, DateOnly to, TimeZoneInfo zone, CancellationToken ct = default);
 }
 
 /// <summary>What a report covers. Left out: the last twelve months, by month.</summary>

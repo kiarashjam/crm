@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ACI.Domain.Common;
 
 namespace ACI.Application.Common;
 
@@ -244,6 +245,10 @@ public static class LeadStatusDerivation
 
         return (Stage.New, 0, false, "No pipeline activity recorded", "no_signal");
     }
+
+    /// <summary>Whether a lead has said no, or was turned down: by its status, or by what its pipeline holds.</summary>
+    public static bool IsLost(string? status, string? pipelineState) =>
+        LeadStatusVocabulary.IsLost(status) || DeriveStage(ParsePipeline(pipelineState)).Terminal;
 
     /* ---------------------------------------------------------- the org's vocabulary */
 

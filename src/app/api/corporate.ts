@@ -374,6 +374,7 @@ export interface PrivateEvent {
   guestsCheckedIn: number;
   money: PrivateEventMoney;
   contractId?: string;
+  /** Missing where the contract is on a private deal that the reader may not see. */
   contractStatus?: string;
   confirmedAtUtc?: string;
   cancelledAtUtc?: string;

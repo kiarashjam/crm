@@ -106,6 +106,19 @@ export async function startSso(provider: string, returnTo?: string | null, langu
   window.location.assign(await ssoStartUrl(provider, returnTo, language));
 }
 
+/**
+ * The page that the sign-in under way in this tab was to end on, for one that came back without a session.
+ * None for a page inside a workspace: the next sign-in opens the first workspace, and that page may be of another one.
+ */
+export function ssoReturnTo(): string | null {
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(SSO_KEY) ?? 'null') as PendingSso | null;
+    return pending?.kept ? null : safeReturnTo(pending?.returnTo);
+  } catch {
+    return null;
+  }
+}
+
 /** What the API put in the /auth/sso address: a one-time code, or why it failed. */
 export function readSsoLanding(hash: string): { code: string | null; error: string | null } {
   const params = new URLSearchParams(hash.replace(/^#/, ''));

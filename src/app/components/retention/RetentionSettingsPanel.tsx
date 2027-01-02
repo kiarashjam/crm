@@ -210,7 +210,7 @@ export function RetentionSettingsPanel() {
               {draft.referralBonus === 'credit' && (
                 <>
                   <Input aria-label="Credit" type="number" min={0.01} step="0.01" className="h-9 w-28" disabled={ro}
-                    value={String(draft.referralBonusAmount)} onChange={(e) => set({ referralBonusAmount: Number(e.target.value) || 0 })} />
+                    value={draft.referralBonusAmount} onChange={(e) => set({ referralBonusAmount: Number(e.target.value) || 0 })} />
                   <span className="text-sm text-slate-600">{draft.currency}</span>
                 </>
               )}

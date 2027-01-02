@@ -23,14 +23,16 @@ public sealed class PrivacySettingsService : IPrivacySettings
     private readonly EmailSettings _email;
     private readonly OpenAISettings _openAi;
     private readonly IAssistantModel _assistant;
+    private readonly AssistantDoorOptions _claude;
 
-    public PrivacySettingsService(AppDbContext db, IConfiguration configuration, IOptions<EmailSettings> email, IOptions<OpenAISettings> openAi, IAssistantModel assistant)
+    public PrivacySettingsService(AppDbContext db, IConfiguration configuration, IOptions<EmailSettings> email, IOptions<OpenAISettings> openAi, IAssistantModel assistant, IOptions<AssistantDoorOptions> claude)
     {
         _db = db;
         _configuration = configuration;
         _email = email.Value;
         _openAi = openAi.Value;
         _assistant = assistant;
+        _claude = claude.Value;
     }
 
     public async Task<PrivacySettingsDto> GetAsync(Guid organizationId, CancellationToken ct = default) =>
@@ -148,7 +150,7 @@ public sealed class PrivacySettingsService : IPrivacySettings
             // portal gets each new customer handed over; a system holding its API key can read
             // the records. The page names them by kind, not by address: the address is the club's.
             var links = await _db.Organizations.AsNoTracking().Where(o => o.Id == workspace)
-                .Select(o => new { o.OutboundWebhookUrl, HasKey = o.McpApiKeyHash != null }).FirstOrDefaultAsync(ct);
+                .Select(o => new { o.OutboundWebhookUrl, HasKey = o.McpApiKeyHash != null, o.ClaudeForTeam }).FirstOrDefaultAsync(ct);
             var portal = await _db.OnboardingSettings.IgnoreQueryFilters().AsNoTracking()
                 .AnyAsync(s => s.OrganizationId == workspace && s.WebhookUrl != null && s.WebhookUrl != "", ct);
             if (!string.IsNullOrWhiteSpace(links?.OutboundWebhookUrl) || portal)
@@ -159,6 +161,10 @@ public sealed class PrivacySettingsService : IPrivacySettings
                 processors.Add(new("Systems the club linked with its API key",
                     "Reading the club's records, for example for an AI assistant (MCP) or the club's own software.",
                     "As the club's agreement with that service says", null));
+            if (links?.ClaudeForTeam == true && _claude.IsOpen)
+                processors.Add(new("Anthropic (Claude)",
+                    "Answering the questions of the club's staff, each signed in with their own account: what they ask goes there, with the records Claude looks up for them as they may see them (names, notes, tasks, deals, bookings, applications).",
+                    "As the club's agreement with Anthropic says", null));
         }
 
         var retention = settings == null && organizationId == null

@@ -1,5 +1,6 @@
 using ACI.Application.Common;
 using ACI.Application.DTOs;
+using ACI.Application.Services;
 
 namespace ACI.Application.Interfaces;
 
@@ -57,6 +58,12 @@ public interface ITaskService
     /// Creates a new task.
     /// </summary>
     Task<Result<TaskDto>> CreateAsync(Guid userId, Guid? organizationId, CreateTaskRequest request, CancellationToken ct = default);
+
+    /// <summary>What <see cref="CreateAsync"/> would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeCreateAsync(Guid userId, Guid? organizationId, CreateTaskRequest request, CancellationToken ct = default);
+
+    /// <summary>What <see cref="UpdateAsync"/> would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeUpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateTaskRequest request, CancellationToken ct = default);
 
     /// <summary>
     /// Updates an existing task.

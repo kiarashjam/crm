@@ -128,6 +128,19 @@ describe('a refused change on a task', () => {
     expect(within(card()).getByText('Assignee: nobody')).toBeInTheDocument();
   });
 
+  it('keeps the form open and says why', async () => {
+    const { ApiError } = await import('@/app/api/apiClient');
+    api.createTask.mockRejectedValue(new ApiError(REFUSED, 400, '/api/tasks', true));
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: /New Task/ }));
+    await userEvent.type(screen.getByLabelText(/Task Title/), 'Prepare the offer');
+    await userEvent.click(screen.getByRole('button', { name: /Create Task/ }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(REFUSED));
+    expect(screen.getByLabelText(/Task Title/)).toHaveValue('Prepare the offer');
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it('a change the server takes stays', async () => {
     api.assignTask.mockResolvedValue({ ...TASK, assigneeId: 'u-rep', assigneeName: 'Rep' });
     show();

@@ -4,11 +4,14 @@ namespace ACI.Application.Interfaces;
 
 public interface IAttachmentRepository
 {
-    /// <summary>A record's attachments in the caller's workspace, newest first, without their bytes.</summary>
+    /// <summary>
+    /// A record's attachments in the caller's workspace, newest first, without their bytes, and
+    /// without the signed copy of a contract the caller may not see.
+    /// </summary>
     Task<IReadOnlyList<Attachment>> ListAsync(
         Guid userId, Guid? organizationId, string entityType, Guid recordId, CancellationToken ct = default);
 
-    /// <summary>One attachment in the caller's workspace, without its bytes.</summary>
+    /// <summary>One such attachment, without its bytes.</summary>
     Task<Attachment?> FindAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default);
 
     /// <summary>One attachment with its bytes. Callers must already have proven access.</summary>

@@ -11,19 +11,21 @@ namespace ACI.Application.Interfaces;
 /// organisations by guessing an id. The token lookup is the deliberate exception:
 /// the counterparty has no account and no organisation, and the token itself is
 /// the authorisation.
+/// A contract is as visible as its deal: those that take a person's id leave out the
+/// contracts of a private deal that this person may not see.
 /// </remarks>
 public interface IContractRepository
 {
-    Task<Contract?> GetByIdAsync(Guid id, Guid organizationId, CancellationToken ct = default);
+    Task<Contract?> GetByIdAsync(Guid id, Guid userId, Guid organizationId, CancellationToken ct = default);
 
     /// <summary>Contracts for one lead, newest first.</summary>
-    Task<IReadOnlyList<Contract>> GetForLeadAsync(Guid leadId, Guid organizationId, CancellationToken ct = default);
+    Task<IReadOnlyList<Contract>> GetForLeadAsync(Guid leadId, Guid userId, Guid organizationId, CancellationToken ct = default);
 
     /// <summary>
     /// Contracts for one deal, newest first: those drafted on it, and those of the lead that
     /// became it (drafted before the lead was converted, so they name only the lead).
     /// </summary>
-    Task<IReadOnlyList<Contract>> GetForDealAsync(Guid dealId, Guid organizationId, CancellationToken ct = default);
+    Task<IReadOnlyList<Contract>> GetForDealAsync(Guid dealId, Guid userId, Guid organizationId, CancellationToken ct = default);
 
     /// <summary>The lead that was converted into the deal, if one was (the latest, should there be several).</summary>
     Task<Guid?> LeadOfDealAsync(Guid dealId, Guid organizationId, CancellationToken ct = default);

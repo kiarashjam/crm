@@ -106,6 +106,9 @@ public sealed class EmailSettings
         return domain.Length == 0 ? null : domain.ToLowerInvariant();
     }
 
+    /// <summary>Whether email goes out at all: without a server and an address to send from, it waits in the outbox.</summary>
+    public bool CanSend => !string.IsNullOrWhiteSpace(SmtpHost) && !string.IsNullOrWhiteSpace(FromAddress);
+
     /// <summary>
     /// Whether replies come back into the CRM: a reply domain to name in Reply-To, and the
     /// Inbound Parse endpoint switched on to take them. With the domain alone, replies to

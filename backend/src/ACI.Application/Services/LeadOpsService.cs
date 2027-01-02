@@ -15,7 +15,7 @@ public interface ILeadOpsService
     Task<IReadOnlyList<ScoringRuleDto>> GetScoringRulesAsync(Guid? organizationId, CancellationToken ct = default);
     Task<IReadOnlyList<ScoringRuleDto>> SaveScoringRulesAsync(Guid? organizationId, IReadOnlyList<ScoringRuleDto> rules, CancellationToken ct = default);
     Task<IReadOnlyList<AssignmentRuleDto>> GetAssignmentRulesAsync(Guid? organizationId, CancellationToken ct = default);
-    Task<AssignmentRuleDto> SaveAssignmentRuleAsync(Guid? organizationId, AssignmentRuleDto rule, CancellationToken ct = default);
+    Task<Result<AssignmentRuleDto>> SaveAssignmentRuleAsync(Guid? organizationId, AssignmentRuleDto rule, CancellationToken ct = default);
     Task DeleteAssignmentRuleAsync(Guid id, Guid? organizationId, CancellationToken ct = default);
     Task<IReadOnlyList<TerritoryDto>> GetTerritoriesAsync(Guid? organizationId, CancellationToken ct = default);
     Task<TerritoryDto> SaveTerritoryAsync(Guid? organizationId, TerritoryDto territory, CancellationToken ct = default);
@@ -145,8 +145,16 @@ public sealed class LeadOpsService : ILeadOpsService
         return rules.Select(ToDto).ToList();
     }
 
-    public async Task<AssignmentRuleDto> SaveAssignmentRuleAsync(Guid? organizationId, AssignmentRuleDto rule, CancellationToken ct = default)
+    public async Task<Result<AssignmentRuleDto>> SaveAssignmentRuleAsync(Guid? organizationId, AssignmentRuleDto rule, CancellationToken ct = default)
     {
+        var existing = (await _ops.GetAssignmentRulesAsync(organizationId, ct)).FirstOrDefault(r => r.Id == rule.Id);
+        // Only what changes is checked: a rule is sent back whole, also with a queue that was deleted since.
+        if (rule.TerritoryId is Guid territoryId && territoryId != existing?.TerritoryId
+            && (await _ops.GetTerritoriesAsync(organizationId, ct)).All(t => t.Id != territoryId))
+            return DomainErrors.Link.TerritoryNotFound;
+        if (rule.QueueId is Guid queueId && queueId != existing?.QueueId && !await IsQueueAsync(queueId, organizationId, ct))
+            return DomainErrors.Link.QueueNotFound;
+
         var row = new LeadAssignmentRule
         {
             Id = rule.Id == Guid.Empty ? Guid.NewGuid() : rule.Id,
@@ -160,7 +168,6 @@ public sealed class LeadOpsService : ILeadOpsService
             MemberUserIds = LeadAutomation.JoinIds(rule.MemberUserIds ?? Array.Empty<Guid>()),
             IsActive = rule.IsActive,
         };
-        var existing = (await _ops.GetAssignmentRulesAsync(organizationId, ct)).FirstOrDefault(r => r.Id == row.Id);
         if (existing != null) row.LastIndex = existing.LastIndex;
         // An id that is not one of THIS organisation's rules is a new rule, never an
         // edit: the repository only ever updates within the organisation.
@@ -212,6 +219,9 @@ public sealed class LeadOpsService : ILeadOpsService
 
     public Task DeleteQueueAsync(Guid id, Guid? organizationId, CancellationToken ct = default) =>
         _ops.DeleteQueueAsync(id, organizationId, ct);
+
+    private async Task<bool> IsQueueAsync(Guid id, Guid? organizationId, CancellationToken ct) =>
+        (await _ops.GetQueuesAsync(organizationId, ct)).Any(q => q.Id == id);
 
     public async Task<SlaSettingsDto> GetSlaAsync(Guid? organizationId, CancellationToken ct = default) =>
         new(await _ops.GetSlaHoursAsync(organizationId, ct));
@@ -579,6 +589,8 @@ public sealed class LeadOpsService : ILeadOpsService
             if (!mayOwn)
                 return new Error("Lead.OwnerNotMember", "The new owner is not a member of this workspace.");
         }
+        if (!request.ClearQueue && request.QueueId is Guid queueId && !await IsQueueAsync(queueId, organizationId, ct))
+            return DomainErrors.Link.QueueNotFound;
 
         var updated = 0;
         var missing = 0;

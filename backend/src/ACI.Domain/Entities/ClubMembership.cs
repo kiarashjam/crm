@@ -17,6 +17,9 @@ public static class ApplicationStatuses
 
     public static readonly IReadOnlyList<string> All = [Submitted, UnderReview, Approved, Rejected, Waitlisted];
 
+    /// <summary>The ones nobody has decided on yet: one on the waiting list was decided on, though it can still be approved.</summary>
+    public static readonly IReadOnlyList<string> ToDecide = [Submitted, UnderReview];
+
     /// <summary>The ones still waiting for a decision, which can be approved.</summary>
     public static bool IsOpen(string status) => status is Submitted or UnderReview or Waitlisted;
 }

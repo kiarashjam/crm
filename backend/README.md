@@ -157,10 +157,11 @@ workspaces, so the password still signs in and works in the person's other works
 this workspace answers every request from a session that did not begin with single sign-on
 with `403` and `errorCode` `Sso.Required` (plus `organizationId`) — by `X-Organization-Id`, by
 its id in the route, and through its invitations and join requests. The person's own account
-(`/api/auth/*`, `/api/settings`, their workspace list and invitations) stays open, and
-`GET /api/organizations` marks the workspaces that would refuse the session
-(`ssoSignInNeeded`). Sessions already open are refused at once (the policy is cached for 30
-seconds per instance).
+(`/api/auth/*`, `/api/settings`, their workspace list and invitations, and letting Claude in) stays
+open, but for what stands there and needs a workspace: which of its recap emails they get
+(`/api/settings/recaps`). `GET /api/organizations` marks the workspaces that would refuse the
+session (`ssoSignInNeeded`). Sessions already open are refused at once (the policy is cached for 30
+seconds per instance), Claude's too when the person had signed in another way to allow them.
 
 **Passkeys.** Each ceremony is two calls: options for `navigator.credentials`, then the
 browser's answer with the ceremony's id (binary fields base64url). Fido2NetLib verifies the
@@ -182,6 +183,16 @@ second factors against the code's allowance, and the anonymous endpoints are lim
 requests per address per minute. Passkeys are on once the app's address is known
 (`Passkeys:RelyingPartyId` and `Passkeys:Origins`, else `Email:FrontendBaseUrl`).
 
+### Claude, with one's own account
+
+A person can let Claude use their workspaces as them (`/api/assistant`, not the CRM's own assistant
+below), each with a connection of its own. Such a session is an ordinary token of ten minutes with a
+mark, and `AssistantGate` lets it reach only the addresses in `AssistantAddresses`: a new endpoint is
+closed to it until somebody adds it there. Those under `/api/assistant/look/` are made for it: the
+search, any record, lists and figures. The workspace's rules hold for them as for the rest, single
+sign-on too. Closed until `ASSISTANT_HUB_URL` is set. All of it is in
+[docs/CLAUDE_CONNECTION.md](../docs/CLAUDE_CONNECTION.md).
+
 ### Editing a lead, deal, contact or company
 
 Every read of one of these returns its `version`, and `GET /api/{records}/{id}` and the
@@ -196,6 +207,12 @@ Every read of one of these returns its `version`, and `GET /api/{records}/{id}` 
   is now. Two saves made from the same read never both win; the second is refused even
   without a version. A save that loses that race where no service words it answers `409`
   with `errorCode` `Record.Changed.Conflict`.
+- **What a record is linked to is of the same workspace**: its company, contact, lead, deal,
+  pipeline, stage, team, source and status, and the queue and territory of an assignment rule.
+  Another id is refused before anything is saved (`400`, `errorCode` `Link.CompanyNotFound` and
+  the like), and reads like one that does not exist. What the record is linked to already is not
+  asked about again, so it can be sent back as it was read. Whoever it is assigned to is a member
+  (`403` `Link.AssigneeNotMember`).
 - **A field sent as `null` is cleared; a field left out is kept** (JSON merge-patch
   semantics): a contact's `companyId`, `phone`, `jobTitle`, `preferredContactMethod` and
   `description`; a deal's `companyId`, `contactId`, `assigneeId`, `expectedCloseDateUtc`,
@@ -260,6 +277,19 @@ Every read of one of these returns its `version`, and `GET /api/{records}/{id}` 
 | `POST` | `/api/deals` | Create deal |
 | `PUT` | `/api/deals/{id}` | Update deal (see [Editing](#editing-a-lead-deal-contact-or-company)) |
 | `DELETE` | `/api/deals/{id}` | Delete deal |
+
+A private deal (`isPrivate`) is for whoever made it, whom it is given to, and who may see every deal
+(`deals.all`). Its tasks, activities, contracts, files and history follow it (`DealVisibility`): for
+anybody else they are left out of the lists and answer as records that do not exist, for reading as
+for changing and taking off.
+
+A deleted deal leaves its tasks, activities and contracts in the workspace, and the lead it came
+from stays converted, to its contact alone. What a private deal leaves keeps a mark (`IsPrivate`)
+and stays with whoever made it, whom it is given to, and who may see every deal. The history stays
+as well (`GET /api/audit`): each line about a deal or a task keeps whether the deal was private when
+it was written, and the line that says a record was deleted decides who goes on reading about it. Of
+an open one that is everybody; of a private one, and of one deleted before the lines kept this,
+whoever made it and who may see every deal.
 
 ### Leads
 
@@ -493,6 +523,14 @@ fields, values, tags and views.
 | `GET` | `/api/tasks/{id}` | Get task |
 | `POST` | `/api/tasks` | Create task |
 | `PUT` | `/api/tasks/{id}` | Update task |
+| `POST` | `/api/tasks/bulk` | Several tasks at once: `taskIds` and an `action` (`status`, `priority`, `assignee` with an `assigneeId`, or `delete`) |
+
+A task on a private deal is given only to someone who may see that deal. Creating or editing one,
+assigning it and putting it on a deal answer 400 `Link.AssigneeCannotSeeDeal` otherwise, and so does
+giving several at once, which then gives none of them. The open tasks of a member who is removed go
+by the same rule: 400 `Organization.HandOverCannotSeeDeal`, and nobody is removed, when whoever is
+chosen to take over could not open one of them. The owner, who takes over when nobody is chosen, sees
+every deal.
 
 ### Activities
 
@@ -502,6 +540,9 @@ fields, values, tags and views.
 | `GET` | `/api/activities/contact/{id}` | Activities for a contact |
 | `GET` | `/api/activities/deal/{id}` | Activities for a deal |
 | `POST` | `/api/activities` | Log an activity |
+
+An activity is logged on a lead, a contact or a deal. One that is on none of them any more, because
+its record was deleted, stays with whoever logged it and who may see every deal (`deals.all`).
 
 ### Email and the outbox
 
@@ -799,6 +840,15 @@ currency, set as columns in the PDF), `{{deal.total}}` and `{{deal.vatIncluded}}
 rate included in the price). `GET /api/contracts/for-deal/{dealId}` lists a deal's contracts and
 those of the lead it came from, to whoever may open the deal.
 
+A contract is shown and changed by the rule of its deal: the one it names, or, where it names only
+a lead, the one that lead became. To someone who may not open a private deal, its contracts answer
+404 on every endpoint of `/api/contracts`, as an unknown id does, and are left out of the lead's
+list (`GET /api/contracts/for-lead/{leadId}`), of a member's page and of the state a private event
+gives (`contractStatus`), and their signed copies out of the lead's files; nor can they draft one,
+or file a signed copy, for a lead that became such a deal, or undo that lead's conversion. A
+contract that names only the lead stays on the deal when the lead is deleted, or merged into one
+that became another deal. The page the counterparty signs on is not concerned.
+
 A **membership contract** names the tier it admits its counterparty at (`membershipTier`, one of
 the club's tiers on sale). It can ask a **deposit** paid on signing (`depositAmount`, in the
 club's currency): only by someone who may take payments (money.manage), and only when the club
@@ -824,8 +874,7 @@ paid on Stripe's page after the void) is never put on anyone's account: it stays
 contract's trail (`deposit_to_refund`) tells staff to pay it back.
 
 **Countersigning** a contract (`POST /api/contracts/{id}/countersign`) now also marks its deal
-won through the deal service (won stage, stage history, `deal.won` rules and webhooks; a deal the
-countersigner may not open is marked won as the contract's drafter), approves the application
+won through the deal service (won stage, stage history, `deal.won` rules and webhooks), approves the application
 behind it at the signed tier (starting one, source `contract`, for a membership contract with
 none), admits the member the deal's welcome handoff already made rather than a second one, puts
 the held deposit on their account, and fires `contract.countersigned`, each once. Someone who may
@@ -835,7 +884,7 @@ whose approval takes the deposit.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/deals/{dealId}/membership` | The members a deal brought in (handoff or contract), the applications of its lead, contact and contracts, its contact's household (Club module; 404 for a deal the reader may not open) |
-| `GET` | `/api/members/{memberId}/links` | Now also `dealId`, `dealName` and `contracts` (each with its `deposit`), leaving out a deal the reader may not open and the contracts drafted on it |
+| `GET` | `/api/members/{memberId}/links` | Now also `dealId`, `dealName` and `contracts` (each with its `deposit`), leaving out a deal the reader may not open and its contracts |
 
 ### Organizations & Team
 
@@ -844,9 +893,18 @@ whose approval takes the deposit.
 | `GET` | `/api/organizations` | List user's orgs |
 | `POST` | `/api/organizations` | Create org |
 | `POST` | `/api/invites/{orgId}` | Invite user to org |
+| `POST` | `/api/invites/{id}/resend` | Send an open invite again, with a new link |
+| `DELETE` | `/api/invites/{id}` | Take an open invite back |
 | `GET` | `/api/invites/pending` | List pending invites |
 | `POST` | `/api/invites/accept` | Accept invite |
 | `POST` | `/api/joinrequests/{orgId}` | Request to join org |
+| `PUT` | `/api/organizations/{id}/claude` | `{ on }`: whether people may use the workspace from Claude with their own account (`settings.manage`, and for `true` also an address of `PLATFORM_ADMIN_EMAILS`); off, the default, ends the connections made in it |
+
+An invite is open for seven days. It ends earlier when a newer one to the same address in the
+same workspace has been emailed (one whose email could not be sent replaces nothing), when one
+of them is accepted, when whoever manages the team takes it back, and when the person is taken
+out of the workspace. The link in its email is then answered as one that has expired
+(400 `Invite.Expired`).
 
 ### Modules: Sales and Club
 
@@ -1112,7 +1170,8 @@ drafts are held to `Assistant:PersonalMonthlyLimit`.
 The **morning brief** (`MorningBriefService`, run every 15 minutes by
 `MorningBriefBackgroundService`) goes from 07:00 to noon on each workspace's calendar to each
 member whose workspace has briefs on and who has not turned theirs off: their tasks due and
-overdue, their open deals gone quiet (the board's stale days), and with the Club module on,
+overdue (as the task list shows them, so none on a private deal they may not open), their open
+deals gone quiet (the board's stale days), and with the Club module on,
 as their role allows, members past due (money or members), today's bookings and events (front
 desk or members) and renewals in the next 14 days (members or money), leaving out a membership
 marked "not renewing" on the renewals board. Erased members are left out. One per person,
@@ -1240,6 +1299,9 @@ Both have localhost defaults (`http://localhost:5160` and `http://localhost:5173
 as absolute: on a server, set them, or the providers are sent a callback they refuse.
 `Sso:Microsoft:Tenant` is `organizations` (any work or school account, the default), `common`
 (those and personal Microsoft accounts), `consumers`, or one tenant's id (only that directory).
+
+`ASSISTANT_HUB_URL` and `ASSISTANT_CHANGES` (off until set) open the CRM to Claude; SECRETS_SETUP.md,
+section 5d.
 
 ---
 

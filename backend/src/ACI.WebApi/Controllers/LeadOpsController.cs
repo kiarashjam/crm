@@ -88,7 +88,7 @@ public class LeadOpsController : ControllerBase
     {
         if (NoWorkspace(out var org) is { } fail) return fail;
         if (await NotManagerAsync(org, ct) is { } denied) return denied;
-        return Ok(await _ops.SaveAssignmentRuleAsync(org, rule, ct));
+        return (await _ops.SaveAssignmentRuleAsync(org, rule, ct)).ToActionResult();
     }
 
     [Requires(MemberPermissions.ManageSettings, What = "change lead routing")]

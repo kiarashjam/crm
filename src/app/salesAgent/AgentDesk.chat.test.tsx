@@ -289,6 +289,13 @@ describe('with a language model set up', () => {
     expect(notice.textContent).toContain("Cadence's built-in rules");
   });
 
+  it('does not say that the assistant is not set up when the server is only away for a moment', async () => {
+    ask.mockRejectedValue(new ApiError('The database does not answer. Try again in a moment.', 503, '/api/agent/chat', true));
+    open({ modelReady: true, clubOnly: true, world: world({ items: [], leads: [], deals: [] }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Who is past due on their account?' }));
+    expect(await screen.findByText('The assistant could not be reached.')).toBeTruthy();
+  });
+
   it('in a workspace with only the club, it offers club questions and leaves the sales rules out of it', async () => {
     ask.mockRejectedValue(new ApiError('No language model is set up.', 503, '/api/agent/chat', true, 'Assistant.NotConfigured'));
     open({ modelReady: true, clubOnly: true, world: world({ items: [], leads: [], deals: [] }) });

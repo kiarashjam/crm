@@ -109,6 +109,13 @@ public class Organization : Common.BaseEntity
     /// </summary>
     public string? SsoDomains { get; set; }
 
+    /// <summary>
+    /// "Claude for the team": whether members may connect Claude to this workspace with their
+    /// own account (<see cref="AssistantConnection"/>). Off until someone who manages the
+    /// settings turns it on; turning it off ends every such connection.
+    /// </summary>
+    public bool ClaudeForTeam { get; set; }
+
     public User OwnerUser { get; set; } = null!;
     public ICollection<OrganizationMember> Members { get; set; } = new List<OrganizationMember>();
     public ICollection<Invite> Invites { get; set; } = new List<Invite>();

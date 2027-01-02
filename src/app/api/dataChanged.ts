@@ -57,7 +57,7 @@ export function touches(change: DataChange, resources: readonly string[]): boole
  * either: a change it proposes is made by the person's confirm, through its own endpoint.
  */
 const NOT_RECORD_WRITES = [
-  '/api/auth/', '/api/notifications', '/api/copy', '/api/settings', '/api/lead-ops/',
+  '/api/auth/', '/api/assistant', '/api/notifications', '/api/copy', '/api/settings', '/api/lead-ops/',
   '/api/imports/analyze', '/api/imports/preview',
   '/api/privacy/find', '/api/privacy/export', '/api/privacy/erasure/preview',
   '/api/agent/chat',

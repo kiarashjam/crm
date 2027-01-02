@@ -41,6 +41,13 @@ public class AuditEvent : Common.BaseEntity
     /// </remarks>
     public string? Changes { get; set; }
 
+    /// <summary>
+    /// Whether the deal, or the one the task was on, was private when the line was written. The
+    /// line that says it was deleted decides by this who goes on reading its history. Null for
+    /// every other record, for a line a client sent, and for one from before this was kept.
+    /// </summary>
+    public bool? IsPrivate { get; set; }
+
     /// <summary>Null when the change had no signed-in user behind it (a worker, a public form).</summary>
     public Guid? ActorUserId { get; set; }
 
@@ -60,6 +67,8 @@ public static class AuditVocabulary
         "lead", "contact", "company", "deal", "task", "sequence", "automation",
         // Club money: written by the server alone, from the save that changed it.
         "charge", "payment", "gift_card", "tab", "subscription", "donation", "member",
+        // An application to the club that Claude moved for somebody (IAssistantApplications).
+        "application",
         // A person's data exported or erased, and the retention runs: written by the server,
         // and naming nobody where the line is about an erasure.
         "privacy",

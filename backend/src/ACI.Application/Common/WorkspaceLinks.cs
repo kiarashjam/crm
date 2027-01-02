@@ -19,6 +19,9 @@ public sealed record RecordLinks
     public Guid? KeptAssigneeId { get; init; }
     public Guid? PipelineId { get; init; }
     public Guid? DealStageId { get; init; }
+    public Guid? TeamId { get; init; }
+    public Guid? LeadSourceId { get; init; }
+    public Guid? LeadStatusId { get; init; }
 }
 
 /// <summary>
@@ -31,8 +34,9 @@ public sealed record RecordLinks
 /// name back; or assign a task to anyone with an account and have its reminders
 /// emailed to them. So: a linked record has to be in the caller's workspace, by the
 /// rule the repositories read by (a deal as DealVisibility shows it to the caller);
-/// an assignee has to be a member, or in a personal workspace the caller; and a stage
-/// has to be one of the workspace's, in the pipeline it is set with.
+/// an assignee has to be a member, or in a personal workspace the caller; a stage
+/// has to be one of the workspace's, in the pipeline it is set with; and a team, a
+/// source or a status has to be on the workspace's own list of them.
 /// </remarks>
 public static class WorkspaceLinks
 {
@@ -65,6 +69,12 @@ public static class WorkspaceLinks
             if (stagePipeline == null || (links.PipelineId is Guid chosen && chosen != stagePipeline))
                 return DomainErrors.Deal.InvalidStage;
         }
+        if (links.TeamId is Guid teamId && !await records.TeamExistsAsync(teamId, organizationId, ct))
+            return DomainErrors.Link.TeamNotFound;
+        if (links.LeadSourceId is Guid sourceId && !await records.LeadSourceExistsAsync(sourceId, organizationId, ct))
+            return DomainErrors.Link.LeadSourceNotFound;
+        if (links.LeadStatusId is Guid statusId && !await records.LeadStatusExistsAsync(statusId, organizationId, ct))
+            return DomainErrors.Link.LeadStatusNotFound;
 
         return Result.Success();
     }

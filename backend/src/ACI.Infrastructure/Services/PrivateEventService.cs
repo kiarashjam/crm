@@ -680,8 +680,9 @@ public sealed class PrivateEventService : IPrivateEvents
         string? deal = null;
         if (e.DealId is Guid dealId && _user.UserId is Guid userId && await _records.ExistsAsync(RecordTypes.Deal, dealId, userId, organizationId, ct))
             deal = await _db.Deals.AsNoTracking().Where(d => d.Id == dealId).Select(d => d.Name).FirstOrDefaultAsync(ct);
-        var contractStatus = e.ContractId is Guid contractId
-            ? await _db.Contracts.AsNoTracking().Where(c => c.Id == contractId).Select(c => c.Status).FirstOrDefaultAsync(ct) : null;
+        // How the contract stands is said to whoever may see its deal, as the deal's name is.
+        var contractStatus = e.ContractId is Guid contractId && _user.UserId is Guid reader
+            ? await _db.Contracts.AsNoTracking().VisibleTo(_db, reader, organizationId).Where(c => c.Id == contractId).Select(c => c.Status).FirstOrDefaultAsync(ct) : null;
 
         return new PrivateEventDto
         {

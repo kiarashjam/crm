@@ -106,8 +106,15 @@ public sealed class DealRepository : IDealRepository
         return await matches.ToListAsync(ct);
     }
 
+    public Task<bool> IsHiddenAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
+        _db.Deals.HiddenFrom(_db, userId, organizationId).AnyAsync(d => d.Id == id, ct);
+
     public async Task<Deal?> GetByIdAsync(Guid id, Guid userId, Guid? organizationId, CancellationToken ct = default) =>
         await IncludeRelated(FilterByUserAndOrg(_db.Deals, userId, organizationId)).FirstOrDefaultAsync(d => d.Id == id, ct);
+
+    // The deal is only in memory. What the database is asked is whether they may see every deal, where that decides.
+    public bool WouldSee(Deal deal, Guid userId, Guid? organizationId) =>
+        FilterByUserAndOrg(new[] { deal }.AsQueryable(), userId, organizationId).Any();
 
     public async Task<Deal> AddAsync(Deal deal, CancellationToken ct = default)
     {
@@ -148,10 +155,16 @@ public sealed class DealRepository : IDealRepository
     {
         var existing = await FilterByUserAndOrg(_db.Deals, userId, organizationId).FirstOrDefaultAsync(d => d.Id == id, ct);
         if (existing == null) return false;
+        // What is left behind is as private as the deal was.
         var linkedTasks = await _db.TaskItems.Where(t => t.DealId == id).ToListAsync(ct);
-        foreach (var t in linkedTasks) t.DealId = null;
+        foreach (var t in linkedTasks) (t.DealId, t.IsPrivate) = (null, existing.IsPrivate);
         var linkedActivities = await _db.Activities.Where(a => a.DealId == id).ToListAsync(ct);
-        foreach (var a in linkedActivities) a.DealId = null;
+        foreach (var a in linkedActivities) (a.DealId, a.IsPrivate) = (null, existing.IsPrivate);
+        var linkedContracts = await _db.Contracts
+            .Where(c => c.DealId == id || (c.DealId == null && _db.Leads.Any(l => l.Id == c.LeadId && l.ConvertedToDealId == id))).ToListAsync(ct);
+        foreach (var c in linkedContracts) c.IsPrivate = existing.IsPrivate;
+        // The lead it came from stays converted, to its contact alone.
+        foreach (var lead in await _db.Leads.Where(l => l.ConvertedToDealId == id).ToListAsync(ct)) lead.ConvertedToDealId = null;
         _db.Deals.Remove(existing);
         await _db.SaveChangesAsync(ct);
         return true;

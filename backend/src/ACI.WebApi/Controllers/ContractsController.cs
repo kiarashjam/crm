@@ -17,6 +17,8 @@ namespace ACI.WebApi.Controllers;
 /// The CRM side of the flow. The counterparty's half lives on
 /// <see cref="PublicContractsController"/>, which is anonymous because they have
 /// no account.
+/// A contract is as visible as its deal: one of a private deal this person may not
+/// see answers 404 here, as one that does not exist.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
@@ -65,7 +67,7 @@ public class ContractsController : ControllerBase
     /// </remarks>
     /// <response code="200">The executed contract.</response>
     /// <response code="400">No file, one too large, not a PDF or photo, or a day in the future.</response>
-    /// <response code="404">The deal, lead or contract is not in this workspace.</response>
+    /// <response code="404">The deal, lead or contract is not one this person may see.</response>
     [HttpPost("signed-copy")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(32 * 1024 * 1024)]
@@ -95,14 +97,15 @@ public class ContractsController : ControllerBase
         return result.ToActionResult();
     }
 
-    /// <summary>Every contract on a lead, newest first.</summary>
+    /// <summary>Every contract on a lead, newest first, without those of a private deal this person may not see.</summary>
     [HttpGet("for-lead/{leadId:guid}")]
     [ProducesResponseType(typeof(IReadOnlyList<ContractDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<ContractDto>>> ListForLead(Guid leadId, CancellationToken ct)
     {
+        var userId = _currentUser.UserId;
         var orgId = _currentUser.CurrentOrganizationId;
-        if (orgId is null) return Unauthorized();
-        return Ok(await _contracts.ListForLeadAsync(leadId, orgId.Value, ct));
+        if (userId is null || orgId is null) return Unauthorized();
+        return Ok(await _contracts.ListForLeadAsync(leadId, userId.Value, orgId.Value, ct));
     }
 
     /// <summary>
@@ -128,9 +131,10 @@ public class ContractsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ContractDto>> Get(Guid id, CancellationToken ct)
     {
+        var userId = _currentUser.UserId;
         var orgId = _currentUser.CurrentOrganizationId;
-        if (orgId is null) return Unauthorized();
-        var result = await _contracts.GetAsync(id, orgId.Value, ct);
+        if (userId is null || orgId is null) return Unauthorized();
+        var result = await _contracts.GetAsync(id, userId.Value, orgId.Value, ct);
         return result.ToActionResult();
     }
 
@@ -216,10 +220,11 @@ public class ContractsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Pdf(Guid id, CancellationToken ct)
     {
+        var userId = _currentUser.UserId;
         var orgId = _currentUser.CurrentOrganizationId;
-        if (orgId is null) return Unauthorized();
+        if (userId is null || orgId is null) return Unauthorized();
 
-        var result = await _contracts.GetDocumentAsync(id, orgId.Value, ct);
+        var result = await _contracts.GetDocumentAsync(id, userId.Value, orgId.Value, ct);
         if (result.IsFailure) return result.Error.ToProblemResult();
         return DocumentFile(result.Value);
     }

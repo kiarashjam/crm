@@ -228,7 +228,8 @@ function FieldEditor({ field: f, value: v, disabled, onChange }: {
               type="number"
               step="0.01"
               inputMode="decimal"
-              value={money ? String(money.amount) : ''}
+              // The number itself, not its text: React then keeps "12.0" on the way to 12.05.
+              value={money ? money.amount : ''}
               disabled={disabled}
               onChange={(e) => onChange(e.target.value === '' ? null : { amount: Number(e.target.value), currency })}
               className="h-9"
@@ -252,7 +253,7 @@ function FieldEditor({ field: f, value: v, disabled, onChange }: {
           <Input
             id={id}
             type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : f.type === 'url' ? 'url' : 'text'}
-            value={v == null || typeof v === 'object' ? '' : String(v)}
+            value={v == null || typeof v === 'object' ? '' : typeof v === 'number' ? v : String(v)}
             disabled={disabled}
             onChange={(e) => onChange(f.type === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)}
             className="mt-1 h-9"

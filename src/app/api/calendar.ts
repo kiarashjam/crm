@@ -1,5 +1,6 @@
 // The sales side of the calendar, from GET /api/calendar: tasks at the time they are
-// due, the meetings logged as activities, and the meeting date on each lead's pipeline.
+// due, the meetings logged as activities, and the meeting date on each lead's pipeline,
+// or the day it says to get in touch again.
 // The club's events and reservations come from their own endpoints.
 
 import { authFetchJson, servesDemoData, type RequestOptions } from './apiClient';
@@ -10,7 +11,7 @@ import { parsePipeline } from '@/app/pages/leads/leadPipeline';
 import { activityTime } from '@/app/lib/activityFacts';
 import type { WorkScope } from '@/app/lib/workScope';
 
-export type CalendarEntryKind = 'task' | 'meeting' | 'lead_meeting';
+export type CalendarEntryKind = 'task' | 'meeting' | 'lead_meeting' | 'lead_follow_up';
 
 export interface CalendarEntry {
   kind: CalendarEntryKind;
@@ -18,7 +19,7 @@ export interface CalendarEntry {
   title: string;
   startUtc: string;
   endUtc?: string;
-  /** A day with no time (a lead's meeting date): shown on `day` wherever the viewer is. */
+  /** A day with no time (a lead's meeting or follow-up date): shown on `day` wherever the viewer is. */
   allDay: boolean;
   day?: string;
   link: string;
@@ -51,7 +52,7 @@ interface CalendarEntryRaw {
   who?: string | null;
 }
 
-const KINDS: readonly string[] = ['task', 'meeting', 'lead_meeting'];
+const KINDS: readonly string[] = ['task', 'meeting', 'lead_meeting', 'lead_follow_up'];
 const MEETING_TYPES = new Set(['meeting', 'video', 'demo']);
 
 function mapEntry(raw: CalendarEntryRaw): CalendarEntry {
@@ -88,7 +89,7 @@ export async function getCalendar(from: Date, to: Date, scope: WorkScope, req: R
     };
   }
 
-  // Demo mode: the same three kinds, from the browser's own lists.
+  // Demo mode: the same kinds, from the browser's own lists.
   const [tasks, activities, leads] = await Promise.all([getTasks(), getActivities(), getLeads()]);
   const inRange = (iso?: string) => !!iso && Date.parse(iso) >= from.getTime() && Date.parse(iso) < to.getTime();
   const mine = scope === 'mine';
@@ -122,11 +123,12 @@ export async function getCalendar(from: Date, to: Date, scope: WorkScope, req: R
       const pipeline = parsePipeline(lead.pipelineState);
       const day = pipeline.meetingDate?.slice(0, 10);
       if (!day || day < firstDay || day > lastDay) return [];
+      const lies = { id: lead.id, startUtc: `${day}T00:00:00Z`, allDay: true, day, link: `/leads/${lead.id}`, who: lead.assignedToName };
+      // The tracker keeps a follow-up's day in the meeting's field: it is nobody's appointment.
+      if (pipeline.contactOutcome === 'follow_up') return [{ ...lies, kind: 'lead_follow_up', title: `Follow up with ${lead.name}` }];
       return [{
-        kind: 'lead_meeting', id: lead.id, title: `Meeting with ${lead.name}`, startUtc: `${day}T00:00:00Z`, allDay: true, day,
-        link: `/leads/${lead.id}`,
+        ...lies, kind: 'lead_meeting', title: `Meeting with ${lead.name}`,
         status: pipeline.meetingAttended === true ? 'held' : pipeline.meetingAttended === false ? 'missed' : undefined,
-        who: lead.assignedToName,
       }];
     }),
   ];

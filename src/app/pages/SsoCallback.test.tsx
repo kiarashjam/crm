@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
@@ -18,13 +19,20 @@ const SsoCallback = (await import('./SsoCallback')).default;
 const BASE = 'http://api.test';
 
 function LoginStub() {
-  const state = useLocation().state as { twoFactorToken?: string; language?: string | null } | null;
+  const state = useLocation().state as { twoFactorToken?: string; language?: string | null; returnTo?: string | null } | null;
   return (
     <>
+      <p>Then {String(state?.returnTo)}</p>
       <p>Sign-in page, step token {state?.twoFactorToken}</p>
       <p data-testid="picked">{String(state?.language)}</p>
     </>
   );
+}
+
+/** The workspaces come first, and lead on to the page the person asked for. */
+function WorkspacesStub() {
+  const state = useLocation().state as { from?: string } | null;
+  return <p>Workspaces page{state?.from ? `, then ${state.from}` : ''}</p>;
 }
 
 function land(hash: string) {
@@ -34,7 +42,7 @@ function land(hash: string) {
       <Routes>
         <Route path="/auth/sso" element={<SsoCallback />} />
         <Route path="/members" element={<p>Members page</p>} />
-        <Route path="/organizations" element={<p>Workspaces page</p>} />
+        <Route path="/organizations" element={<WorkspacesStub />} />
         <Route path="/login" element={<LoginStub />} />
       </Routes>
     </MemoryRouter>,
@@ -53,7 +61,7 @@ afterEach(() => {
 });
 
 describe('landing from single sign-on', () => {
-  it('trades the code for the session and goes back where the person started', async () => {
+  it('trades the code for the session and goes on to the page the person asked for, by way of the workspaces', async () => {
     let sent: { code: string; verifier: string } | undefined;
     server.use(http.post(`${BASE}/api/auth/sso/complete`, async ({ request }) => {
       sent = await request.json() as { code: string; verifier: string };
@@ -64,7 +72,7 @@ describe('landing from single sign-on', () => {
 
     land('#code=the-code');
 
-    expect(await screen.findByText('Members page')).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page, then /members')).toBeInTheDocument();
     expect(sent).toEqual({ code: 'the-code', verifier });
     expect(getAuthToken()).toBe('sso-session');
     // The spent code leaves the address.
@@ -121,6 +129,27 @@ describe('landing from single sign-on', () => {
     expect(getAuthToken()).toBeNull();
   });
 
+  it('does not go on to a page of the workspace they had open, because another way in may open another workspace', async () => {
+    localStorage.setItem('aci_token', 'password-session');
+    localStorage.setItem('aci_user', JSON.stringify({ id: 'u1', name: 'Anna', email: 'anna@pavillon46.ch' }));
+    sessionStorage.setItem('aci_org_id', 'pavillon');
+    await ssoStartUrl('google', '/deals/of-this-workspace');
+    land('#error=cancelled');
+
+    await userEvent.click(await screen.findByRole('link', { name: 'Back to sign in' }));
+
+    expect(await screen.findByText('Then null')).toBeInTheDocument();
+  });
+
+  it('goes on to the page the person came for when they cancel, and sign in another way', async () => {
+    await ssoStartUrl('google', '/connect-claude/the-challenge');
+    land('#error=cancelled');
+
+    await userEvent.click(await screen.findByRole('link', { name: 'Back to sign in' }));
+
+    expect(await screen.findByText('Then /connect-claude/the-challenge')).toBeInTheDocument();
+  });
+
   it('refuses a code opened in a tab that did not start the sign-on', async () => {
     const complete = vi.fn(() => HttpResponse.json({}));
     server.use(http.post(`${BASE}/api/auth/sso/complete`, complete));
@@ -143,7 +172,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
   /** Where single sign-on lands, saying which language the app is in. */
   function InTheApp() {
     const { language } = useT();
-    return <p>Members page <span data-testid="language">{language}</span></p>;
+    return <p>Workspaces page <span data-testid="language">{language}</span></p>;
   }
 
   function landInTheApp(hash: string) {
@@ -153,7 +182,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
         <I18nProvider>
           <Routes>
             <Route path="/auth/sso" element={<SsoCallback />} />
-            <Route path="/members" element={<InTheApp />} />
+            <Route path="/organizations" element={<InTheApp />} />
           </Routes>
         </I18nProvider>
       </MemoryRouter>,
@@ -195,7 +224,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
 
     landInTheApp('#code=the-code');
 
-    expect(await screen.findByText('Members page', { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page', { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(saved).toEqual([{ language: 'de' }]));
     expect(await settledLanguage()).toBe('de');
     expect(localStorage.getItem('cadence.language')).toBe('de');
@@ -206,7 +235,7 @@ describe('landing from single sign-on with a language picked on the sign-in page
 
     landInTheApp('#code=the-code');
 
-    expect(await screen.findByText('Members page', { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText('Workspaces page', { exact: false })).toBeInTheDocument();
     expect(await settledLanguage()).toBe('fr');
     expect(saved).toEqual([]);
   });

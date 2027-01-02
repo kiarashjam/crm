@@ -42,14 +42,7 @@ public sealed class ContactRepository : IContactRepository
     /// The activities the caller can see, which is what a contact's "last activity" counts:
     /// one on a private deal they cannot open is left out, as in ActivityRepository.
     /// </summary>
-    private IQueryable<Activity> ActivitiesSeenBy(Guid userId, Guid? organizationId)
-    {
-        var visibleDeals = _db.Deals.VisibleTo(_db, userId, organizationId);
-        var inWorkspace = organizationId == null
-            ? _db.Activities.Where(a => a.UserId == userId && a.OrganizationId == null)
-            : _db.Activities.Where(a => a.OrganizationId == organizationId);
-        return inWorkspace.Where(a => a.DealId == null || visibleDeals.Any(d => d.Id == a.DealId));
-    }
+    private IQueryable<Activity> ActivitiesSeenBy(Guid userId, Guid? organizationId) => _db.Activities.VisibleTo(_db, userId, organizationId);
 
     /// <summary>
     /// The contacts list's filters and order, applied to the whole workspace in the database.
@@ -629,17 +622,7 @@ public sealed class ContactRepository : IContactRepository
             if (contact != null && (contact.DoNotContact || await DoNotContactRules.AddressAsync(_db, organizationId, contact.Email, ct)))
                 return true;
         }
-        if (leadId is Guid lid)
-        {
-            var lead = await _db.Leads.AsNoTracking()
-                .Where(l => l.Id == lid && l.OrganizationId == organizationId)
-                .Select(l => new { l.Kind, l.Email, l.ContactPersonEmail, l.ConvertedToContactId })
-                .FirstOrDefaultAsync(ct);
-            if (lead != null && await DoNotContactRules.LeadAsync(_db, organizationId, lid, lead.ConvertedToContactId,
-                    LeadKindRules.EmailOf(lead.Kind, lead.Email, lead.ContactPersonEmail) ?? "", ct))
-                return true;
-        }
-        return false;
+        return leadId is Guid lid && await DoNotContactRules.LeadAsync(_db, organizationId, lid, ct);
     }
 
     public async Task<DoNotContactMarked> MarkDoNotContactAsync(Guid organizationId, string email, Guid ownerUserId, CancellationToken ct = default)

@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
 import { testQueryClient, withQueries } from '@/test/queryWrapper';
@@ -98,5 +98,51 @@ describe('signing in with 2FA on', () => {
     expect(localStorage.getItem('aci_org_id')).toBeNull();
     // ... and so are its cached records.
     await waitFor(() => expect(client.getQueryData(queryKeys.leads.all(BEFORE))).toBeUndefined());
+  });
+
+  it('goes back to the page that lets Claude in, when that is where signing in started', async () => {
+    const challenge = 'x'.repeat(43);
+    const user = userEvent.setup();
+    render(withQueries(
+      <MemoryRouter initialEntries={[{ pathname: '/login', state: { from: { pathname: `/connect-claude/${challenge}`, search: '' } } }]}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path={`/connect-claude/${challenge}`} element={<p>Claude page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+
+    await user.type(screen.getByLabelText('Email'), 'nora@example.ch');
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+    await screen.findByText('Two-factor verification');
+    await user.type(document.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, '123456');
+    await user.click(screen.getByRole('button', { name: /verify & sign in/i }));
+
+    expect(await screen.findByText('Claude page')).toBeInTheDocument();
+  });
+
+  it('goes on to a page inside the app by way of the workspaces, with what was filtered on it', async () => {
+    function Workspaces() {
+      return <p>Workspaces, then {(useLocation().state as { from: string }).from}</p>;
+    }
+    const user = userEvent.setup();
+    render(withQueries(
+      <MemoryRouter initialEntries={[{ pathname: '/login', state: { from: { pathname: '/deals', search: '?mine=true' } } }]}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/organizations" element={<Workspaces />} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+
+    await user.type(screen.getByLabelText('Email'), 'nora@example.ch');
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+    await screen.findByText('Two-factor verification');
+    await user.type(document.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, '123456');
+    await user.click(screen.getByRole('button', { name: /verify & sign in/i }));
+
+    expect(await screen.findByText('Workspaces, then /deals?mine=true')).toBeInTheDocument();
   });
 });

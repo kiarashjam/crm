@@ -164,6 +164,19 @@ describe('a rep’s tasks and meetings on the calendar', () => {
     expect(within(detail()).getByText('Meeting with Jean Dupont')).toBeInTheDocument();
   });
 
+  it('keeps the day to contact somebody again apart from the meetings', async () => {
+    api.calendar.mockResolvedValue({
+      scope: 'mine', truncated: false,
+      entries: [{ kind: 'lead_follow_up', id: 'l2', title: 'Follow up with Nora Keller', startUtc: '2026-11-09T00:00:00Z', allDay: true, day: '2026-11-09', link: '/leads/l2', who: 'Me' }],
+    });
+    show();
+
+    expect(await screen.findByRole('heading', { name: 'Follow-ups (1)' })).toBeInTheDocument();
+    const today = within(detail());
+    expect(today.getByRole('link', { name: /Follow up with Nora Keller/ })).toHaveAttribute('href', '/leads/l2');
+    expect(today.getByRole('heading', { name: 'Meetings (0)' })).toBeInTheDocument();
+  });
+
   it('outside a workspace offers no switch and reads the rep’s own', async () => {
     org.currentOrgId = null;
     localStorage.setItem('cadence.workScope.calendar', 'team');

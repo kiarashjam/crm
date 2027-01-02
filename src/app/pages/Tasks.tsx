@@ -353,6 +353,9 @@ export default function Tasks() {
     setDialogOpen(true);
   };
 
+  /** The server's own words for why it refused a change, else that something went wrong. */
+  const refusalOf = (err: unknown) => (err instanceof Error && err.message ? err.message : messages.errors.generic);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) {
@@ -434,8 +437,8 @@ export default function Tasks() {
           toast.error(messages.errors.generic);
         }
       }
-    } catch {
-      toast.error(messages.errors.generic);
+    } catch (err) {
+      toast.error(refusalOf(err));
     } finally {
       setSaving(false);
     }
@@ -500,7 +503,7 @@ export default function Tasks() {
     try {
       return { updated: await save, refusal: messages.errors.generic };
     } catch (err) {
-      return { updated: null, refusal: err instanceof Error && err.message ? err.message : messages.errors.generic };
+      return { updated: null, refusal: refusalOf(err) };
     }
   };
 

@@ -76,6 +76,7 @@ public sealed class OrganizationCloner
         [typeof(MemberPortalSession)] = "Members signed in to the original's member portal. Their sessions name the original; the copy's portal starts with nobody signed in.",
         [typeof(MemberPortalLink)] = "Sign-in links emailed for the original's member portal, which sign in to the original only.",
         [typeof(MemberPortalAccount)] = "Who was invited to and used the original's member portal; nobody has used the copy's yet.",
+        [typeof(AssistantConnection)] = "A person's permission for Claude to work in the original. The copy starts with Claude off, and each person connects it themselves.",
         [typeof(AiUsage)] = "The original's calls to the language model, held against its monthly limit; the copy has made none.",
         [typeof(SiteEvent)] = "The platform's own site analytics, which belong to no organization.",
         [typeof(SiteBotHit)] = "The platform's own site analytics, which belong to no organization.",
@@ -257,6 +258,7 @@ public sealed class OrganizationCloner
         org.WebhookPassword = null;
         org.OutboundWebhookUrl = null;
         org.OutboundWebhookSecret = null;
+        org.ClaudeForTeam = false;
 
         // 3. The copies, saved twice. A link between copied records that the model knows as
         //    a foreign key is filled in on the second save: a converted lead points at its

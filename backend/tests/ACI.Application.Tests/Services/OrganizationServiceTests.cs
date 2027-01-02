@@ -490,8 +490,13 @@ public class OrganizationServiceTests
             .ReturnsAsync(new Organization { Id = orgId, OwnerUserId = ownerId });
         _organizationRepositoryMock.Setup(r => r.GetMemberAsync(orgId, viewerId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new OrganizationMember { UserId = viewerId, Role = OrgMemberRole.Viewer });
+        var repId = Guid.NewGuid();
+        _organizationRepositoryMock.Setup(r => r.GetMemberAsync(orgId, repId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OrganizationMember { UserId = repId, Role = OrgMemberRole.Member });
+        _organizationRepositoryMock.Setup(r => r.HasTasksHiddenFromAsync(orgId, memberId, repId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         (await _sut.RemoveMemberAsync(orgId, ownerId, memberId, viewerId)).Error.Code.Should().Be("Organization.HandOverReadOnly");
+        (await _sut.RemoveMemberAsync(orgId, ownerId, memberId, repId)).Error.Code.Should().Be("Organization.HandOverCannotSeeDeal");
         (await _sut.RemoveMemberAsync(orgId, ownerId, memberId, memberId)).Error.Code.Should().Be("Organization.HandOverToLeaver");
         (await _sut.RemoveMemberAsync(orgId, ownerId, memberId, Guid.NewGuid())).Error.Code.Should().Be("Organization.HandOverOutsider");
         _organizationRepositoryMock.Verify(r => r.RemoveMemberAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never,

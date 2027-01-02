@@ -168,6 +168,36 @@ public sealed class InviteService : IInviteService
         return Result.Success(new InviteDto(invite.Id, org.Id, org.Name, invite.Email, invite.ExpiresAtUtc, invite.CreatedAtUtc, invite.PermissionPreset));
     }
 
+    public async Task<Result> WithdrawInviteAsync(Guid inviteId, Guid userId, CancellationToken ct = default)
+    {
+        _logger.LogInformation("User {UserId} withdrawing invite {InviteId}", userId, inviteId);
+
+        // Asked for by id: one of a workspace they are not in is answered as one that does not exist.
+        var invite = await _inviteRepository.GetByIdAsync(inviteId, ct);
+        if (invite == null || !await _organizationRepository.IsMemberAsync(userId, invite.OrganizationId, ct))
+        {
+            _logger.LogWarning("Withdrawal failed: invite {InviteId} not found for user {UserId}", inviteId, userId);
+            return Result.Failure(DomainErrors.Invite.NotFound);
+        }
+
+        if (!await _organizationRepository.HasPermissionAsync(userId, invite.OrganizationId, MemberPermissions.ManageMembers, ct))
+        {
+            _logger.LogWarning("User {UserId} may not manage the members of organization {OrganizationId}", userId, invite.OrganizationId);
+            return Result.Failure(DomainErrors.Permission.Missing(MemberPermissions.ManageMembers));
+        }
+
+        if (invite.AcceptedByUserId != null)
+        {
+            _logger.LogWarning("Withdrawal failed: invite {InviteId} has already been accepted", inviteId);
+            return Result.Failure(DomainErrors.Invite.AlreadyAccepted);
+        }
+
+        await _inviteRepository.EndAsync(invite.OrganizationId, invite.Email, ct);
+
+        _logger.LogInformation("Invite {InviteId} withdrawn by user {UserId}", inviteId, userId);
+        return Result.Success();
+    }
+
     private static readonly Error EmailNotSent = new(
         "Invite.EmailNotSent",
         "The invitation could not be emailed. Check the server's email settings (SendGrid API key and a verified sender address).");
@@ -267,6 +297,8 @@ public sealed class InviteService : IInviteService
                 MemberPermissions.RoleFor(joinsAs, joinsAs.Permissions.ToHashSet(StringComparer.Ordinal)), joinsAs.Key, ct);
         else
             await _organizationRepository.AddMemberAsync(invite.OrganizationId, userId, OrgMemberRole.Member, ct);
+        // They have joined: another invitation still open to them is not needed any more.
+        await _inviteRepository.EndAsync(invite.OrganizationId, invite.Email, ct);
 
         _logger.LogInformation("User {UserId} accepted invite {InviteId} to organization {OrganizationId}", userId, invite.Id, invite.OrganizationId);
         return Result.Success(new InviteDto(invite.Id, invite.OrganizationId, invite.Organization.Name, invite.Email, invite.ExpiresAtUtc, invite.CreatedAtUtc, invite.PermissionPreset));

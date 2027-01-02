@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
@@ -28,11 +29,13 @@ public class SequencesController : ControllerBase
 {
     private readonly ISequenceService _sequences;
     private readonly ICurrentUserService _currentUser;
+    private readonly IAuditService _audit;
 
-    public SequencesController(ISequenceService sequences, ICurrentUserService currentUser)
+    public SequencesController(ISequenceService sequences, ICurrentUserService currentUser, IAuditService audit)
     {
         _sequences = sequences;
         _currentUser = currentUser;
+        _audit = audit;
     }
 
     /// <summary>Signed in, with a workspace selected — or the reason not.</summary>
@@ -65,7 +68,11 @@ public class SequencesController : ControllerBase
     {
         if (NoWorkspace(out var org) is { } fail) return fail;
         var result = await _sequences.SetStatusAsync(id, org, request.Status, ct);
-        return result.IsSuccess ? NoContent() : result.ToActionResult();
+        if (result.IsFailure) return result.Error.ToProblemResult();
+        var person = result.Value;
+        if (AssistantSession.Of(User) != null)
+            await _audit.ClaudeChangedAsync(_currentUser, person.TargetType, person.TargetId, person.TargetName, $"Sequence {(person.Status == "paused" ? "paused" : "continued")}");
+        return NoContent();
     }
 
     [HttpDelete("enrollments/{id:guid}")]

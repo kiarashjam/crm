@@ -17,6 +17,7 @@ import {
   getOrgMembers,
   createInvite,
   resendInvite,
+  withdrawInvite,
   addOrgMember,
   listPendingInvitesForOrg,
   listPendingJoinRequestsForOrg,
@@ -81,6 +82,10 @@ const ROLES = {
 function getRoleInfo(role: number) {
   return ROLES[role as keyof typeof ROLES] || ROLES[1];
 }
+
+/** The invitations not sent to this address: the server ends those open to it when a newer one is sent, or its member is removed. */
+const notTo = (email: string, invites: InviteDto[]) =>
+  invites.filter((i) => i.email.trim().toLowerCase() !== email.trim().toLowerCase());
 
 // Member Detail Panel Component
 function MemberDetailPanel({
@@ -463,7 +468,7 @@ export default function Team() {
       try {
         const invite = await createInvite(currentOrgId, email, invitePreset === 'member' ? undefined : invitePreset);
         if (invite) {
-          setPendingInvites(prev => [invite, ...prev]);
+          setPendingInvites(prev => [invite, ...notTo(invite.email, prev)]);
           successCount++;
         } else {
           failCount++;
@@ -530,7 +535,7 @@ export default function Team() {
     try {
       const updated = await resendInvite(invite.id);
       if (updated) {
-        setPendingInvites((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+        setPendingInvites((prev) => prev.flatMap((i) => (i.id === updated.id ? [updated] : notTo(updated.email, [i]))));
         toast.success(`Invitation re-sent to ${invite.email}`);
       }
     } catch (err) {
@@ -540,6 +545,25 @@ export default function Team() {
       toast.error(message.replace(/^HTTP \d+: /, ''));
     } finally {
       setResendingId(null);
+    }
+  };
+
+  // Withdraw invitation confirmation
+  const [withdrawInviteConfirm, setWithdrawInviteConfirm] = useState<InviteDto | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+
+  const handleWithdrawInvite = async () => {
+    if (!withdrawInviteConfirm) return;
+    setWithdrawing(true);
+    try {
+      await withdrawInvite(withdrawInviteConfirm.id);
+      setPendingInvites((prev) => notTo(withdrawInviteConfirm.email, prev));
+      toast.success(`Withdrew the invitation to ${withdrawInviteConfirm.email}`);
+      setWithdrawInviteConfirm(null);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : 'Could not withdraw the invitation');
+    } finally {
+      setWithdrawing(false);
     }
   };
 
@@ -587,6 +611,7 @@ export default function Team() {
     try {
       const removed = await removeMember(currentOrgId, removeMemberConfirm.userId, handOverTo || undefined);
       setMembers(prev => prev.filter(m => m.userId !== removeMemberConfirm.userId));
+      setPendingInvites(prev => notTo(removeMemberConfirm.email, prev));
       const moved = handedOverSummary(removed);
       toast.success(moved
         ? `Removed ${removeMemberConfirm.name}. ${removed.handedOverToName || 'The owner'} now has their open ${moved}.`
@@ -1010,7 +1035,7 @@ export default function Team() {
                     <StaggerItem
                       key={invite.id}
                       index={index}
-                      className="flex items-center justify-between gap-4 p-4"
+                      className="flex flex-wrap items-center justify-between gap-4 p-4"
                     >
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-gradient-to-br from-slate-200 to-slate-300 flex items-center justify-center">
@@ -1044,6 +1069,18 @@ export default function Team() {
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${resendingId === invite.id ? 'animate-spin' : ''}`} />
                             {resendingId === invite.id ? 'Sending…' : 'Resend email'}
+                          </Button>
+                        )}
+                        {isAdmin && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="gap-1.5 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+                            disabled={resendingId === invite.id}
+                            onClick={() => setWithdrawInviteConfirm(invite)}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Withdraw
                           </Button>
                         )}
                       </div>
@@ -1363,6 +1400,29 @@ export default function Team() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Withdraw Invitation Confirmation */}
+      <AlertDialog open={!!withdrawInviteConfirm} onOpenChange={(open) => { if (!open) setWithdrawInviteConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Withdraw this invitation?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The link in the email to <strong>{withdrawInviteConfirm?.email}</strong> stops working. This action cannot be
+              undone, but you can invite them again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={withdrawing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleWithdrawInvite}
+              disabled={withdrawing}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {withdrawing ? 'Withdrawing…' : 'Withdraw invitation'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Remove Member Confirmation */}
       <AlertDialog open={!!removeMemberConfirm} onOpenChange={(open) => { if (!open) { setRemoveMemberConfirm(null); setHandOverTo(''); } }}>

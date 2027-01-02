@@ -47,12 +47,23 @@ public interface IClubReservations
     /// </summary>
     Task<IReadOnlyList<ClubResourceDto>> AddUsualResourcesAsync(Guid? organizationId, CancellationToken ct = default);
 
-    /// <summary>Bookings, soonest first: all, one member's, or those overlapping a period.</summary>
+    /// <summary>Bookings, soonest first: all, one, one member's, or those overlapping a period.</summary>
     Task<IReadOnlyList<ReservationDto>> ReservationsAsync(Guid? organizationId, ReservationQuery query, CancellationToken ct = default);
+
+    /// <summary>
+    /// When each resource could take <paramref name="party"/> people for at least <paramref name="minutes"/> minutes
+    /// between two moments, by the rule <see cref="CreateAsync"/> checks: a booking inside a time given here is
+    /// accepted while nobody else books, and one that reaches out of it is refused. Between them at most 14 days,
+    /// the longest booking there is.
+    /// </summary>
+    Task<IReadOnlyList<ResourceFreeTimes>> FreeAsync(Guid? organizationId, DateTime fromUtc, DateTime toUtc, int party, int minutes, CancellationToken ct = default);
 
     /// <summary>Books a resource; a clash with another booking, or more people than it holds, is refused (409).</summary>
     /// <param name="mayHandleMoney">Whether the caller may record the deposit as paid or waive it (money.manage).</param>
     Task<Result<ReservationDto>> CreateAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct = default);
+
+    /// <summary>What <see cref="CreateAsync"/> would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeCreateAsync(Guid? organizationId, ReservationWriteRequest request, bool mayHandleMoney, CancellationToken ct = default);
 
     /// <summary>Changes the fields sent (one left out is kept, empty notes clear them), the status with what follows from it included.</summary>
     Task<Result<ReservationDto>> UpdateAsync(Guid? organizationId, Guid reservationId, ReservationWriteRequest request, Guid? expectedVersion, CancellationToken ct = default);
@@ -77,6 +88,8 @@ public interface IClubReservations
 
 public sealed class ReservationQuery
 {
+    public Guid? Id { get; set; }
+
     public Guid? MemberId { get; set; }
 
     /// <summary>Bookings that end after this…</summary>
@@ -84,6 +97,12 @@ public sealed class ReservationQuery
 
     /// <summary>…and start before this.</summary>
     public DateTime? ToUtc { get; set; }
+
+    /// <summary>Bookings that were cancelled from then on…</summary>
+    public DateTime? CancelledFromUtc { get; set; }
+
+    /// <summary>…and before this.</summary>
+    public DateTime? CancelledToUtc { get; set; }
 }
 
 /// <summary>A resource to add, or the fields of one to change: a field left out is kept.</summary>
@@ -169,6 +188,16 @@ public sealed record ClubResourceDto
     public Guid Version { get; init; }
 }
 
+/// <param name="Free">Soonest first; empty when it cannot take them, and then <paramref name="Refusal"/> says why, as a booking would be refused.</param>
+public sealed record ResourceFreeTimes(ClubResourceDto Resource, IReadOnlyList<FreeTime> Free, string? Refusal);
+
+/// <param name="MostThere">How many people are there at its busiest moment: nobody, unless several share the space.</param>
+/// <param name="Before">Who leaves when it gets free, and <paramref name="After"/> who comes when it no longer is: empty at an end where the space is free beyond what was asked.</param>
+public sealed record FreeTime(DateTime FromUtc, DateTime ToUtc, int MostThere, IReadOnlyList<SpaceHeld> Before, IReadOnlyList<SpaceHeld> After);
+
+/// <summary>A booking, as whoever finds the space taken needs to know it.</summary>
+public sealed record SpaceHeld(string Name, int People, DateTime FromUtc, DateTime ToUtc, string Status);
+
 public sealed record ReservationDto
 {
     public Guid Id { get; init; }
@@ -206,6 +235,8 @@ public sealed record ReservationDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CreatedByName { get; init; }
     public DateTime CreatedAtUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTime? CancelledAtUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? CancelledByName { get; init; }
     public DateTime UpdatedAtUtc { get; init; }
     public Guid Version { get; init; }
 }

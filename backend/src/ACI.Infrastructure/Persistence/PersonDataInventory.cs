@@ -111,6 +111,7 @@ public static class PersonDataInventory
         [typeof(UserExternalLogin)] = "A staff member's own Google or Microsoft sign-in: the provider's account id and the address it vouched for.",
         [typeof(UserPasskey)] = "A staff member's own passkeys: public keys and the names they gave them.",
         [typeof(AuthChallenge)] = "Sign-in steps in progress, deleted when used or a few minutes after they expire.",
+        [typeof(AssistantConnection)] = "A staff member's own permission for Claude to work as them: when it was given and last used, and the hash of a key.",
         [typeof(Organization)] = "The workspace itself.",
         [typeof(OrganizationMember)] = "Staff membership of the workspace.",
         [typeof(OrgSettings)] = "The workspace's settings.",

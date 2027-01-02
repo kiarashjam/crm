@@ -109,6 +109,8 @@ public class AutomationRunsTests
         public Task<Result<IReadOnlyList<WebhookDeliveryDto>>> WebhookDeliveriesAsync(Guid organizationId, Guid userId, CancellationToken ct = default) =>
             _inner.WebhookDeliveriesAsync(organizationId, userId, ct);
         public Task<bool> HasQueuedAsync(Guid sourceId, CancellationToken ct = default) => _inner.HasQueuedAsync(sourceId, ct);
+        public Task<Error?> RefusalAsync(Guid organizationId, IReadOnlyList<string> addresses, Guid? leadId, Guid? contactId, string? purpose, Guid? memberId, CancellationToken ct = default) =>
+            _inner.RefusalAsync(organizationId, addresses, leadId, contactId, purpose, memberId, ct);
     }
 
     public sealed class App : CustomWebApplicationFactory

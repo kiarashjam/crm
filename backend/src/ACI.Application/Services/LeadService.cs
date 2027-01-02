@@ -186,6 +186,56 @@ public class LeadService : ILeadService
             "Creating lead with email {Email} for user {UserId}",
             request.Email, userId);
 
+        var drafted = await DraftAsync(userId, organizationId, request, save: true, ct);
+        if (drafted.IsFailure) return drafted.Error;
+        var entity = await _repository.AddAsync(drafted.Value, ct);
+        await _automation.RecordStatusAsync(entity, null, entity.Status, userId, ct);
+        await _contactRepository.EnsurePersonContactAsync(entity, ct);
+        // A new lead has an owner only when routing gave it one: the rep it went to hears
+        // so, rather than finding it later. An imported row is not new work arriving.
+        if (_notifier != null && !request.IsImport)
+            await _notifier.RecordAssignedAsync(RecordTypes.Lead, entity.Id, entity.Name, organizationId, entity.AssignedToUserId, userId, "lead routing", ct);
+
+        _logger.LogInformation(
+            "Lead {LeadId} created successfully for user {UserId}",
+            entity.Id, userId);
+
+        if (_automations != null && RunsRules(request))
+            await _automations.DispatchAsync(AutomationCatalog.LeadCreated, Created(entity, userId, request), ct);
+        if (_webhooks != null && !request.IsImport)
+            await _webhooks.QueueAsync(organizationId, "lead.created", new { entity.Id, entity.Name, entity.Email }, ct);
+
+        return Map(entity);
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<Foreseen>> ForeseeCreateAsync(Guid userId, Guid? organizationId, CreateLeadRequest request, CancellationToken ct = default)
+    {
+        var drafted = await DraftAsync(userId, organizationId, request, save: false, ct);
+        if (drafted.IsFailure) return drafted.Error;
+        var lead = drafted.Value;
+        return new Foreseen(lead, null, lead.Status)
+        {
+            Events = RunsRules(request) ? [(AutomationCatalog.LeadCreated, Created(lead, userId, request))] : [],
+            Tells = request.IsImport ? null : lead.AssignedToUserId,
+            Posted = !request.IsImport,
+        };
+    }
+
+    /// <summary>
+    /// An import is not a new lead arriving: its rows do not set off the workspace's welcome
+    /// emails and sequences unless the person importing asked for that, and they are not
+    /// announced to integrations one webhook per row.
+    /// </summary>
+    private static bool RunsRules(CreateLeadRequest request) => !request.IsImport || request.RunAutomations;
+
+    private static AutomationEvent Created(Lead lead, Guid userId, CreateLeadRequest request) => new(
+        lead.OrganizationId, userId, lead.Id.ToString(), lead.Name, LeadId: lead.Id, Email: LeadKindRules.EmailOf(lead) ?? "", AssigneeId: lead.AssignedToUserId,
+        FromImport: request.IsImport);
+
+    /// <summary>The lead as it is to be saved, or why it may not be. Not saving, it makes no company and uses up nobody's turn either.</summary>
+    private async Task<Result<Lead>> DraftAsync(Guid userId, Guid? organizationId, CreateLeadRequest request, bool save, CancellationToken ct)
+    {
         // A person or an establishment, as the workspace takes (LeadKindRules): a club's
         // workspace takes people only, from here as from every other way in.
         var kindResult = LeadKindRules.Resolve(request.Kind, await WorkspaceLeadKindsAsync(organizationId, ct));
@@ -219,7 +269,12 @@ public class LeadService : ILeadService
         if (!AppLanguages.IsValidChoice(request.Language))
             return DomainErrors.Lead.LanguageInvalid;
 
-        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks { CompanyId = request.CompanyId }, ct);
+        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks
+        {
+            CompanyId = request.CompanyId,
+            LeadSourceId = request.LeadSourceId,
+            LeadStatusId = request.LeadStatusId,
+        }, ct);
         if (links.IsFailure) return links.Error;
 
         if (!request.AllowDuplicate)
@@ -288,7 +343,7 @@ public class LeadService : ILeadService
             // The establishment is a company of the workspace's: found by its name, or made
             // with its address, website and type. Before the automations, which would
             // otherwise make one from the email's domain.
-            await EnsureEstablishmentCompanyAsync(entity, userId, organizationId, ct);
+            await EnsureEstablishmentCompanyAsync(entity, userId, organizationId, save, ct);
         }
 
         // A lead that arrives with recorded work (an API caller, a migration) takes
@@ -296,7 +351,7 @@ public class LeadService : ILeadService
         if (!string.IsNullOrWhiteSpace(entity.PipelineState))
             await _statusSync.SettleAsync(entity, ct);
 
-        await _automation.PrepareNewAsync(entity, ct);
+        await (save ? _automation.PrepareNewAsync(entity, ct) : _automation.PrepareUnsavedAsync(entity, ct));
         // An imported row is someone the workspace already knows, not an inquiry
         // waiting for an answer, so no first-response clock starts for it.
         if (request.IsImport)
@@ -310,31 +365,7 @@ public class LeadService : ILeadService
             entity.FirstResponseAtUtc = entity.CreatedAtUtc;
             entity.SlaBreached = false;
         }
-        entity = await _repository.AddAsync(entity, ct);
-        await _automation.RecordStatusAsync(entity, null, entity.Status, userId, ct);
-        await _contactRepository.EnsurePersonContactAsync(entity, ct);
-        // A new lead has an owner only when routing gave it one: the rep it went to hears
-        // so, rather than finding it later. An imported row is not new work arriving.
-        if (_notifier != null && !request.IsImport)
-            await _notifier.RecordAssignedAsync(RecordTypes.Lead, entity.Id, entity.Name, organizationId, entity.AssignedToUserId, userId, "lead routing", ct);
-
-        _logger.LogInformation(
-            "Lead {LeadId} created successfully for user {UserId}",
-            entity.Id, userId);
-
-        // An import is not a new lead arriving: its rows do not set off the
-        // workspace's welcome emails and sequences unless the person importing asked
-        // for that, and they are not announced to integrations one webhook per row.
-        if (_automations != null && (!request.IsImport || request.RunAutomations))
-        {
-            await _automations.DispatchAsync("lead.created", new AutomationEvent(
-                organizationId, userId, entity.Id.ToString(), entity.Name, LeadId: entity.Id, Email: LeadKindRules.EmailOf(entity) ?? "", AssigneeId: entity.AssignedToUserId,
-                FromImport: request.IsImport), ct);
-        }
-        if (_webhooks != null && !request.IsImport)
-            await _webhooks.QueueAsync(organizationId, "lead.created", new { entity.Id, entity.Name, entity.Email }, ct);
-
-        return Map(entity);
+        return entity;
     }
 
     /// <inheritdoc />
@@ -373,6 +404,65 @@ public class LeadService : ILeadService
             return DomainErrors.Lead.AlreadyConverted;
         }
 
+        var previousStatus = existing.Status;
+        var edited = await EditAsync(existing, userId, organizationId, request, save: true, ct);
+        if (edited.IsFailure) return edited.Error;
+
+        Lead? updated;
+        try
+        {
+            updated = await _repository.UpdateAsync(existing, userId, organizationId, ct);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            // Saved by someone else between this request reading the lead and writing it.
+            return DomainErrors.Lead.Changed;
+        }
+        
+        if (updated == null)
+        {
+            _logger.LogError(
+                "Lead update failed unexpectedly for lead {LeadId}",
+                id);
+            return DomainErrors.General.ServerError;
+        }
+
+        await _contactRepository.EnsurePersonContactAsync(updated, ct);
+        if (!string.Equals(previousStatus, updated.Status, StringComparison.Ordinal))
+            await _statusSync.AnnounceAsync(updated, previousStatus, userId, userId, edited.Value, ct,
+                runAutomations: !request.IsImport || request.RunAutomations, fromImport: request.IsImport);
+
+        _logger.LogInformation(
+            "Lead {LeadId} updated successfully",
+            id);
+
+        return Map(updated);
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<Foreseen>> ForeseeUpdateAsync(Guid id, Guid userId, Guid? organizationId, UpdateLeadRequest request, CancellationToken ct = default)
+    {
+        var lead = await _repository.GetByIdAsync(id, userId, organizationId, ct);
+        if (lead == null) return DomainErrors.Lead.NotFound;
+        var before = lead.Status;
+        Result edited = !lead.IsConverted ? await EditAsync(lead, userId, organizationId, request, save: false, ct)
+            : request.ChangesOnlyThePipeline() ? EditConverted(lead, userId, request)
+            : DomainErrors.Lead.AlreadyConverted;
+        if (edited.IsFailure) return edited.Error;
+        var moves = !string.Equals(before, lead.Status, StringComparison.Ordinal) && (!request.IsImport || request.RunAutomations);
+        return new Foreseen(lead, before, lead.Status)
+        {
+            Events = moves ? [(AutomationCatalog.LeadStatusChanged, LeadStatusSync.Moved(lead, before, userId, request.IsImport))] : [],
+        };
+    }
+
+    /// <summary>
+    /// Makes the edit on the lead given, or says why it may not be made; what the pipeline did to
+    /// the status, when one was sent. The lead is not saved here, and not saving, no company is made
+    /// for it either.
+    /// </summary>
+    private async Task<Result<LeadStatusDerivation.Plan?>> EditAsync(Lead existing, Guid userId, Guid? organizationId, UpdateLeadRequest request, bool save, CancellationToken ct)
+    {
         // Made from an older read: the edit dialogs send back every field they showed, so
         // saving would put back whatever someone (or the pipeline, or a job) has changed
         // since. See UpdateLeadRequest.Version.
@@ -405,11 +495,13 @@ public class LeadService : ILeadService
         if (!AppLanguages.IsValidChoice(request.Language))
             return DomainErrors.Lead.LanguageInvalid;
 
-        if (request.CompanyId is Guid companyId && companyId != existing.CompanyId)
+        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks
         {
-            var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks { CompanyId = companyId }, ct);
-            if (links.IsFailure) return links.Error;
-        }
+            CompanyId = request.CompanyId != existing.CompanyId ? request.CompanyId : null,
+            LeadSourceId = request.LeadSourceId != existing.LeadSourceId ? request.LeadSourceId : null,
+            LeadStatusId = request.LeadStatusId != existing.LeadStatusId ? request.LeadStatusId : null,
+        }, ct);
+        if (links.IsFailure) return links.Error;
 
         if (request.Email != null && !request.Email.Trim().Equals(existing.Email, StringComparison.OrdinalIgnoreCase))
         {
@@ -418,7 +510,8 @@ public class LeadService : ILeadService
                 return new Error("Lead.Duplicate", $"An open lead with this email already exists ({duplicate.Name}).");
         }
 
-        var previousStatus = existing.Status;
+        var (previousStatus, previousSource) = (existing.Status, existing.Source);
+        static bool IsOther(string? before, string? after) => !string.Equals(before?.Trim(), after?.Trim(), StringComparison.OrdinalIgnoreCase);
 
         // Apply partial updates. A field sent as null is taken off; one left out is kept.
         // Only "left out" used to be possible, so choosing "No company" logged "Company
@@ -452,8 +545,11 @@ public class LeadService : ILeadService
         else if (request.Clears(nameof(request.CompanyId))) existing.CompanyId = null;
         if (request.Source != null) existing.Source = request.Source.Trim();
         if (request.Status != null) existing.Status = request.Status.Trim();
+        // A source or a status sent by its name alone does not keep the id of the one before.
         if (request.LeadSourceId.HasValue) existing.LeadSourceId = request.LeadSourceId;
+        else if (IsOther(previousSource, existing.Source)) existing.LeadSourceId = null;
         if (request.LeadStatusId.HasValue) existing.LeadStatusId = request.LeadStatusId;
+        else if (IsOther(previousStatus, existing.Status)) existing.LeadStatusId = null;
         // A score only becomes manual when someone actually changes it. Both edit
         // dialogs pre-fill the current automatic score and send it back with every
         // save, so fixing a typo in a phone number used to freeze that lead's score
@@ -497,8 +593,7 @@ public class LeadService : ILeadService
         // first response. Only call/meeting/email activities used to count, so a
         // lead moved along through the pipeline still raised "First response is
         // late" hours after it was called.
-        var worked = !string.Equals(existing.Status?.Trim(), "New", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(previousStatus?.Trim(), existing.Status?.Trim(), StringComparison.OrdinalIgnoreCase);
+        var worked = IsOther("New", existing.Status) && IsOther(previousStatus, existing.Status);
         if (existing.FirstResponseAtUtc == null && (worked || request.LastContactedAt.HasValue))
         {
             existing.FirstResponseAtUtc = DateTime.UtcNow;
@@ -512,37 +607,8 @@ public class LeadService : ILeadService
         existing.UpdatedByUserId = userId;
         // Now an establishment with no company of its own (made a person first, or before
         // kinds were): it gets the company it is, as a new one does.
-        if (establishment) await EnsureEstablishmentCompanyAsync(existing, userId, organizationId, ct);
-
-        Lead? updated;
-        try
-        {
-            updated = await _repository.UpdateAsync(existing, userId, organizationId, ct);
-        }
-        catch (ConcurrencyConflictException)
-        {
-            // Saved by someone else between this request reading the lead and writing it.
-            return DomainErrors.Lead.Changed;
-        }
-        
-        if (updated == null)
-        {
-            _logger.LogError(
-                "Lead update failed unexpectedly for lead {LeadId}",
-                id);
-            return DomainErrors.General.ServerError;
-        }
-
-        await _contactRepository.EnsurePersonContactAsync(updated, ct);
-        if (!string.Equals(previousStatus, updated.Status, StringComparison.Ordinal))
-            await _statusSync.AnnounceAsync(updated, previousStatus, userId, userId, plan, ct,
-                runAutomations: !request.IsImport || request.RunAutomations, fromImport: request.IsImport);
-
-        _logger.LogInformation(
-            "Lead {LeadId} updated successfully",
-            id);
-
-        return Map(updated);
+        if (establishment) await EnsureEstablishmentCompanyAsync(existing, userId, organizationId, save, ct);
+        return Result.Success(plan);
     }
 
     /// <summary>
@@ -566,14 +632,8 @@ public class LeadService : ILeadService
     private async Task<Result<LeadDto>> UpdateConvertedPipelineAsync(
         Lead lead, Guid userId, Guid? organizationId, UpdateLeadRequest request, CancellationToken ct)
     {
-        if (request.Version is Guid readVersion && readVersion != lead.Version)
-            return DomainErrors.Lead.Changed;
-
-        var merged = MergedPipeline(lead.PipelineState, request.PipelineState!);
-        if (merged.IsFailure) return merged.Error;
-        lead.PipelineState = merged.Value;
-        lead.UpdatedAtUtc = DateTime.UtcNow;
-        lead.UpdatedByUserId = userId;
+        var edited = EditConverted(lead, userId, request);
+        if (edited.IsFailure) return edited.Error;
 
         Lead? updated;
         try
@@ -588,6 +648,19 @@ public class LeadService : ILeadService
 
         _logger.LogInformation("Phases of converted lead {LeadId} updated", lead.Id);
         return Map(updated);
+    }
+
+    private static Result EditConverted(Lead lead, Guid userId, UpdateLeadRequest request)
+    {
+        if (request.Version is Guid readVersion && readVersion != lead.Version)
+            return DomainErrors.Lead.Changed;
+
+        var merged = MergedPipeline(lead.PipelineState, request.PipelineState!);
+        if (merged.IsFailure) return merged.Error;
+        lead.PipelineState = merged.Value;
+        lead.UpdatedAtUtc = DateTime.UtcNow;
+        lead.UpdatedByUserId = userId;
+        return Result.Success();
     }
 
     /// <inheritdoc />
@@ -1063,6 +1136,10 @@ public class LeadService : ILeadService
         // conversion marks it (see ConvertAsync).
         for (var attempt = 1; ; attempt++)
         {
+            // The deal loses its lead with it, so it is for whoever may see that deal.
+            if (lead.ConvertedToDealId is Guid became && await _dealRepository.IsHiddenAsync(became, userId, organizationId, ct))
+                return DomainErrors.Deal.NotFound;
+
             lead.IsConverted = false;
             lead.ConvertedAtUtc = null;
             // The deal and the company it became stay in the workspace; the lead only stops
@@ -1216,7 +1293,7 @@ public class LeadService : ILeadService
     /// city, when both say), else a new one with its website, address and type, as the
     /// person contact is for a person. A lead already linked to a company keeps it.
     /// </summary>
-    private async Task EnsureEstablishmentCompanyAsync(Lead lead, Guid userId, Guid? organizationId, CancellationToken ct)
+    private async Task EnsureEstablishmentCompanyAsync(Lead lead, Guid userId, Guid? organizationId, bool save, CancellationToken ct)
     {
         if (lead.CompanyId != null || string.IsNullOrWhiteSpace(lead.Name)) return;
         var name = lead.Name.Trim();
@@ -1245,8 +1322,9 @@ public class LeadService : ILeadService
             Location = LeadKindRules.Location(lead),
             CreatedAtUtc = DateTime.UtcNow,
         };
-        await _companyRepository.AddAsync(company, ct);
         lead.CompanyId = company.Id;
+        if (!save) return;
+        await _companyRepository.AddAsync(company, ct);
         _logger.LogInformation("Made company {CompanyId} for establishment lead {LeadId}", company.Id, lead.Id);
     }
 

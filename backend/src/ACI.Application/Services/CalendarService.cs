@@ -71,20 +71,20 @@ public sealed class CalendarService : ICalendarService
         // also sets the pipeline's day) is not shown a second time as an all-day entry. The
         // pipeline's day is the lead's own, the meeting's time UTC: a day either side matches.
         var timed = meetings.Where(m => m.LeadId != null).Select(m => (m.LeadId!.Value, DateOnly.FromDateTime(m.OccurredAtUtc))).ToHashSet();
-        var leadMeetings = leads
-            .Select(lead => (Lead: lead, Meeting: MeetingOf(lead.PipelineState)))
-            .Where(x => x.Meeting is { } m && m.Day >= firstDay && m.Day <= lastDay
-                && !timed.Contains((x.Lead.Id, m.Day)) && !timed.Contains((x.Lead.Id, m.Day.AddDays(1))) && !timed.Contains((x.Lead.Id, m.Day.AddDays(-1))))
+        var leadDays = leads
+            .Select(lead => (Lead: lead, Planned: MeetingOf(lead.PipelineState)))
+            .Where(x => x.Planned is { } m && m.Day >= firstDay && m.Day <= lastDay
+                && (m.FollowUp || (!timed.Contains((x.Lead.Id, m.Day)) && !timed.Contains((x.Lead.Id, m.Day.AddDays(1))) && !timed.Contains((x.Lead.Id, m.Day.AddDays(-1))))))
             .ToList();
 
         var entries = tasks.Take(MaxPerKind).Select(TaskEntry)
             .Concat(meetings.Take(MaxPerKind).Select(MeetingEntry))
-            .Concat(leadMeetings.Take(MaxPerKind).Select(x => LeadMeetingEntry(x.Lead, x.Meeting!.Value)))
+            .Concat(leadDays.Take(MaxPerKind).Select(x => LeadDayEntry(x.Lead, x.Planned!.Value)))
             .OrderBy(e => e.StartUtc).ThenBy(e => e.Title, StringComparer.Ordinal)
             .ToList();
         // Leads past the read may hold meetings on show: the calendar says some may be
         // missing rather than passing off the ones read as all of them.
-        var truncated = tasks.Count > MaxPerKind || meetings.Count > MaxPerKind || leadMeetings.Count > MaxPerKind
+        var truncated = tasks.Count > MaxPerKind || meetings.Count > MaxPerKind || leadDays.Count > MaxPerKind
             || leads.Count > MaxLeadsRead;
         return new CalendarDto(from, to, mine ? WorkScope.Mine : WorkScope.Team, entries, truncated);
     }
@@ -98,7 +98,7 @@ public sealed class CalendarService : ICalendarService
             _ => "todo",
         },
         t.Lead?.Name ?? t.Deal?.Name ?? t.Contact?.Name,
-        t.Assignee?.Name);
+        t.Assignee?.Name, t.AssigneeId ?? t.UserId, t.AssigneeId == null ? t.User?.Name : null);
 
     private static CalendarEntryDto MeetingEntry(Activity a) => new(
         "meeting", a.Id,
@@ -109,16 +109,16 @@ public sealed class CalendarService : ICalendarService
         a.LeadId is Guid lead ? $"/leads/{lead}" : a.DealId is Guid deal ? $"/deals/{deal}" : a.ContactId is Guid contact ? $"/contacts/{contact}" : "/activities",
         a.Outcome,
         a.Lead?.Name ?? a.Deal?.Name ?? a.Contact?.Name,
-        a.User?.Name);
+        a.User?.Name, a.UserId);
 
-    private static CalendarEntryDto LeadMeetingEntry(Lead lead, (DateOnly Day, bool? Attended) meeting) => new(
-        "lead_meeting", lead.Id, $"Meeting with {lead.Name}",
-        meeting.Day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), null,
-        true, meeting.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+    private static CalendarEntryDto LeadDayEntry(Lead lead, (DateOnly Day, bool? Attended, bool FollowUp) planned) => new(
+        planned.FollowUp ? "lead_follow_up" : "lead_meeting", lead.Id, planned.FollowUp ? $"Follow up with {lead.Name}" : $"Meeting with {lead.Name}",
+        planned.Day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), null,
+        true, planned.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         $"/leads/{lead.Id}",
-        meeting.Attended switch { true => "held", false => "missed", _ => null },
+        planned.FollowUp ? null : planned.Attended switch { true => "held", false => "missed", _ => null },
         null,
-        lead.AssignedToUser?.Name);
+        lead.AssignedToUser?.Name, lead.AssignedToUserId ?? lead.UserId, lead.AssignedToUserId == null ? lead.User?.Name : null);
 
     /// <summary>"2026-10", "2026-11", … from the month of <paramref name="first"/> to that of <paramref name="last"/>.</summary>
     internal static IReadOnlyList<string> Months(DateOnly first, DateOnly last)
@@ -131,9 +131,11 @@ public sealed class CalendarService : ICalendarService
 
     /// <summary>
     /// The meeting date a lead's pipeline holds ("2026-11-12", maybe with a time after it,
-    /// which is not read), and whether they came. Null for anything that is not one.
+    /// which is not read), and whether they came. Null for anything that is not one. The
+    /// tracker keeps the day of a follow-up in the same field: then no meeting is arranged,
+    /// and it is the day to get in touch again.
     /// </summary>
-    internal static (DateOnly Day, bool? Attended)? MeetingOf(string? pipelineState)
+    internal static (DateOnly Day, bool? Attended, bool FollowUp)? MeetingOf(string? pipelineState)
     {
         if (string.IsNullOrWhiteSpace(pipelineState)) return null;
         try
@@ -148,7 +150,8 @@ public sealed class CalendarService : ICalendarService
             bool? attended = doc.RootElement.TryGetProperty("meetingAttended", out var came) && came.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? came.GetBoolean()
                 : null;
-            return (day, attended);
+            var followUp = doc.RootElement.TryGetProperty("contactOutcome", out var outcome) && outcome.ValueKind == JsonValueKind.String && outcome.GetString() == "follow_up";
+            return (day, attended, followUp);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {

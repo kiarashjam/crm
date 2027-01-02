@@ -20,7 +20,7 @@ public sealed class ClubRenewalService : IClubRenewals
     public const int SeasonDays = 90;
 
     /// <summary>A membership's end moved on by at least this much was renewed; less is a correction of the date.</summary>
-    private static readonly TimeSpan RenewedIfMovedBy = TimeSpan.FromDays(28);
+    internal static readonly TimeSpan RenewedIfMovedBy = TimeSpan.FromDays(28);
 
     /// <summary>A subscription's period ending this close to the membership's end is the same renewal, shown once.</summary>
     private static readonly TimeSpan SameRenewalWithin = TimeSpan.FromDays(31);
@@ -32,7 +32,7 @@ public sealed class ClubRenewalService : IClubRenewals
     /// A member who has left the club, as the privacy settings count former members: their
     /// renewal is lapsed whatever else the records say, and it is not marked renewed here.
     /// </summary>
-    private static readonly string[] LeftStatuses = ["Lapsed", "Cancelled", "Resigned"];
+    internal static readonly string[] LeftStatuses = ["Lapsed", "Cancelled", "Resigned"];
 
     private static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
     {
@@ -72,11 +72,8 @@ public sealed class ClubRenewalService : IClubRenewals
         Guid? owner = string.Equals(query.Owner?.Trim(), "me", StringComparison.OrdinalIgnoreCase) ? userId
             : Guid.TryParse(query.Owner, out var named) ? named : null;
 
-        // A corporate nominee renews with their company's membership, which has renewals of its own
-        // (ICorporateMemberships): a card for each nominee would ask about one renewal many times.
-        var members = await _db.ClubMembers.AsNoTracking()
-            .Where(m => m.OrganizationId == organizationId && m.ErasedAtUtc == null && m.Status != "Pending" && (owner == null || m.OwnerUserId == owner)
-                && !_db.ClubCorporateNominees.Any(n => n.MemberId == m.Id && n.RemovedAtUtc == null))
+        var members = await _db.ClubMembers.AsNoTracking().OnTheBoard(_db)
+            .Where(m => m.OrganizationId == organizationId && (owner == null || m.OwnerUserId == owner))
             .Select(m => new MemberRow(m.Id, m.FirstName, m.LastName, m.Tier, m.Status, m.RenewsAtUtc, m.DuesAmount, m.DuesFrequency, m.OwnerUserId, m.ContactId))
             .ToListAsync(ct);
         var memberIds = members.Select(m => m.Id).ToHashSet();
@@ -159,7 +156,9 @@ public sealed class ClubRenewalService : IClubRenewals
             .Where(r => cardMembers.Contains(r.MemberId))
             .ToDictionary(r => r.MemberId, r => (r.Score, r.Level));
         var paidPeriods = await PaidPeriodsAsync(organizationId, candidates.Where(c => c.SubscriptionId != null).ToList(), ct);
-        var (currency, _, _, _, _, _) = await RetentionRules.WorkspaceAsync(_db, organizationId, ct);
+        var (currency, _, _, _, _, zoneId) = await RetentionRules.WorkspaceAsync(_db, organizationId, ct);
+        var zone = RegionalSettings.ZoneOf(zoneId);
+        var today = RegionalSettings.TodayIn(zone, now);
         var ownerIds = cardMembers.Select(id => byMember[id].OwnerUserId).Distinct().ToList();
         var owners = await _db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
 
@@ -177,7 +176,9 @@ public sealed class ClubRenewalService : IClubRenewals
                 : (member.DuesAmount, member.DuesFrequency, currency);
             (DateTime At, string Kind)? contact = lastContact.TryGetValue(member.Id, out var known) ? known : null;
             var risk = risks.TryGetValue(member.Id, out var r) ? r : ((int Score, string Level)?)null;
-            var (stage, reason) = StageOf(c, member, subscription, row, risk, contact, paidPeriods, now);
+            // An end is a day, kept as its midnight in UTC. In hours, a membership that ends today ended early this morning, and one that ends tomorrow has no day left.
+            var daysLeft = RegionalSettings.TodayIn(zone, c.EndsAtUtc).DayNumber - today.DayNumber;
+            var (stage, reason) = StageOf(c, member, subscription, row, risk, contact, paidPeriods, over: daysLeft < 0);
             cards.Add(new RenewalCardDto
             {
                 MemberId = member.Id,
@@ -188,7 +189,7 @@ public sealed class ClubRenewalService : IClubRenewals
                 SubscriptionId = c.SubscriptionId,
                 SubscriptionName = subscription?.Name,
                 EndsAtUtc = c.EndsAtUtc,
-                DaysLeft = (int)Math.Floor((c.EndsAtUtc - now).TotalDays),
+                DaysLeft = daysLeft,
                 Stage = stage,
                 StageReason = reason,
                 StageSetByHand = row?.Stage != null,
@@ -215,12 +216,13 @@ public sealed class ClubRenewalService : IClubRenewals
     /// what staff set; what staff set outranks the score and the last contact.
     /// </summary>
     private static (string Stage, string Reason) StageOf(Candidate c, MemberRow member, SubscriptionRow? subscription, ClubRenewal? row,
-        (int Score, string Level)? risk, (DateTime At, string Kind)? contact, IReadOnlySet<(Guid, DateTime)> paidPeriods, DateTime now)
+        (int Score, string Level)? risk, (DateTime At, string Kind)? contact, IReadOnlySet<(Guid, DateTime)> paidPeriods, bool over)
     {
-        if (LeftStatuses.Contains(member.Status))
-            return (RenewalStages.Lapsed, $"The member is {member.Status.ToLowerInvariant()}");
-        if (c.Source == RenewalSources.Membership && member.RenewsAtUtc - c.EndsAtUtc >= RenewedIfMovedBy)
-            return (RenewalStages.Renewed, row?.RenewedAtUtc != null ? $"Renewed by {row.StageSetByName ?? "staff"}" : "The renewal date has moved on");
+        var byMember = RenewalMarks.StageByMember(c.Source, c.EndsAtUtc, member.Status, member.RenewsAtUtc);
+        if (byMember == RenewalStages.Lapsed)
+            return (byMember, $"The member is {member.Status.ToLowerInvariant()}");
+        if (byMember == RenewalStages.Renewed)
+            return (byMember, row?.RenewedAtUtc != null ? $"Renewed by {row.StageSetByName ?? "staff"}" : "The renewal date has moved on");
         if (c.Source == RenewalSources.Subscription && c.SubscriptionId is Guid sid && paidPeriods.Contains((sid, c.EndsAtUtc)))
             return (RenewalStages.Renewed, "The next period is billed and paid");
         if (row?.Stage is { } set)
@@ -235,7 +237,7 @@ public sealed class ClubRenewalService : IClubRenewals
                 _ => (RenewalStages.Upcoming, ""),
             };
         }
-        if (c.Source == RenewalSources.Membership && c.EndsAtUtc < now)
+        if (c.Source == RenewalSources.Membership && over)
             return (RenewalStages.Lapsed, "Ended without a renewal");
         if (c.Source == RenewalSources.Subscription && subscription?.Status is "Cancelled")
             return (RenewalStages.Lapsed, "The subscription was cancelled");
@@ -331,7 +333,7 @@ public sealed class ClubRenewalService : IClubRenewals
 
     public async Task<Result<RenewalCardDto>> SetStageAsync(Guid organizationId, Guid userId, RenewalStageRequest request, CancellationToken ct = default)
     {
-        var source = (request.Source ?? RenewalSources.Membership).Trim().ToLowerInvariant();
+        var source = SourceOf(request);
         if (source is not (RenewalSources.Membership or RenewalSources.Subscription)) return DomainErrors.Renewal.SourceInvalid;
         var stage = (request.Stage ?? "").Trim().ToLowerInvariant();
         if (stage != "auto" && !RenewalStages.Settable.Contains(stage)) return DomainErrors.Renewal.StageInvalid(request.Stage ?? "");
@@ -433,12 +435,19 @@ public sealed class ClubRenewalService : IClubRenewals
         return card is null ? DomainErrors.Club.MemberNotFound : card;
     }
 
+    public async Task<bool> IsSettledAsync(Guid organizationId, RenewalStageRequest renewal, CancellationToken ct = default) =>
+        (await CardsForMemberAsync(organizationId, renewal.MemberId, SourceOf(renewal), renewal.SubscriptionId, AsUtc(renewal.EndsAtUtc), DateTime.UtcNow, ct))
+            .Any(c => c.Stage == RenewalStages.Renewed || LeftStatuses.Contains(c.MemberStatus));
+
+    private static string SourceOf(RenewalStageRequest request) => (request.Source ?? RenewalSources.Membership).Trim().ToLowerInvariant();
+
     private async Task<List<RenewalCardDto>> CardsForMemberAsync(Guid organizationId, Guid memberId, string source, Guid? subscriptionId, DateTime endsAt,
         DateTime now, CancellationToken ct)
     {
         var members = await _db.ClubMembers.AsNoTracking().Where(m => m.Id == memberId && m.OrganizationId == organizationId)
             .Select(m => new MemberRow(m.Id, m.FirstName, m.LastName, m.Tier, m.Status, m.RenewsAtUtc, m.DuesAmount, m.DuesFrequency, m.OwnerUserId, m.ContactId))
             .ToListAsync(ct);
+        if (members.Count == 0) return [];
         var subscriptions = await _db.ClubSubscriptions.AsNoTracking().Where(s => s.OrganizationId == organizationId && s.MemberId == memberId)
             .Select(s => new SubscriptionRow(s.Id, s.MemberId, s.Name, s.Amount, s.Currency, s.Cadence, s.Status, s.NextChargeAtUtc))
             .ToListAsync(ct);

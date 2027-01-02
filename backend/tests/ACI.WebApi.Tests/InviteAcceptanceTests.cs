@@ -92,6 +92,25 @@ public class InviteAcceptanceTests : IDisposable
         return Uri.UnescapeDataString(url[(url.IndexOf("token=", StringComparison.Ordinal) + "token=".Length)..]);
     }
 
+    /// <summary>An invitation that is open beside whatever else is, as a row from before a newer one ended the older.</summary>
+    private string OpenBeside(string email, string? preset = null, Guid? organizationId = null)
+    {
+        var token = PasswordResetCrypto.CreateRawToken();
+        _db.Invites.Add(new Invite
+        {
+            Id = Guid.NewGuid(), OrganizationId = organizationId ?? _orgId, Email = email, TokenHash = PasswordResetCrypto.HashRawToken(token),
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-2), ExpiresAtUtc = DateTime.UtcNow.AddDays(5), PermissionPreset = preset,
+        });
+        _db.SaveChanges();
+        return token;
+    }
+
+    private Guid InviteOf(string token) => _db.Invites.AsNoTracking().Single(i => i.TokenHash == PasswordResetCrypto.HashRawToken(token)).Id;
+
+    private async Task<IEnumerable<string?>> OpenPresetsAsync() => (await _invites.ListPendingInvitesAsync(_orgId, _ownerId)).Value.Select(i => i.Preset);
+
+    private string? PresetOf(Guid userId) => _db.OrganizationMembers.AsNoTracking().Single(m => m.OrganizationId == _orgId && m.UserId == userId).PermissionPreset;
+
     private bool IsMember(Guid userId) => _db.OrganizationMembers.Any(m => m.OrganizationId == _orgId && m.UserId == userId);
 
     [Fact]
@@ -232,6 +251,107 @@ public class InviteAcceptanceTests : IDisposable
         (await _invites.CreateInviteAsync(_orgId, manager, new CreateInviteRequest { Email = "founder@club.ch", Preset = "read_only" })).IsSuccess.Should().BeTrue();
         (await _invites.CreateInviteAsync(_orgId, manager, new CreateInviteRequest { Email = "boss@club.ch", Preset = "manager" })).Error.Code
             .Should().Be(DomainErrors.Permission.MoreThanYourOwn.Code);
+    }
+
+    [Fact]
+    public async Task ANewerInvitationToTheSameAddressEndsTheOlderOne()
+    {
+        var older = await InviteAsync("newhire@club.ch", "manager");
+        var newer = await InviteAsync(" NewHire@Club.ch ", "read_only");
+        var newHire = Account("newhire@club.ch", confirmed: true);
+
+        (await OpenPresetsAsync()).Should().Equal(new[] { "read_only" }, "the newest is the one that counts");
+        (await _invites.ListMyPendingInvitesAsync(newHire)).Value.Select(i => i.Preset).Should().Equal("read_only");
+        (await _invites.AcceptInviteAsync(older, newHire)).Error.Should().Be(DomainErrors.Invite.Expired, "its link is answered as one that has run out");
+        IsMember(newHire).Should().BeFalse();
+
+        (await _invites.AcceptInviteAsync(newer, newHire)).IsSuccess.Should().BeTrue();
+        PresetOf(newHire).Should().Be("read_only");
+    }
+
+    [Fact]
+    public async Task ANewerInvitationThatCannotBeEmailedLeavesTheOlderOneOpen()
+    {
+        var older = await InviteAsync("newhire@club.ch");
+        var newHire = Account("newhire@club.ch", confirmed: true);
+        _mailGoesOut = false;
+
+        (await _invites.CreateInviteAsync(_orgId, _ownerId, new CreateInviteRequest { Email = "newhire@club.ch" })).IsFailure.Should().BeTrue();
+
+        (await _invites.AcceptInviteAsync(older, newHire)).IsSuccess.Should().BeTrue("nothing replaced the link the invitee has");
+    }
+
+    [Fact]
+    public async Task OnlyOneToTheSameAddressInTheSameWorkspaceEndsAnInvitation()
+    {
+        var elsewhere = Guid.NewGuid();
+        _db.Organizations.Add(new Organization { Id = elsewhere, Name = "Lakeside", OwnerUserId = _ownerId, CreatedAtUtc = DateTime.UtcNow });
+        _db.SaveChanges();
+        var theirs = OpenBeside("newhire@club.ch", organizationId: elsewhere);
+        var colleague = await InviteAsync("colleague@club.ch");
+
+        await InviteAsync("newhire@club.ch");
+        await InviteAsync("newhire@club.ch");
+
+        (await _invites.AcceptInviteAsync(colleague, Account("colleague@club.ch", confirmed: true))).IsSuccess.Should().BeTrue("another address");
+        (await _invites.AcceptInviteAsync(theirs, Account("newhire@club.ch", confirmed: true))).IsSuccess.Should().BeTrue("another workspace");
+    }
+
+    [Fact]
+    public async Task AcceptingOneInvitationEndsTheOthersToThatAddress()
+    {
+        var other = OpenBeside("NewHire@club.ch", "manager");
+        var one = OpenBeside("newhire@club.ch", "read_only");
+        var newHire = Account("newhire@club.ch", confirmed: true);
+
+        (await _invites.AcceptInviteAsync(one, newHire)).IsSuccess.Should().BeTrue();
+
+        (await _invites.AcceptInviteAsync(other, newHire)).Error.Should().Be(DomainErrors.Invite.Expired);
+        (await OpenPresetsAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResendingOneInvitationEndsTheOthersToThatAddress()
+    {
+        var other = OpenBeside("newhire@club.ch", "manager");
+        var one = OpenBeside("newhire@club.ch", "read_only");
+        var newHire = Account("newhire@club.ch", confirmed: true);
+
+        (await _invites.ResendInviteAsync(InviteOf(one), _ownerId)).IsSuccess.Should().BeTrue();
+
+        (await _invites.AcceptInviteAsync(other, newHire)).Error.Should().Be(DomainErrors.Invite.Expired);
+        (await OpenPresetsAsync()).Should().Equal("read_only");
+    }
+
+    [Fact]
+    public async Task AnInvitationThatEndsWhileItIsBeingAcceptedLetsNobodyJoin()
+    {
+        var token = OpenBeside("newhire@club.ch");
+        var repository = new InviteRepository(_db);
+        await repository.EndAsync(_orgId, "NewHire@club.ch");
+
+        (await repository.TryClaimAsync(InviteOf(token), Account("newhire@club.ch", confirmed: true))).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SomeoneTakenOutOfTheWorkspaceComesBackWithANewInvitationOnly(bool handingTheirWorkOver)
+    {
+        var rep = Account("rep@club.ch", confirmed: true);
+        (await _invites.AcceptInviteAsync(await InviteAsync("rep@club.ch", "sales_rep"), rep)).IsSuccess.Should().BeTrue();
+        var stillOpen = OpenBeside("Rep@club.ch", "manager");
+
+        var organizations = new OrganizationRepository(_db);
+        if (handingTheirWorkOver) await organizations.RemoveMemberAsync(_orgId, rep, _ownerId, _ownerId);
+        else await organizations.RemoveMemberAsync(_orgId, rep);
+
+        (await OpenPresetsAsync()).Should().BeEmpty();
+        (await _invites.AcceptInviteAsync(stillOpen, rep)).Error.Should().Be(DomainErrors.Invite.Expired);
+        IsMember(rep).Should().BeFalse();
+
+        (await _invites.AcceptInviteAsync(await InviteAsync("rep@club.ch", "read_only"), rep)).IsSuccess.Should().BeTrue();
+        PresetOf(rep).Should().Be("read_only");
     }
 }
 

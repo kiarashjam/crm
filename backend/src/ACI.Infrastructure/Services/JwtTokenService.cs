@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using ACI.Application.Common;
 using ACI.Application.Interfaces;
@@ -24,7 +25,10 @@ public sealed class JwtTokenService : ITokenService
         _audience = audience;
         _secretKey = secretKey;
         _expiryMinutes = expiryMinutes;
+        SecretId = Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secretKey), Encoding.UTF8.GetBytes("cadence-session-secret-id-v1")))[..16];
     }
+
+    public string SecretId { get; }
 
     public string GenerateToken(User user) => GenerateToken(user, SignInMethods.Password);
 
@@ -36,6 +40,9 @@ public sealed class JwtTokenService : ITokenService
             signInMethod,
             expiresUtc: DateTime.UtcNow.AddMinutes(_expiryMinutes));
     }
+
+    public string GenerateAssistantToken(User user, AssistantSession session, string signInMethod, DateTime expiresUtc) =>
+        GenerateTokenInternal(user, session.Claims(), signInMethod, expiresUtc, name: $"{user.Name} (Claude)");
 
     public string GenerateTwoFactorToken(User user) => GenerateTwoFactorToken(user, SignInMethods.Password);
 
@@ -107,7 +114,7 @@ public sealed class JwtTokenService : ITokenService
         }
     }
 
-    private string GenerateTokenInternal(User user, IEnumerable<Claim>? extraClaims, string signInMethod, DateTime expiresUtc)
+    private string GenerateTokenInternal(User user, IEnumerable<Claim>? extraClaims, string signInMethod, DateTime expiresUtc, string? name = null)
     {
         if (!SignInMethods.IsKnown(signInMethod))
             throw new ArgumentOutOfRangeException(nameof(signInMethod), signInMethod, "Not a sign-in method (SignInMethods).");
@@ -119,7 +126,7 @@ public sealed class JwtTokenService : ITokenService
         {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Email, user.Email),
-            new Claim(ClaimTypes.Name, user.Name),
+            new Claim(ClaimTypes.Name, name ?? user.Name),
             new Claim(SecurityStampClaim, user.SecurityStamp ?? string.Empty),
             // How this session began; a workspace that requires single sign-on reads it.
             new Claim(SignInMethods.ClaimType, signInMethod),

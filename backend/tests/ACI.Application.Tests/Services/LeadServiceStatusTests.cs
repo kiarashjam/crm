@@ -108,6 +108,28 @@ public class LeadServiceStatusTests
     }
 
     [Fact]
+    public async Task AStatusSentByItsNameAloneDoesNotKeepTheIdOfTheOneBefore()
+    {
+        // Rules and the edit dialog go by the id, and still took such a lead for a lost one.
+        var lost = _harness.IdOf(Org, "Lost / Not Interested");
+        Given("Lost / Not Interested").LeadStatusId = lost;
+
+        (await _sut.UpdateAsync(_lead.Id, User, Org, new UpdateLeadRequest { Status = "Lost / Not Interested" })).Value.LeadStatusId.Should().Be(lost);
+        (await _sut.UpdateAsync(_lead.Id, User, Org, new UpdateLeadRequest { Status = "Contacted" })).Value.LeadStatusId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ASourceSentByItsNameAloneDoesNotKeepTheIdOfTheOneBefore()
+    {
+        var fair = Guid.NewGuid();
+        var lead = Given();
+        (lead.Source, lead.LeadSourceId) = ("Fair", fair);
+
+        (await _sut.UpdateAsync(_lead.Id, User, Org, new UpdateLeadRequest { Phone = "+41790000000" })).Value.LeadSourceId.Should().Be(fair);
+        (await _sut.UpdateAsync(_lead.Id, User, Org, new UpdateLeadRequest { Source = "Referral" })).Value.LeadSourceId.Should().BeNull();
+    }
+
+    [Fact]
     public async Task EditingAnotherFieldDoesNotRederiveTheStatus()
     {
         // A lead whose status has drifted is for a person to reconcile, not for a phone

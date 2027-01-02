@@ -131,6 +131,20 @@ public class SsoRequirementTests
     }
 
     [Fact]
+    public async Task TheRecapsOfTheWorkspace_AreItsOwn_AlsoAmongThePersonsSettings()
+    {
+        // Which recap emails they get, with the workspace's figures in them, stands beside their language.
+        var club = await ClubAsync();
+        await using var _ = club.App;
+        await RequireAsync(club, true, "pavillon46.ch");
+
+        var anna = (await PasswordSessionAsync(club.App, "anna@pavillon46.ch")).In(club.Org);
+        await ShouldBeRefusedAsync(await anna.GetAsync("/api/settings/recaps"), club.Org);
+        await ShouldBeRefusedAsync(await anna.PutAsync("/api/settings/recaps", Body(new { weekly = true })), club.Org);
+        (await SessionOf(club.App, club.AnnaId, SignInMethods.Sso).In(club.Org).GetAsync("/api/settings/recaps")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task SigningInWithSingleSignOn_OpensTheWorkspace()
     {
         var club = await ClubAsync();
@@ -246,6 +260,7 @@ public class SsoRequirementTests
         invite.StatusCode.Should().Be(HttpStatusCode.OK, await invite.Content.ReadAsStringAsync());
         var inviteId = await club.App.Services.Read(db => db.Invites.Single(i => i.OrganizationId == club.Org).Id);
         await ShouldBeRefusedAsync(await anna.PostAsync($"/api/invites/{inviteId}/resend", null), club.Org);
+        await ShouldBeRefusedAsync(await anna.DeleteAsync($"/api/invites/{inviteId}"), club.Org);
 
         var (outsider, _) = await ConfirmedAsync(club.App, "asks@example.ch");
         (await outsider.PostAsync($"/api/joinrequests/{club.Org}", null)).StatusCode.Should().Be(HttpStatusCode.OK);

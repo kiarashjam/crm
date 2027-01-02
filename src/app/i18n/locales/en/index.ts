@@ -11,7 +11,8 @@ import { leadHistory } from './leadHistory';
 import { leadLanguage } from './leadLanguage';
 import { leadMeetings } from './leadMeetings';
 import { leadConversion } from './leadConversion';
+import { claude } from './claude';
 
-export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory, leadLanguage, leadMeetings, leadConversion };
+export const sections = { common, publicPages, messages, signing, settings, nav, members, portal, leadHistory, leadLanguage, leadMeetings, leadConversion, claude };
 
-export const en = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory, ...leadLanguage, ...leadMeetings, ...leadConversion };
+export const en = { ...common, ...publicPages, ...messages, ...signing, ...settings, ...nav, ...members, ...portal, ...leadHistory, ...leadLanguage, ...leadMeetings, ...leadConversion, ...claude };

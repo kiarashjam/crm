@@ -181,7 +181,8 @@ const CLUB_STARTERS = ['What is on at the club today?', 'Who is past due on thei
 /** Why the language model did not answer, for the line above the box. */
 function whyNoModel(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 503) return 'The assistant is not set up on the server.';
+    // Not every 503: the server also answers with it while its database is away.
+    if (error.code === 'Assistant.NotConfigured') return 'The assistant is not set up on the server.';
     if (error.status === 429) return error.message || 'The assistant is busy. Try again in a moment.';
     if (error.status === 502) return error.message ? `The assistant could not answer: ${error.message}` : 'The assistant could not answer.';
     if (error.status === 403) return error.message || 'You may not ask the assistant here.';

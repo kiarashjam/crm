@@ -1,3 +1,4 @@
+using ACI.Application.Common;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
 using ACI.Domain.Common;
@@ -69,7 +70,8 @@ public class AgentController : ControllerBase
     public async Task<ActionResult<object>> Brief(CancellationToken ct)
     {
         if (_currentUser.CurrentOrganizationId is not Guid org || _currentUser.UserId is not Guid user) return Unauthorized();
-        return Ok(await _brief.TodayAsync(org, user, ct));
+        var brief = await _brief.TodayAsync(org, user, ct);
+        return Ok(AssistantSession.Of(User) == null ? brief : brief.WithoutDebts());
     }
 
     /// <summary>

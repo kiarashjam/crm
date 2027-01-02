@@ -77,6 +77,7 @@ public sealed class OnboardingService : IOnboardingService
     private readonly ITenantContext _tenant;
     private readonly IPublicAddress _address;
     private readonly IWorkspaceModules _modules;
+    private readonly IWorkspaceRecords _records;
     private readonly ILogger<OnboardingService> _logger;
     private readonly IOutbox? _mailer;
     /// <summary>Carries the converted lead's tags and field values onto the member a handoff makes.</summary>
@@ -96,6 +97,7 @@ public sealed class OnboardingService : IOnboardingService
         ITenantContext tenant,
         IPublicAddress address,
         IWorkspaceModules modules,
+        IWorkspaceRecords records,
         ILogger<OnboardingService> logger,
         IOutbox? mailer = null,
         ILeadToMemberCopy? leadCopy = null)
@@ -115,6 +117,7 @@ public sealed class OnboardingService : IOnboardingService
         _activities = activities;
         _tenant = tenant;
         _modules = modules;
+        _records = records;
         _logger = logger;
     }
 
@@ -383,6 +386,8 @@ public sealed class OnboardingService : IOnboardingService
 
         var found = await PersonAsync(dealId, organizationId, userId, ct);
         if (found.IsFailure) return found.Error;
+        var links = await _records.CheckLinksAsync(userId, organizationId, new RecordLinks { LeadId = request.LeadId }, ct);
+        if (links.IsFailure) return links.Error;
         var person = found.Value;
         if (string.IsNullOrWhiteSpace(person.Email))
             return new Error("Onboarding.NoEmail", "The deal's contact has no email address to welcome them at.");

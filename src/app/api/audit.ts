@@ -16,6 +16,8 @@ export type AuditEntity =
   | 'lead' | 'contact' | 'company' | 'deal' | 'task' | 'sequence' | 'automation'
   // Club money, recorded by the server from the save that changed it.
   | 'charge' | 'payment' | 'gift_card' | 'tab' | 'subscription' | 'donation' | 'member'
+  // An application to the club that Claude moved for somebody.
+  | 'application'
   // A person's data downloaded or erased, and the retention runs: lines that name nobody.
   | 'privacy';
 export type AuditAction =

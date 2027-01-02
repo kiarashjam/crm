@@ -26,4 +26,13 @@ public interface IWorkspaceRecords
 
     /// <summary>The pipeline a stage belongs to, when the stage is this organization's; otherwise null.</summary>
     Task<Guid?> StagePipelineAsync(Guid stageId, Guid? organizationId, CancellationToken ct = default);
+
+    /// <summary>Whether the sales team is this organization's. A personal workspace has none.</summary>
+    Task<bool> TeamExistsAsync(Guid teamId, Guid? organizationId, CancellationToken ct = default);
+
+    /// <summary>Whether the lead source is on this organization's list. A personal workspace has none.</summary>
+    Task<bool> LeadSourceExistsAsync(Guid sourceId, Guid? organizationId, CancellationToken ct = default);
+
+    /// <summary>Whether the lead status is on this organization's list. A personal workspace has none.</summary>
+    Task<bool> LeadStatusExistsAsync(Guid statusId, Guid? organizationId, CancellationToken ct = default);
 }

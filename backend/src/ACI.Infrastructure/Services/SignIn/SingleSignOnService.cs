@@ -432,7 +432,7 @@ public sealed class SingleSignOnService : ISingleSignOn
     public static string S256(string verifier) => AuthChallengeStore.Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
 
     // The hash of a 32-byte verifier: 43 base64url characters.
-    private static bool IsS256Challenge(string? challenge) =>
+    internal static bool IsS256Challenge(string? challenge) =>
         challenge is { Length: 43 } && challenge.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private static string? AbsoluteBase(string? configured)

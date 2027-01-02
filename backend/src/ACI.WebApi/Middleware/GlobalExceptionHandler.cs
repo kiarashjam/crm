@@ -2,6 +2,7 @@ using System.Text.Json;
 using ACI.Application.Common;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace ACI.WebApi.Middleware;
@@ -78,6 +79,10 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         // The same race where no repository put it into words: a lead, deal, contact or
         // company saved by someone else between this request reading it and writing it.
         DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "Conflict", "Someone else changed this at the same moment, so your change was not saved. Reload and try again."),
+        // A database that does not answer: what Entity Framework makes of it, a lost connection (20 and up), or no answer in time (-2).
+        // That is our fault, and it passes.
+        InvalidOperationException { InnerException: System.Data.Common.DbException } or SqlException { Class: >= 20 } or SqlException { Number: -2 } =>
+            (StatusCodes.Status503ServiceUnavailable, "Service Unavailable", "The database does not answer. Try again in a moment."),
         InvalidOperationException => (StatusCodes.Status400BadRequest, "Bad Request", "The request was invalid"),
         ArgumentException => (StatusCodes.Status400BadRequest, "Bad Request", "Invalid argument provided"),
         KeyNotFoundException => (StatusCodes.Status404NotFound, "Not Found", "The requested resource was not found"),
@@ -93,6 +98,7 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         404 => "https://tools.ietf.org/html/rfc7231#section-6.5.4",
         409 => "https://tools.ietf.org/html/rfc7231#section-6.5.8",
         500 => "https://tools.ietf.org/html/rfc7231#section-6.6.1",
+        503 => "https://tools.ietf.org/html/rfc7231#section-6.6.4",
         _ => "https://tools.ietf.org/html/rfc7231#section-6.6.1"
     };
 }

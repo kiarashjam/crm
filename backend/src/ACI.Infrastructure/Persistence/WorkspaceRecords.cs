@@ -91,4 +91,19 @@ public sealed class WorkspaceRecords : IWorkspaceRecords
                 .Where(s => s.Id == stageId && s.Pipeline.OrganizationId == organizationId)
                 .Select(s => (Guid?)s.PipelineId)
                 .FirstOrDefaultAsync(ct);
+
+    public Task<bool> TeamExistsAsync(Guid teamId, Guid? organizationId, CancellationToken ct = default) =>
+        organizationId == null
+            ? Task.FromResult(false)
+            : _db.SalesTeams.AnyAsync(t => t.Id == teamId && t.OrganizationId == organizationId, ct);
+
+    public Task<bool> LeadSourceExistsAsync(Guid sourceId, Guid? organizationId, CancellationToken ct = default) =>
+        organizationId == null
+            ? Task.FromResult(false)
+            : _db.LeadSources.AnyAsync(s => s.Id == sourceId && s.OrganizationId == organizationId, ct);
+
+    public Task<bool> LeadStatusExistsAsync(Guid statusId, Guid? organizationId, CancellationToken ct = default) =>
+        organizationId == null
+            ? Task.FromResult(false)
+            : _db.LeadStatuses.AnyAsync(s => s.Id == statusId && s.OrganizationId == organizationId, ct);
 }

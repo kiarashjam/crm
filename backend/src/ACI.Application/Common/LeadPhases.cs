@@ -44,23 +44,28 @@ public static class LeadPhases
         return done[3] && done[4];
     }
 
+    /// <summary>What the pipeline holds in one of its fields; null when that is no text.</summary>
+    public static string? Answer(string? json, string field) => TextOf(Read(json), field);
+
+    private static string? TextOf(Dictionary<string, JsonElement> fields, string name)
+    {
+        if (!fields.TryGetValue(name, out var v) || v.ValueKind != JsonValueKind.String) return null;
+        try
+        {
+            return v.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            // Half a surrogate pair: never a value the rule compares against.
+            return null;
+        }
+    }
+
     /// <summary>Whether each phase is done (index 0 is the first), as the tracker ticks them.</summary>
     public static bool[] Completion(string? json)
     {
         var fields = Read(json);
-        string? Text(string name)
-        {
-            if (!fields.TryGetValue(name, out var v) || v.ValueKind != JsonValueKind.String) return null;
-            try
-            {
-                return v.GetString();
-            }
-            catch (InvalidOperationException)
-            {
-                // Half a surrogate pair: never a value the rule compares against.
-                return null;
-            }
-        }
+        string? Text(string name) => TextOf(fields, name);
         bool? Flag(string name) => fields.TryGetValue(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
         bool Has(string name) => !string.IsNullOrEmpty(Text(name));
 

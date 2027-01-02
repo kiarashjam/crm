@@ -1,6 +1,7 @@
 using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
+using ACI.Application.Services;
 using ACI.WebApi.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -213,6 +214,7 @@ public class LeadsController : ControllerBase
     {
         var userId = _currentUser.UserId;
         if (userId == null) return Unauthorized();
+        if (AssistantSession.Of(User) != null && request.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
         
         var result = await _leadService.CreateAsync(
             userId.Value, 
@@ -248,6 +250,7 @@ public class LeadsController : ControllerBase
     {
         var userId = _currentUser.UserId;
         if (userId == null) return Unauthorized();
+        if (AssistantSession.Of(User) != null && request.NotForClaude() is { } inTheApp) return inTheApp.ToProblemResult();
 
         // The version the edit was made from, from the body or from If-Match.
         var (version, versionError) = Request.ExpectedVersion(request.Version);
@@ -444,7 +447,7 @@ public class LeadsController : ControllerBase
     /// <returns>The lead as it is now.</returns>
     /// <response code="200">The conversion was undone.</response>
     /// <response code="401">User is not authenticated.</response>
-    /// <response code="404">Lead not found.</response>
+    /// <response code="404">Lead not found, or the deal it became is a private one the caller cannot see (Deal.NotFound).</response>
     /// <response code="409">The lead is not converted (Lead.NotConverted).</response>
     [HttpPost("{id:guid}/unconvert")]
     [ProducesResponseType(typeof(LeadDto), StatusCodes.Status200OK)]

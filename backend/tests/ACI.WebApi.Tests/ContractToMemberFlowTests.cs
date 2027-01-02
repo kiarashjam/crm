@@ -249,17 +249,20 @@ public class ContractToMemberFlowTests
         var (lead, _, deal) = await DealAsync(club);
         var (contract, token) = await SignedOnDealAsync(app, club.Owner, deal);
         await PayAsync(app, club, token);
-        // The owner's deal, made private: the rep who countersigns may not open it.
+        // The owner's deal, made private: a rep may not open it, nor countersign its contract.
         await Json(await club.Owner.PutAsync($"/api/deals/{deal}", Body(new { isPrivate = true })), "make the deal private");
         var (rep, repId) = await SignInAsync(app, "rep@pavillon46.ch");
         await AddMemberAsync(app, club.Org, repId, OrgMemberRole.Member);
         await Json(await club.Owner.PutAsync($"/api/organizations/{club.Org}/members/{repId}/permissions", Body(new { preset = "sales_rep" })), "a sales rep");
         rep.In(club.Org);
         (await rep.GetAsync($"/api/deals/{deal}")).StatusCode.Should().Be(HttpStatusCode.NotFound, "the rep may not open the deal");
+        (await CountersignAsync(rep, contract)).StatusCode.Should().Be(HttpStatusCode.NotFound, "its contract is as hidden as the deal");
+        (await Json(await club.Owner.GetAsync($"/api/contracts/{contract}"), "the contract")).GetProperty("status").GetString().Should().Be(ContractStatuses.SignedByClient);
 
+        // Given to them, it is theirs to countersign.
+        await Json(await club.Owner.PutAsync($"/api/deals/{deal}", Body(new { assigneeId = repId })), "give the rep the deal");
         await Json(await CountersignAsync(rep, contract), "the rep countersigns");
 
-        // The signature wins the deal all the same: an executed contract is the workspace's fact.
         var won = await Json(await club.Owner.GetAsync($"/api/deals/{deal}"), "the deal");
         (won.GetProperty("isWon").GetBoolean(), won.GetProperty("dealStageId").GetGuid()).Should().Be((true, club.Signed));
         // Nobody is admitted by a rep, but the club is asked: an application at the signed tier, for a reviewer.
@@ -335,6 +338,35 @@ public class ContractToMemberFlowTests
         var theirs = await Json(await director.GetAsync($"/api/members/{member.Id}/links"), "the director reads the member's links");
         theirs.TryGetProperty("dealId", out _).Should().BeFalse();
         theirs.GetProperty("contracts").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AContractFromBeforeThereWasADeal_IsOnTheMembersPageForWhoeverMayOpenTheDealTheirLeadBecame()
+    {
+        await using var app = new PaymentsApp();
+        var club = await ClubAsync(app);
+        // Drafted and sent while Anna was a lead, so it names only the lead.
+        var lead = (await Json(await club.Owner.PostAsync("/api/leads", Body(new { name = "Anna Muster", email = "anna@example.ch", status = "New" })), "lead")).GetProperty("id").GetGuid();
+        var contract = (await Json(await club.Owner.PostAsync("/api/contracts/draft", Body(new { leadId = lead })), "draft on the lead")).GetProperty("id").GetGuid();
+        await Json(await club.Owner.PutAsync($"/api/contracts/{contract}", Body(new { body = "MEMBERSHIP AGREEMENT" })), "write it");
+        await Json(await club.Owner.PostAsync($"/api/contracts/{contract}/send", null), "send");
+        var deal = (await Json(await club.Owner.PostAsync($"/api/leads/{lead}/convert", Body(new { createContact = true, createDeal = true, dealName = "Gold membership Anna", dealAmount = 4800m })), "convert"))
+            .GetProperty("dealId").GetGuid();
+        var application = (await Json(await club.Owner.PostAsync($"/api/applications/from-lead/{lead}", null), "apply")).GetProperty("id").GetGuid();
+        await Json(await club.Owner.PutAsync($"/api/applications/{application}", Body(new { requestedTier = "Gold" })), "Gold asked");
+        var member = (await Json(await club.Owner.PostAsync($"/api/applications/{application}/approve", Body(new { })), "approve")).GetProperty("memberId").GetGuid();
+        var (director, directorId) = await SignInAsync(app, "director@pavillon46.ch");
+        await AddMemberAsync(app, club.Org, directorId, OrgMemberRole.Member);
+        await Json(await club.Owner.PutAsync($"/api/organizations/{club.Org}/members/{directorId}/permissions", Body(new { preset = "membership_director" })), "a director");
+        director.In(club.Org);
+        async Task<List<Guid>> OnTheirPage(HttpClient who) =>
+            (await Json(await who.GetAsync($"/api/members/{member}/links"), "the member's links")).GetProperty("contracts").EnumerateArray().Select(c => c.GetProperty("id").GetGuid()).ToList();
+        (await OnTheirPage(director)).Should().Equal(contract);
+
+        await Json(await club.Owner.PutAsync($"/api/deals/{deal}", Body(new { isPrivate = true })), "make the deal private");
+
+        (await OnTheirPage(director)).Should().BeEmpty();
+        (await OnTheirPage(club.Owner)).Should().Equal(contract);
     }
 
     [Fact]

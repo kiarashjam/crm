@@ -306,6 +306,26 @@ describe('the custom fields on a record', () => {
     expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
   });
 
+  it('takes a number and an amount as they are typed, with a zero after the point too: 12.05 is not 125', async () => {
+    api.fields.mockResolvedValue([
+      { id: 'f8', entityType: 'contact', key: 'ratio', label: 'Ratio', type: 'number', order: 0 },
+      { id: 'f9', entityType: 'contact', key: 'fee', label: 'Fee', type: 'money', currency: 'CHF', order: 1 },
+    ]);
+    api.values.mockResolvedValue({ ratio: 3, fee: { amount: 80, currency: 'CHF' } });
+    const user = userEvent.setup();
+    renderIn(<CustomFieldsCard entityType="contact" recordId="c-1" />);
+
+    for (const [label, typed] of [['Ratio', '7.005'], ['Fee', '12.05']] as const) {
+      const input = await screen.findByLabelText(label);
+      await user.clear(input);
+      await user.type(input, typed);
+      expect(input).toHaveValue(Number(typed));
+    }
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith('contact', 'c-1', { ratio: 7.005, fee: { amount: 12.05, currency: 'CHF' } }));
+  });
+
   it('shows the values without controls to someone who may not change the record', async () => {
     as([PERMISSION.ExportRecords]);
     renderIn(<CustomFieldsCard entityType="contact" recordId="c-1" />);

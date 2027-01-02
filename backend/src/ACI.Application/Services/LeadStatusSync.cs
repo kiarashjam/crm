@@ -43,6 +43,12 @@ public interface ILeadStatusSync
     /// saves, and announces. Null when the lead is no longer there to save.
     /// </summary>
     Task<Lead?> SaveAsync(Lead lead, Guid userId, Guid? organizationId, Guid? changedByUserId, CancellationToken ct = default);
+
+    /// <summary>
+    /// What <see cref="SaveAsync"/> would tell the automations, without saving: the lead given
+    /// takes the status it would have. Null when that is the one it has.
+    /// </summary>
+    Task<AutomationEvent?> ForeseeAsync(Lead lead, Guid userId, CancellationToken ct = default);
 }
 
 public sealed class LeadStatusSync : ILeadStatusSync
@@ -139,16 +145,33 @@ public sealed class LeadStatusSync : ILeadStatusSync
         }
 
         if (_automations != null && runAutomations)
-        {
-            // The status it left, which the lead no longer holds, for rules that ask where it came from.
-            await _automations.DispatchAsync("lead.status_changed", new AutomationEvent(
-                lead.OrganizationId, actorUserId, $"{lead.Id}:{lead.Status}", lead.Name,
-                LeadId: lead.Id, Email: LeadKindRules.EmailOf(lead) ?? "", AssigneeId: lead.AssignedToUserId, FromImport: fromImport,
-                Facts: fromStatus == null ? null : new Dictionary<string, string[]> { ["fromStatus"] = [fromStatus] }), ct);
-        }
+            await _automations.DispatchAsync(AutomationCatalog.LeadStatusChanged, Moved(lead, fromStatus, actorUserId, fromImport), ct);
     }
 
+    /// <summary>What the automations are told of a lead that has moved to the status it holds.</summary>
+    internal static AutomationEvent Moved(Lead lead, string? fromStatus, Guid actorUserId, bool fromImport = false) => new(
+        lead.OrganizationId, actorUserId, $"{lead.Id}:{lead.Status}", lead.Name,
+        LeadId: lead.Id, Email: LeadKindRules.EmailOf(lead) ?? "", AssigneeId: lead.AssignedToUserId, FromImport: fromImport,
+        // The status it left, which the lead no longer holds, for rules that ask where it came from.
+        Facts: fromStatus == null ? null : new Dictionary<string, string[]> { ["fromStatus"] = [fromStatus] });
+
     public async Task<Lead?> SaveAsync(Lead lead, Guid userId, Guid? organizationId, Guid? changedByUserId, CancellationToken ct = default)
+    {
+        var (from, plan, moved) = await FollowAsync(lead, ct);
+        var saved = await _leads.UpdateAsync(lead, userId, organizationId, ct);
+        if (saved != null && moved)
+            await AnnounceAsync(saved, from, userId, changedByUserId, plan, ct);
+        return saved;
+    }
+
+    public async Task<AutomationEvent?> ForeseeAsync(Lead lead, Guid userId, CancellationToken ct = default)
+    {
+        var (from, _, moved) = await FollowAsync(lead, ct);
+        return moved ? Moved(lead, from, userId) : null;
+    }
+
+    /// <summary>Gives the lead the status its pipeline implies, and what a move of it brings with it.</summary>
+    private async Task<(string From, Plan Plan, bool Moved)> FollowAsync(Lead lead, CancellationToken ct)
     {
         var from = lead.Status;
         var plan = await SettleAsync(lead, ct);
@@ -165,10 +188,6 @@ public sealed class LeadStatusSync : ILeadStatusSync
             // "Reached stage" score rules read the status.
             await _automation.RescoreAsync(lead, ct);
         }
-
-        var saved = await _leads.UpdateAsync(lead, userId, organizationId, ct);
-        if (saved != null && moved)
-            await AnnounceAsync(saved, from, userId, changedByUserId, plan, ct);
-        return saved;
+        return (from, plan, moved);
     }
 }

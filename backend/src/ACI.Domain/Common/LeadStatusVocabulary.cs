@@ -91,6 +91,23 @@ public static class LeadStatusVocabulary
     }
 
     /// <summary>
+    /// What a workspace that named its own statuses calls a lead who said no, beyond
+    /// <see cref="Lost"/> and the labels it replaced.
+    /// </summary>
+    private static readonly HashSet<string> LostNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "lost", "closed lost", "not interested", "no longer interested", "lost or not interested",
+        "unqualified", "disqualified", "rejected", "dead",
+    };
+
+    /// <summary>Whether a status says the lead said no: the agreed lost stage, a label it replaced, or a name like it.</summary>
+    public static bool IsLost(string? status)
+    {
+        var name = (status ?? "").Trim();
+        return StageIndex(name) == StageIndex(Lost) || LostNames.Contains(name);
+    }
+
+    /// <summary>
     /// Where a status sits in <see cref="Default"/>, reading a retired label as the
     /// stage it was mapped to. -1 for a status this vocabulary does not know.
     /// </summary>

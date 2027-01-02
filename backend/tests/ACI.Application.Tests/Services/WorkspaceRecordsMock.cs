@@ -17,6 +17,12 @@ internal static class WorkspaceRecordsMock
             .ReturnsAsync(true);
         records.Setup(r => r.PipelineExistsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
+        records.Setup(r => r.TeamExistsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        records.Setup(r => r.LeadSourceExistsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        records.Setup(r => r.LeadStatusExistsAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         return records;
     }
 }

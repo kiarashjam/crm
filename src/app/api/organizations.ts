@@ -372,6 +372,9 @@ export async function resendInvite(inviteId: string): Promise<InviteDto | null> 
   return invite ?? null;
 }
 
+/** Take a pending invitation back: the link in its email stops working. */
+export const withdrawInvite = (inviteId: string) => authFetchJson<void>(`/api/invites/${inviteId}`, { method: 'DELETE' });
+
 export async function listPendingInvitesForOrg(organizationId: string): Promise<InviteDto[]> {
   if (servesDemoData()) return [];
   const list = await authFetchJson<InviteDto[]>(`/api/invites/organization/${organizationId}`);

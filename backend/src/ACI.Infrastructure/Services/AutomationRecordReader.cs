@@ -19,14 +19,14 @@ public sealed class AutomationRecordReader : IAutomationRecordReader
 
     public Task<AutomationRecordView> ReadAsync(AutomationSubject subject, CancellationToken ct = default) => subject.RecordType switch
     {
-        AutomationRecords.Lead => LeadAsync(subject.RecordId ?? subject.LeadId, ct),
-        AutomationRecords.Deal => DealAsync(subject.RecordId ?? subject.DealId, ct),
-        AutomationRecords.Task => TaskAsync(subject.RecordId ?? subject.TaskId, ct),
+        AutomationRecords.Lead => LeadAsync(subject, subject.RecordId ?? subject.LeadId, ct),
+        AutomationRecords.Deal => DealAsync(subject, subject.RecordId ?? subject.DealId, ct),
+        AutomationRecords.Task => TaskAsync(subject, subject.RecordId ?? subject.TaskId, ct),
         AutomationRecords.Contract => ContractAsync(subject, ct),
         AutomationRecords.Member => MemberViewAsync(subject.RecordId ?? subject.MemberId, ct),
         AutomationRecords.Subscription => SubscriptionAsync(subject.RecordId, ct),
-        AutomationRecords.Reservation => ReservationAsync(subject.RecordId, ct),
-        AutomationRecords.Registration => RegistrationAsync(subject.RecordId, ct),
+        AutomationRecords.Reservation => ReservationAsync(subject, subject.RecordId, ct),
+        AutomationRecords.Registration => RegistrationAsync(subject, subject.RecordId, ct),
         AutomationRecords.Application => ApplicationAsync(subject.RecordId, ct),
         AutomationRecords.Payment => PaymentAsync(subject.RecordId, ct),
         _ => Task.FromResult(Gone("The record is not one automations know.")),
@@ -36,9 +36,9 @@ public sealed class AutomationRecordReader : IAutomationRecordReader
 
     // ── sales ────────────────────────────────────────────────────────────────
 
-    private async Task<AutomationRecordView> LeadAsync(Guid? id, CancellationToken ct)
+    private async Task<AutomationRecordView> LeadAsync(AutomationSubject subject, Guid? id, CancellationToken ct)
     {
-        var lead = id == null ? null : await _db.Leads.AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct);
+        var lead = subject.Unsaved as Lead ?? (id == null ? null : await _db.Leads.AsNoTracking().FirstOrDefaultAsync(l => l.Id == id, ct));
         if (lead == null) return Gone("Stopped: the lead was deleted.");
         var facts = LeadFacts(lead);
         var dates = new Dictionary<string, DateTime>(StringComparer.Ordinal);
@@ -69,9 +69,9 @@ public sealed class AutomationRecordReader : IAutomationRecordReader
         ["city"] = FactValue.Of(lead.City),
     };
 
-    private async Task<AutomationRecordView> DealAsync(Guid? id, CancellationToken ct)
+    private async Task<AutomationRecordView> DealAsync(AutomationSubject subject, Guid? id, CancellationToken ct)
     {
-        var deal = id == null ? null : await _db.Deals.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, ct);
+        var deal = subject.Unsaved as Deal ?? (id == null ? null : await _db.Deals.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, ct));
         if (deal == null) return Gone("Stopped: the deal was deleted.");
         var facts = await DealFactsAsync(deal, ct);
         var dates = Dates(("expectedClose", deal.ExpectedCloseDateUtc));
@@ -105,9 +105,9 @@ public sealed class AutomationRecordReader : IAutomationRecordReader
         };
     }
 
-    private async Task<AutomationRecordView> TaskAsync(Guid? id, CancellationToken ct)
+    private async Task<AutomationRecordView> TaskAsync(AutomationSubject subject, Guid? id, CancellationToken ct)
     {
-        var task = id == null ? null : await _db.TaskItems.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct);
+        var task = subject.Unsaved as TaskItem ?? (id == null ? null : await _db.TaskItems.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct));
         if (task == null) return Gone("Stopped: the task was deleted.");
         return new AutomationRecordView
         {
@@ -236,9 +236,9 @@ public sealed class AutomationRecordReader : IAutomationRecordReader
         return ClubView($"{NameOf(member)}: {subscription.Name}", member, facts, dates, $"/members/{member.Id}", flex);
     }
 
-    private async Task<AutomationRecordView> ReservationAsync(Guid? id, CancellationToken ct)
+    private async Task<AutomationRecordView> ReservationAsync(AutomationSubject subject, Guid? id, CancellationToken ct)
     {
-        var booking = id == null ? null : await _db.ClubReservations.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+        var booking = subject.Unsaved as ClubReservation ?? (id == null ? null : await _db.ClubReservations.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct));
         if (booking == null) return Gone("Stopped: the booking was deleted.");
         // A cancelled booking is kept, with its status, for its money and its history; a run
         // about it stops as for one deleted, so its reminder does not reach someone who cancelled.
@@ -258,9 +258,9 @@ public sealed class AutomationRecordReader : IAutomationRecordReader
         return ClubView($"{booking.MemberName}: {booking.ResourceName}", member, facts, dates, "/reservations", flex);
     }
 
-    private async Task<AutomationRecordView> RegistrationAsync(Guid? id, CancellationToken ct)
+    private async Task<AutomationRecordView> RegistrationAsync(AutomationSubject subject, Guid? id, CancellationToken ct)
     {
-        var place = id == null ? null : await _db.ClubEventRegistrations.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct);
+        var place = subject.Unsaved as ClubEventRegistration ?? (id == null ? null : await _db.ClubEventRegistrations.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct));
         if (place == null) return Gone("Stopped: the place on the event's list was removed.");
         var ev = await _db.ClubEvents.AsNoTracking().FirstOrDefaultAsync(e => e.Id == place.EventId, ct);
         if (ev == null) return Gone("Stopped: the event was deleted.");

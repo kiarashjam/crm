@@ -79,6 +79,8 @@ public static class ResultExtensions
         };
 
         problemDetails.Extensions["errorCode"] = error.Code;
+        if (error.Code.StartsWith(DomainErrors.AssistantDoor.Prefix, StringComparison.Ordinal))
+            problemDetails.Extensions["errorType"] = error.Code[DomainErrors.AssistantDoor.Prefix.Length..];
 
         return new ObjectResult(problemDetails)
         {
@@ -106,6 +108,13 @@ public static class ResultExtensions
         DomainErrors.Portal.OffCode => StatusCodes.Status403Forbidden,
         var code when code.StartsWith(DomainErrors.Portal.NotAllowedCode, StringComparison.Ordinal) => StatusCodes.Status403Forbidden,
         DomainErrors.Portal.TooManyLinksCode => StatusCodes.Status429TooManyRequests,
+
+        // The door for Claude, each status as its contract gives it (DomainErrors.AssistantDoor).
+        DomainErrors.AssistantDoor.InvalidCode => StatusCodes.Status400BadRequest,
+        DomainErrors.AssistantDoor.UnknownChoiceCode => StatusCodes.Status400BadRequest,
+        DomainErrors.AssistantDoor.NotFoundCode => StatusCodes.Status404NotFound,
+        DomainErrors.AssistantDoor.ConnectionEndedCode => StatusCodes.Status401Unauthorized,
+        var code when code.StartsWith(DomainErrors.AssistantDoor.Prefix, StringComparison.Ordinal) => StatusCodes.Status403Forbidden,
 
         // What calls to the language model may cost: the month's allowance used up, or a
         // workspace asking too much at once (DomainErrors.Ai).

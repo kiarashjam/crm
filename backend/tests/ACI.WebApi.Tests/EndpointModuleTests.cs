@@ -53,6 +53,7 @@ public class EndpointModuleTests
         ["IntegrationController"] = "linked systems, keyed by the workspace's MCP key",
         ["McpController"] = "AI assistants, keyed by the workspace's MCP key",
         ["AgentController"] = "the assistant answers about both modules, offering only the tools of the modules that are on",
+        ["AssistantController"] = "a person letting Claude work as them; what it reads and changes follows its own module",
         ["PublicLeadController"] = "a public capture form already on a website: refusing it would lose enquiries",
         ["PublicContractsController"] = "someone outside signing a contract they were sent",
         ["PublicEmailController"] = "the mail service reporting deliveries and replies",
@@ -72,6 +73,9 @@ public class EndpointModuleTests
         ["PlatformController"] = "the platform above every workspace: whether the caller is one of the people who run it",
         ["RecapsController"] = "the recap emails hold both modules' figures, each part following its own module",
         ["MyRecapsController"] = "the caller's own recap emails, which hold both modules' figures",
+        ["AssistantNewsController"] = "what changed since somebody last looked, the recap's figures and what one colleague did: each part follows its own module",
+        ["AssistantFindController"] = "finds and opens records of both modules, and asks for each kind whether its module is on",
+        ["AssistantWorkController"] = "tasks belong to both; what is only of one module is refused with that module off (the service checks)",
     };
 
     private static IEnumerable<Type> Controllers() =>

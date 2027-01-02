@@ -60,6 +60,7 @@ public sealed class CorporateMembershipService : ICorporateMemberships
             rows = rows.Where(m => m.Status == CorporateMembershipStatuses.Active && m.RenewsAtUtc <= until);
         }
         var list = await rows.OrderBy(m => m.Status).ThenBy(m => m.RenewsAtUtc).ThenBy(m => m.Name).ToListAsync(ct);
+        var zone = await ZoneAsync(organizationId, ct);
         var answers = new List<CorporateMembershipDto>(list.Count);
         // What each company owes on its house account, read once per company: the corporate
         // memberships page shows it beside each membership, and used to show a dash for every
@@ -72,7 +73,7 @@ public sealed class CorporateMembershipService : ICorporateMemberships
                 var read = await _ledger.ClientAccountAsync(organizationId, ClubAccountHolders.Company, membership.CompanyId, ct);
                 accounts[membership.CompanyId] = account = read.IsSuccess ? read.Value : null;
             }
-            answers.Add(await ToDtoAsync(organizationId, membership, now, ct, withAccount: false) with { Account = account });
+            answers.Add(await ToDtoAsync(organizationId, membership, zone, ct, withAccount: false) with { Account = account });
         }
         return answers;
     }
@@ -81,7 +82,7 @@ public sealed class CorporateMembershipService : ICorporateMemberships
     {
         var membership = await _db.ClubCorporateMemberships.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id && m.OrganizationId == organizationId, ct);
         if (membership == null) return DomainErrors.Corporate.NotFound;
-        return await ToDtoAsync(organizationId, membership, DateTime.UtcNow, ct, withAccount: true);
+        return await ToDtoAsync(organizationId, membership, await ZoneAsync(organizationId, ct), ct, withAccount: true);
     }
 
     public async Task<MemberCorporateSeatDto?> SeatOfMemberAsync(Guid organizationId, Guid memberId, CancellationToken ct = default) =>
@@ -575,7 +576,10 @@ public sealed class CorporateMembershipService : ICorporateMemberships
 
     // ── answers ──────────────────────────────────────────────────────────────
 
-    private async Task<CorporateMembershipDto> ToDtoAsync(Guid organizationId, ClubCorporateMembership m, DateTime now, CancellationToken ct, bool withAccount)
+    private async Task<TimeZoneInfo> ZoneAsync(Guid organizationId, CancellationToken ct) => RegionalSettings.ZoneOf(
+        await _db.Organizations.AsNoTracking().Where(o => o.Id == organizationId).Select(o => o.TimeZone).FirstOrDefaultAsync(ct));
+
+    private async Task<CorporateMembershipDto> ToDtoAsync(Guid organizationId, ClubCorporateMembership m, TimeZoneInfo zone, CancellationToken ct, bool withAccount)
     {
         var nominees = await _db.ClubCorporateNominees.AsNoTracking()
             .Where(n => n.CorporateMembershipId == m.Id && n.OrganizationId == organizationId)
@@ -625,7 +629,8 @@ public sealed class CorporateMembershipService : ICorporateMemberships
         }
 
         var current = nominees.Where(n => n.RemovedAtUtc == null).OrderBy(n => n.AddedAtUtc).ThenBy(n => n.MemberName).Select(Nominee).ToList();
-        var days = (int)Math.Floor((m.RenewsAtUtc - now).TotalDays);
+        // An end is a day. In hours, a membership that ends today ended early this morning.
+        var days = RegionalSettings.TodayIn(zone, m.RenewsAtUtc).DayNumber - RegionalSettings.TodayIn(zone, DateTime.UtcNow).DayNumber;
         return new CorporateMembershipDto
         {
             Id = m.Id,
@@ -644,7 +649,7 @@ public sealed class CorporateMembershipService : ICorporateMemberships
             LastRenewedAtUtc = m.LastRenewedAtUtc,
             RenewalState = m.Status == CorporateMembershipStatuses.Ended ? "ended"
                 : m.NotRenewing ? "not_renewing"
-                : m.RenewsAtUtc < now ? "overdue"
+                : days < 0 ? "overdue"
                 : days <= DueWithinDays ? "due"
                 : "current",
             DaysToRenewal = days,

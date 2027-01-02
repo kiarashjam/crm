@@ -217,6 +217,9 @@ public partial class AppDbContext
         Scope<AiUsage>(model, e => e.OrganizationId, e => e.UserId);
         Scope<AssistantSettings>(model, e => e.OrganizationId);
         Scope<AssistantBrief>(model, e => e.OrganizationId);
+        // Claude's connections: a person has them in several workspaces, and Claude's own requests
+        // name none until the connection is found, so AssistantConnections reads across workspaces.
+        Scope<AssistantConnection>(model, e => e.OrganizationId);
         // The recap emails: an organization's alone. The job finds who is due across workspaces
         // first (IgnoreQueryFilters, said where), then acts for each workspace and person.
         Scope<RecapSubscription>(model, e => e.OrganizationId);

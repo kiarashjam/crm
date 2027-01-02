@@ -59,6 +59,9 @@ public interface IClubEvents
     /// <summary>Puts a member or a guest on the list: a seat while there is one, else the waitlist.</summary>
     Task<Result<EventRegistrationDto>> RegisterAsync(Guid? organizationId, Guid eventId, RegisterForEventRequest request, CancellationToken ct = default);
 
+    /// <summary>What <see cref="RegisterAsync"/> would lead to, or why it would be refused; nothing is saved.</summary>
+    Task<Result<Foreseen>> ForeseeRegistrationAsync(Guid? organizationId, Guid eventId, RegisterForEventRequest request, CancellationToken ct = default);
+
     /// <summary>Someone at the door with no registration: checked in at once, while a seat is free.</summary>
     Task<Result<EventRegistrationDto>> WalkInAsync(Guid? organizationId, Guid eventId, RegisterForEventRequest request, CancellationToken ct = default);
 

@@ -68,5 +68,7 @@ public sealed class AutomationRepository : IAutomationRepository
     public async Task<IReadOnlyList<AutomationRule>> EnabledForTriggerAsync(Guid? organizationId, string trigger, CancellationToken ct = default) =>
         await Scope(_db.AutomationRules.AsNoTracking(), organizationId)
             .Where(r => r.Enabled && r.Trigger == trigger)
+            // One rule can give the record to whoever the next one makes a task for.
+            .OrderBy(r => r.CreatedAtUtc).ThenBy(r => r.Id)
             .ToListAsync(ct);
 }

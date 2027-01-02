@@ -48,7 +48,11 @@ public sealed record MorningBriefDto(
 /// <summary>One part of the brief.</summary>
 /// <param name="Key">tasks, stale_deals, owing, arrivals, events or renewals.</param>
 /// <param name="Count">How many there are in all; <see cref="Lines"/> holds the first few.</param>
-public sealed record MorningBriefSection(string Key, string Title, int Count, IReadOnlyList<MorningBriefLine> Lines);
+public sealed record MorningBriefSection(string Key, string Title, int Count, IReadOnlyList<MorningBriefLine> Lines)
+{
+    /// <summary>The part that names who owes the club money.</summary>
+    public const string Owing = "owing";
+}
 
 /// <param name="Link">The page to open for it, e.g. "/tasks/{id}".</param>
 public sealed record MorningBriefLine(string Text, string? Link);

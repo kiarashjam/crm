@@ -26,7 +26,21 @@ public class TaskServiceTests
             _taskRepositoryMock.Object,
             WorkspaceRecordsMock.InWorkspace().Object,
             Mock.Of<ICollaborationNotifier>(),
+            Mock.Of<IOrganizationRepository>(),
             _loggerMock.Object);
+    }
+
+    [Theory]
+    [InlineData("2027-03-26T22:59:00Z", "weekly", "2027-04-02T21:59:00Z")] // the end of a Friday, before and after summer time begins
+    [InlineData("2027-03-27T09:00:00Z", "daily", "2027-03-28T08:00:00Z")]
+    [InlineData("2027-10-15T07:30:00Z", "monthly", "2027-11-15T08:30:00Z")]
+    [InlineData("2027-03-27T01:30:00Z", "daily", "2027-03-28T01:00:00Z")] // 02:30 is not there on that Sunday
+    [InlineData("2027-03-26T00:00:00Z", "weekly", "2027-04-02T00:00:00Z")] // a day without a time
+    public void TheNextOneIsAtTheSameTimeOnTheClock(string due, string repeats, string next)
+    {
+        static DateTime At(string text) => DateTime.Parse(text, null, System.Globalization.DateTimeStyles.AdjustToUniversal);
+
+        TaskService.NextDue(At(due), repeats, RegionalSettings.ZoneOf("Europe/Zurich")).Should().Be(At(next));
     }
 
     #region GetTasksAsync Tests

@@ -194,7 +194,7 @@ public sealed class LeadRepository : ILeadRepository
         if (months.Count == 0) return Array.Empty<Lead>();
         var query = FilterByUserAndOrg(_db.Leads.AsNoTracking(), userId, organizationId).Where(MeetingIn(months));
         if (mineOnly) query = query.Where(WorkScope.LeadOf(userId));
-        return await query.Include(l => l.AssignedToUser).OrderBy(l => l.Id).Take(take).ToListAsync(ct);
+        return await query.Include(l => l.AssignedToUser).Include(l => l.User).OrderBy(l => l.Id).Take(take).ToListAsync(ct);
     }
 
     /// <summary>
@@ -433,7 +433,11 @@ public sealed class LeadRepository : ILeadRepository
             foreach (var message in await _db.OutboundMessages.Where(m => m.LeadId == dropId).ToListAsync(ct))
                 message.LeadId = keepId;
             foreach (var contract in await _db.Contracts.Where(c => c.LeadId == dropId).ToListAsync(ct))
+            {
                 contract.LeadId = keepId;
+                // One that names no deal is on the deal its lead became, and stays on it.
+                if (keep.ConvertedToDealId != null) contract.DealId ??= drop.ConvertedToDealId;
+            }
             // The member the lead became, and the applications it made, came from the person kept.
             foreach (var member in await _db.ClubMembers.Where(m => m.LeadId == dropId).ToListAsync(ct))
                 member.LeadId = keepId;

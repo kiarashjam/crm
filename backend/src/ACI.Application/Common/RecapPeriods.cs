@@ -39,17 +39,23 @@ public static class RecapPeriods
         var now = DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
         var today = RegionalSettings.TodayIn(zone, now);
         // The first day of the period after the one we want: today, this Monday, the 1st.
-        var next = frequency switch
-        {
-            RecapFrequencies.Weekly => today.AddDays(-(((int)today.DayOfWeek + 6) % 7)),
-            RecapFrequencies.Monthly => new DateOnly(today.Year, today.Month, 1),
-            RecapFrequencies.Daily => today,
-            _ => throw new ArgumentOutOfRangeException(nameof(frequency), frequency, "A recap is daily, weekly or monthly."),
-        };
+        var next = FirstDay(frequency, today);
         // Before seven on that day, it is the period before that which is due.
         if (now < LocalUtc(next, DueAt, zone)) next = Step(frequency, next, -1);
         return For(frequency, Step(frequency, next, -1), zone);
     }
+
+    /// <summary>The period of <paramref name="frequency"/> that holds <paramref name="day"/>.</summary>
+    public static RecapPeriod Holding(string frequency, DateOnly day, TimeZoneInfo zone) => For(frequency, FirstDay(frequency, day), zone);
+
+    /// <summary>The day itself, its Monday, or the 1st of its month.</summary>
+    private static DateOnly FirstDay(string frequency, DateOnly day) => frequency switch
+    {
+        RecapFrequencies.Weekly => day.AddDays(-(((int)day.DayOfWeek + 6) % 7)),
+        RecapFrequencies.Monthly => new DateOnly(day.Year, day.Month, 1),
+        RecapFrequencies.Daily => day,
+        _ => throw new ArgumentOutOfRangeException(nameof(frequency), frequency, "A recap is daily, weekly or monthly."),
+    };
 
     /// <summary>The period of <paramref name="frequency"/> that starts on <paramref name="firstDay"/>.</summary>
     public static RecapPeriod For(string frequency, DateOnly firstDay, TimeZoneInfo zone)

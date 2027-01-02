@@ -18,6 +18,16 @@ public class CalendarServiceTests
         meeting.Should().NotBeNull();
         meeting!.Value.Day.Should().Be(DateOnly.Parse(day));
         meeting.Value.Attended.Should().Be(attended);
+        meeting.Value.FollowUp.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheDayToGetInTouchAgainIsNoMeeting()
+    {
+        // The tracker keeps it in the same field: "Follow-up date" instead of "Meeting date".
+        var again = CalendarService.MeetingOf("""{"contactOutcome":"follow_up","meetingDate":"2026-11-12"}""")!.Value;
+
+        (again.Day, again.Attended, again.FollowUp).Should().Be((new DateOnly(2026, 11, 12), (bool?)null, true));
     }
 
     [Theory]

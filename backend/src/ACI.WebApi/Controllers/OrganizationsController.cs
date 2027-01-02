@@ -2,6 +2,7 @@ using ACI.Application.Common;
 using ACI.Application.DTOs;
 using ACI.Application.Interfaces;
 using ACI.Application.Services;
+using ACI.Infrastructure.Services.SignIn;
 using ACI.WebApi.Extensions;
 using ACI.WebApi.Filters;
 using Microsoft.AspNetCore.Authorization;
@@ -197,6 +198,23 @@ public class OrganizationsController : ControllerBase
         var userId = _currentUser.UserId;
         if (userId == null) return Unauthorized();
         return (await sso.UpdateAsync(id, userId.Value, request, ct)).ToActionResult();
+    }
+
+    /// <summary>
+    /// Lets members connect Claude to this workspace with their own account, or stops it, which
+    /// ends the connections they have (AssistantController). Takes managing the workspace's settings,
+    /// and letting them takes running the platform too.
+    /// </summary>
+    /// <response code="204">Set.</response>
+    /// <response code="403">Not theirs to set (platform_admins_only), or this server is not open to Claude (not_open).</response>
+    [HttpPut("{id:guid}/claude")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> UpdateClaude(Guid id, [FromBody] SetClaudeForTeamRequest request, [FromServices] AssistantConnections claude, CancellationToken ct)
+    {
+        var userId = _currentUser.UserId;
+        if (userId == null) return Unauthorized();
+        return (await claude.SetForTeamAsync(id, userId.Value, request.On, ct)).ToNoContentResult();
     }
 
     /// <summary>
